@@ -317,6 +317,7 @@
       let ly = null;
       let lsa = 0;
       let lcma = 0;
+      let lastSkimAt = 0;
       let carry = 0;
       let tok = null;
       let cRect = null;
@@ -437,7 +438,7 @@
         }
         if (ng && state.glowCanvas && state.mode === 'home') {
           mountGlow(p2d, 1);
-          if (state.width > 0 && state.height > 0 && state.glow?.mode !== 'none') state.glow?.resize?.(state.width, state.height, 0.6);
+          if (state.width > 0 && state.height > 0 && state.glow?.mode !== 'none') state.glow?.resize?.(state.width, state.height, 0.45);
         }
         force1 = true;
         drawn = false;
@@ -470,10 +471,10 @@
         if (gLost || isLost(gc, state.glow)) mountGlow(recTries >= 2, 1);
         const cur = state.glowCanvas;
         if (!cur || (hasG && state.glow?.mode === 'none')) return;
-        state.glow?.resize?.(w, h, 0.6);
+        state.glow?.resize?.(w, h, 0.45);
         if (!cur.width || !cur.height) {
-          cur.width = M.max(1, M.round(w * 0.6));
-          cur.height = M.max(1, M.round(h * 0.6));
+          cur.width = M.max(1, M.round(w * 0.45));
+          cur.height = M.max(1, M.round(h * 0.45));
         }
       }
 
@@ -585,10 +586,12 @@
         const vsDt = lastTs > 0 && now > lastTs ? now - lastTs : now - lastDraw;
         lastTs = now;
         const rawGap = M.max(0, Number(getMinFrameGapMs?.() ?? 0) || 0);
-        const minGap =
-          (state.mode === 'home' || state.convLevel === 'full') && (state.waves?.active?.() || (auraState.active && lsa > 0 && now - lsa < 650) || (tideAt > 0 && now - tideAt < 480))
-            ? rawGap
-            : M.max(33, rawGap);
+        const recentInteraction = (auraState.active && lsa > 0 && now - lsa < 500) || (tideAt > 0 && now - tideAt < 480);
+        const activeFull = state.mode === 'home' || state.convLevel === 'full';
+        const swGl = Boolean(state.field?.isSoftware || state.glow?.isSoftware);
+        const minGap = activeFull && recentInteraction
+          ? M.max(swGl ? 50 : 16, rawGap)
+          : M.max(swGl ? 66 : 33, rawGap);
         if (!still && drawn && !force1 && minGap > 0 && lastDraw > 0 && now - lastDraw < minGap && !hP()) {
           const rem = minGap - (now - lastDraw);
           if (typeof setTimeout === 'function' && rem > M.max(8, vsDt + 2)) {
@@ -713,15 +716,17 @@
           return;
         }
         const now = nowOf();
-        if (lx !== null && ly !== null) {
+        const amb = ambScale();
+        if (amb > 0.001 && lx !== null && ly !== null) {
           const dist = M.hypot(x - lx, y - ly);
           const spd = dist / M.max(0.004, (now - lsa) / 1000);
           const ms = cp ? cp[5] : 220;
-          const cs = cp ? cp[6] : 42;
+          const cs = cp ? cp[6] : 56;
           if (spd >= ms) {
             carry += dist;
-            if (carry >= cs) {
+            if (carry >= cs && now - lastSkimAt >= 24) {
               carry = M.min(20, carry - cs);
+              lastSkimAt = now;
               state.waves.skimmer?.(M.floor(x / rippleCore.RIPPLE.cellWidth), M.floor(y / rippleCore.RIPPLE.cellHeight), cl((spd - ms) / 1800, 0.05, 1) * (cp ? cp[3] : 1));
             }
           } else carry *= 0.85;
@@ -729,12 +734,17 @@
         lx = x;
         ly = y;
         lsa = now;
-        if (ambScale() > 0.001) {
+        if (amb > 0.001) {
           if (!auraState.active || state.sleeping) aWk = now;
           auraState.x = x;
           auraState.y = y;
           auraState.active = true;
           if (state.sleeping) prev = now;
+          invNonGl();
+          wake();
+        } else if (auraState.active) {
+          auraState.active = false;
+          force1 = true;
           invNonGl();
           wake();
         } else if (state.waves.active()) {

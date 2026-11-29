@@ -606,9 +606,9 @@ test('Hybrid SQLite+WAL mode skips trajectory RPCs for local DBs, falls back to 
     // D. Verify agents under mainCid: [main, subagent #1, side question #1] (emptySideCid hidden!)
     const agents = payload.activeConversation.agents;
     assert.equal(agents.length, 3);
-    assert.equal(agents[1].badgeText, '子1');
+    assert.equal(agents[1].badgeText, 'Sub1');
     assert.equal(Boolean(agents[1].isSideQuestion), false);
-    assert.equal(agents[2].badgeText, '旁1');
+    assert.equal(agents[2].badgeText, 'Q1');
     assert.equal(agents[2].isSideQuestion, true);
     assert.equal(agents[2].sideIndex, 1);
     assert.equal(agents[2].role, '为什么用 WAL 模式？');
@@ -620,7 +620,7 @@ test('Hybrid SQLite+WAL mode skips trajectory RPCs for local DBs, falls back to 
     // Account (session $13.15 + rpcOnlyCid $0.30) = $13.45
     assert.equal(payload.activeConversation.aggregated.sessionCostUsd, 13.15);
     assert.equal(payload.consumption.account.costUsd, 13.45);
-    assert.equal(payload.activeConversation.aggregated.role, '主代理 + 1 子代理 + 1 旁问');
+    assert.equal(payload.activeConversation.aggregated.role, 'Main + 1 Subagent + 1 Side Q');
 
     // F. Verify mainline context watermark protection (backend aggregated + frontend auto-follow)
     // Main agent has 3_000_000 tokens (1M in + 1M cache + 1M out), Side Question has 15_000/1_000_000
@@ -636,8 +636,8 @@ test('Hybrid SQLite+WAL mode skips trajectory RPCs for local DBs, falls back to 
     const prevLocale = i18nStore.getState().locale;
     try {
       i18nStore.setState({ locale: 'zh-CN', hostLocale: 'zh-CN' });
-      assert.equal(formatAgentBadgeText(agents[2]), '旁1');
-      assert.equal(formatAgentLabel(agents[2]), '旁路提问 #1 · 为什么用 WAL 模式？');
+      assert.equal(formatAgentBadgeText(agents[2]), 'Q1');
+      assert.equal(formatAgentLabel(agents[2]), 'Side Question #1 · 为什么用 WAL 模式？');
 
       i18nStore.setState({ locale: 'en-US', hostLocale: 'en-US' });
       assert.equal(formatAgentBadgeText(agents[1]), 'S1');

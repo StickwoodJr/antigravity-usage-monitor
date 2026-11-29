@@ -176,9 +176,10 @@
       const inner = new BaseMO((recs) => {
         if (disc) return;
         stats.rawMutations += 1;
-        if (allIgn(recs)) { stats.skippedIrrelevant += 1; return; }
+        if (!wasOpen && !touchesModel(recs)) { stats.skippedIrrelevant += 1; return; }
+        if (wasOpen && allIgn(recs)) { stats.skippedIrrelevant += 1; return; }
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!closed && !touchesModel(recs)) { stats.skippedIrrelevant += 1; return; }
+        if (!closed && wasOpen && !touchesModel(recs)) { stats.skippedIrrelevant += 1; return; }
         if (Array.isArray(recs)) for (let i = 0; i < recs.length && q.length < 48; i++) q.push(recs[i]);
         const el = Date.now() - lastAt, wMs = open ? MENU_THROTTLE_MS : THROTTLE_MS;
         let subAdded = false;

@@ -859,7 +859,16 @@ export async function executePrismWallpaperAction(data = undefined) {
       }),
     };
   }
-  const res = await prismWallpaperHandler(data || {});
+  const raw = data && typeof data === 'object' ? data : {};
+  const action = String(raw.action || 'status');
+  let payload;
+  if (raw.payload && typeof raw.payload === 'object' && !Array.isArray(raw.payload)) {
+    payload = raw.payload;
+  } else {
+    payload = { ...raw };
+    delete payload.action;
+  }
+  const res = await prismWallpaperHandler(action, payload);
   return {
     status: Number(res?.status || 200),
     contentType: 'application/json',

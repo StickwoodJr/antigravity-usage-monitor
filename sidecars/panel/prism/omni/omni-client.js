@@ -2747,10 +2747,10 @@
       decorateAuxUnsupportedViews(root);
     }
 
-    function isIgnoredMutationTarget(node) {
+    function isIgnoredMutationTarget(node, maxDepth = 24) {
       let cur = node && node.nodeType === 1 ? node : node?.parentElement;
       let sawExplicitScan = false;
-      for (let d = 0; cur && d < 24; d++, cur = cur.parentElement) {
+      for (let d = 0; cur && d < maxDepth; d++, cur = cur.parentElement) {
         const scanAttr = cur.getAttribute?.('data-omni-scan');
         if (scanAttr !== null && scanAttr !== undefined && scanAttr !== 'false' && scanAttr !== '0') {
           sawExplicitScan = true;
@@ -2869,7 +2869,7 @@
             }
           }
           decorateMermaidContainers(r);
-          if (!findClosest(r, '[data-testid="conversation-view"]')) {
+          if (!findClosest(r, '[data-testid="conversation-view"], .agy-home, aside')) {
             const auxRoot = !scannedAuxSplit && (findClosest(r, '[data-testid="aux-pane-split"]') || r.querySelector?.('[data-testid="aux-pane-split"]'));
             if (auxRoot) {
               scannedAuxSplit = true;
@@ -3004,16 +3004,26 @@
 
       if (typeof W.MutationObserver === 'function') {
         domObserver = new W.MutationObserver((mutations) => {
+          const ignCache = new Map();
+          const checkTargetIgnored = (node) => {
+            if (!node) return false;
+            let res = ignCache.get(node);
+            if (res === undefined) {
+              res = isIgnoredMutationTarget(node, 24);
+              ignCache.set(node, res);
+            }
+            return res;
+          };
           for (let i = 0; i < mutations.length; i++) {
             const m = mutations[i];
-            if (isIgnoredMutationTarget(m.target)) continue;
+            if (checkTargetIgnored(m.target)) continue;
             if (m.type === 'childList') {
               const useHl = supportsHighlightApi();
               let queuedTargetAux = false;
               for (let j = 0; j < m.addedNodes.length; j++) {
                 const n = m.addedNodes[j];
                 if (n.nodeType !== 1 && n.nodeType !== 3) continue;
-                if (isIgnoredMutationTarget(n)) continue;
+                if (n.parentElement === m.target ? isIgnoredMutationTarget(n, 1) : checkTargetIgnored(n)) continue;
                 if (useHl && n.nodeType === 3) {
                   scheduleTextNodeHighlight(n);
                   if (!queuedTargetAux && mountedAuxSwitches.size > 0 && findClosest(m.target, '[data-testid="aux-pane-split"]')) {

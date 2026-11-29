@@ -1978,7 +1978,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
       color: false,
     }
   );
-  assert.equal(plainCapsule, '● 0 运行中   11.8s | 38.1 t/s | 余 57% | 上下文 17%');
+  assert.equal(plainCapsule, '● 0 active   11.8s | 38.1 t/s | 5h 57% | Ctx 17%');
 
   const ansiCapsule = h.formatCliStatusLineCapsule(
     {
@@ -2002,7 +2002,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
   assert.equal(/\x1b\]/.test(ansiCapsule), false, 'Contains zero OSC sequences so Bubble Tea width never breaks');
   assert.equal(
     ansiCapsule.replace(/\x1b\[[0-9;]*m/g, ''),
-    '● 2 运行中 · 1 子   1.3s | 68.4 t/s |  余 22%  |  上下文 75% '
+    '● 2 active · 1 sub   1.3s | 68.4 t/s |  5h 22%  |  Ctx 75% '
   );
 
   // Full 3-column single-line bar with left shortcuts, centered pill metrics, and right mode/model/effort
@@ -2032,7 +2032,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
   const plainBar120 = inlineBar120.replace(/\x1b\[[0-9;]*m/g, '');
   assert.ok(plainBar120.startsWith('? for shortcuts  '), 'Keeps ? for shortcuts on the left');
   assert.ok(
-    plainBar120.includes('● 2 运行中   5.6s | 22.0 t/s |  余 54%  |  上下文  2% '),
+    plainBar120.includes('● 2 active   5.6s | 22.0 t/s |  5h 54%  |  Ctx  2% '),
     'Keeps compact pill gauges with right-aligned percentage and full chrome in 120 columns'
   );
   assert.ok(plainBar120.endsWith('  auto · Gemini 4 Hydrogen · medium'), 'Renders deduplicated mode · model · effort on the right');
@@ -2063,7 +2063,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
   const plainBar108 = inlineBar108.replace(/\x1b\[[0-9;]*m/g, '');
   assert.ok(plainBar108.startsWith('? for shortcuts  '), 'Keeps ? for shortcuts at 108 columns');
   assert.ok(
-    plainBar108.includes('● 2 运行中   5.6s | 22.0 t/s |  余 54%  |  上下文  2% '),
+    plainBar108.includes('● 2 active   5.6s | 22.0 t/s |  5h 54%  |  Ctx  2% '),
     'Fits compact pill gauges and full chrome even at 108 columns'
   );
   assert.ok(plainBar108.endsWith('  auto · Gemini 4 Hydrogen · medium'), 'Keeps full right chrome at 108 columns');
@@ -2092,7 +2092,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
     }
   );
   assert.ok(h.cliDisplayWidth(inlineBar80) <= 79, 'Narrow 80-col bar never overflows terminalWidth - 1');
-  assert.ok(inlineBar80.includes('5.6s | 22.0 t/s | 余 54% | 上下文 2%'));
+  assert.ok(inlineBar80.includes('5.6s | 22.0 t/s | 5h 54% | Ctx 2%'));
 
   // End-to-end filesystem + subprocess verification
   const tempRoot = mkdtempSync(fileURLToPath(new URL('./.cli-statusline-', import.meta.url)));
@@ -2241,7 +2241,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
       input: stdinPayload,
       encoding: 'utf8',
     }).trim();
-    assert.equal(capsuleOut, '● 0 运行中   1.8s | 38.1 t/s | 余 57% | 上下文 17%');
+    assert.equal(capsuleOut, '● 0 active   1.8s | 38.1 t/s | 5h 57% | Ctx 17%');
 
     // Full 3-column single-line E2E with terminal_width + cycle_mode + model + native stdin quota fallback
     const emptySnapDir = join(tempRoot, 'empty-data');
@@ -2279,7 +2279,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
     assert.equal(/\x1b\[48;2;/.test(fullLineOut), true, 'E2E ANSI output renders 24-bit pill background fill');
     const plainFullLine = fullLineOut.replace(/\x1b\[[0-9;]*m/g, '');
     assert.ok(plainFullLine.startsWith('? for shortcuts  '));
-    assert.ok(plainFullLine.includes('● 1 运行中   1.8s | 38.1 t/s |  余 54%  |  上下文  2% '));
+    assert.ok(plainFullLine.includes('● 1 active   1.8s | 38.1 t/s |  5h 54%  |  Ctx  2% '));
     assert.ok(plainFullLine.endsWith('  auto · Gemini 4 Hydrogen · medium'));
     assert.equal(h.cliDisplayWidth(fullLineOut), 129);
 
@@ -2290,7 +2290,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
         input: stdinPayload,
         encoding: 'utf8',
       }).trim();
-      assert.equal(cmdCapsuleOut, '● 0 运行中   1.8s | 38.1 t/s | 余 57% | 上下文 17%');
+      assert.equal(cmdCapsuleOut, '● 0 active   1.8s | 38.1 t/s | 5h 57% | Ctx 17%');
 
       const spaceDir = join(tempRoot, 'Dir With Spaces');
       mkdirSync(spaceDir, { recursive: true });
@@ -2306,7 +2306,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
         input: stdinPayload,
         encoding: 'utf8',
       }).trim();
-      assert.equal(autorunOut, '● 0 运行中   1.8s | 38.1 t/s | 余 57% | 上下文 17%');
+      assert.equal(autorunOut, '● 0 active   1.8s | 38.1 t/s | 5h 57% | Ctx 17%');
     }
 
     // Verify compaction-line precedence: when local trajectory reports maxContextTokens (e.g. 512k),
@@ -2369,7 +2369,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
       encoding: 'utf8',
     }).trim();
     assert.ok(
-      limitOut.includes('上下文 92%'),
+      limitOut.includes('Ctx 92%'),
       `expected compaction-limit 92% instead of physical 42%, got: ${limitOut}`
     );
     assert.equal(limitOut.includes('42%'), false);
@@ -2379,7 +2379,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
       encoding: 'utf8',
     }).trim();
     assert.equal(/\x1b\[48;2;124;42;48m/.test(limitAnsiOut), true, '92% compaction limit uses danger crimson pill');
-    assert.ok(limitAnsiOut.replace(/\x1b\[[0-9;]*m/g, '').includes(' 上下文 92% '));
+    assert.ok(limitAnsiOut.replace(/\x1b\[[0-9;]*m/g, '').includes(' Ctx 92% '));
 
     // Verify real non-test.invalid buildTelemetryPayload writes cli-status-snapshot.json cleanly without throwing
     const builderUrl = new URL('../backend/telemetry-builder.mjs', import.meta.url).href;

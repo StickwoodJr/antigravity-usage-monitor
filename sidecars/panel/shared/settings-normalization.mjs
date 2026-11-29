@@ -659,6 +659,7 @@ export function normalizePrismCodeFont(raw) {
 
 export function normalizePrismAmbientIntensity(raw) {
   const clean = String(raw ?? '').trim();
+  if (!clean) return '100';
   if (PRISM_AMBIENT_INTENSITY_KEYS.includes(clean)) return clean;
   const num = Number(clean);
   if (Number.isFinite(num)) {

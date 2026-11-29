@@ -59,10 +59,11 @@
     prismThreshold: 0.20,
     nebulaTint: 0.58,
     nebulaLift: 1.08,
-    nebulaFrameMs: 28,
+    nebulaFrameMs: 45,
     nebulaPeriods: [8.4, 10.8, 12.8],
   };
-  const WAVE_STEP = 1 / 600;
+  const WAVE_STEP = 1 / 260;
+  const WAKE_STEP = 1 / 140;
   const MAX_ADVANCE = 0.05;
   const REST_HEIGHT = 0.003;
   const DIGITS = '0123456789';
@@ -113,6 +114,12 @@
   function smooth(value) {
     const clamped = M.max(0, M.min(1, value));
     return clamped * clamped * (3 - 2 * clamped);
+  }
+  function fastTanh(x) {
+    if (x >= 3.5) return 1;
+    if (x <= -3.5) return -1;
+    const x2 = x * x;
+    return (x * (27 + x2)) / (27 + 9 * x2);
   }
   function cloudClear(x, y) {
     const noise = fractalNoise(x / RIPPLE.cloudScale, y / RIPPLE.cloudScale);
@@ -254,6 +261,8 @@
     const invH2 = 1 / heightSquared;
     const loadDecay = M.exp(-WAVE_STEP / RIPPLE.injectLoadDecay);
     const wakeLoadDecay = M.exp(-WAVE_STEP / 0.2);
+    const loadDecayWake = M.exp(-WAKE_STEP / RIPPLE.injectLoadDecay);
+    const wakeLoadDecayWake = M.exp(-WAKE_STEP / 0.2);
     const knee = RIPPLE.heightKnee;
     const span = M.max(0.01, RIPPLE.heightCap - RIPPLE.heightKnee);
     const sources = [];
@@ -262,6 +271,7 @@
     let load = 0;
     let wakeLoad = 0;
     let baseSpeedPrimed = false;
+    let highSpeed = false;
     let actC0 = columns;
     let actC1 = -1;
     let actR0 = rows;
@@ -321,6 +331,7 @@
     }
     function raiseSpeeds(column, row) {
       primeFarBaseline();
+      highSpeed = true;
       const nearMinusFar = RIPPLE.speedNear - RIPPLE.speedFar;
       const maxReachPx = RIPPLE.speedFalloff * 4.6;
       const maxReachSq = maxReachPx * maxReachPx;
@@ -349,6 +360,8 @@
       primeFarBaseline();
       const wakeBoost = (RIPPLE.speedNear - RIPPLE.speedFar) * (0.14 + 0.14 * speedNorm);
       const reachPx = RIPPLE.speedFalloff * 0.65;
+      const reachPxSq = reachPx * reachPx;
+      const invFalloff = 1 / (RIPPLE.speedFalloff * 0.55);
       const reachCols = M.ceil(reachPx / cellWidth);
       const reachRows = M.ceil(reachPx / cellHeight);
       const r0 = M.max(0, row - reachRows);
@@ -358,12 +371,14 @@
       for (let r = r0; r <= r1; r++) {
         const dy = (r - row) * cellHeight;
         const dy2 = dy * dy;
+        const rowBase = r * columns;
         for (let c = c0; c <= c1; c++) {
           const dx = (c - column) * cellWidth;
-          const dist = M.sqrt(dx * dx + dy2);
-          if (dist > reachPx) continue;
-          const cell = r * columns + c;
-          const speed = (RIPPLE.speedFar + wakeBoost * M.exp(-dist / (RIPPLE.speedFalloff * 0.55))) * speedFactor[cell];
+          const d2 = dx * dx + dy2;
+          if (d2 > reachPxSq) continue;
+          const dist = M.sqrt(d2);
+          const cell = rowBase + c;
+          const speed = (RIPPLE.speedFar + wakeBoost * M.exp(-dist * invFalloff)) * speedFactor[cell];
           const squared = speed * speed;
           if (squared > speedSquared[cell]) speedSquared[cell] = squared;
         }
@@ -379,58 +394,80 @@
       const n = 1 + wakeLoad;
       return M.tanh(k * n) / (M.tanh(k) * n);
     }
-    function drive() {
+    function drive(ws) {
       let keep = 0;
       for (let s = 0; s < sources.length; s++) {
         const source = sources[s];
         if (source.delay > 0) {
-          source.delay -= WAVE_STEP;
+          source.delay -= ws;
           sources[keep++] = source;
           continue;
         }
         const freq = source.frequency || RIPPLE.sourceFrequency;
         const envelope = M.sin((M.PI * source.time) / source.duration);
         const rate = M.cos(TAU * freq * source.time) * TAU * RIPPLE.sourceFrequency;
-        const radius = RIPPLE.sourceRadius * source.radiusScale;
-        const inv2r2 = 1 / (2 * radius * radius);
-        const gain = RIPPLE.sourceAmplitude * source.amplitudeScale * envelope * rate * WAVE_STEP;
-        const reachColumns = M.ceil((radius * 3) / cellWidth);
-        const reachRows = M.ceil((radius * 3) / cellHeight);
-        const r0 = M.max(0, source.row - reachRows);
-        const r1 = M.min(rows - 1, source.row + reachRows);
-        const c0 = M.max(0, source.column - reachColumns);
-        const c1 = M.min(columns - 1, source.column + reachColumns);
+        const gain = RIPPLE.sourceAmplitude * source.amplitudeScale * envelope * rate * ws;
+        if (M.abs(gain) < 1e-6) {
+          source.time += ws;
+          if (source.time < source.duration) sources[keep++] = source;
+          continue;
+        }
+        let k = source._k;
+        if (!k) {
+          const radius = RIPPLE.sourceRadius * source.radiusScale;
+          const inv2r2 = 1 / (2 * radius * radius);
+          const reachColumns = M.ceil((radius * 3) / cellWidth);
+          const reachRows = M.ceil((radius * 3) / cellHeight);
+          const r0 = M.max(0, source.row - reachRows);
+          const r1 = M.min(rows - 1, source.row + reachRows);
+          const c0 = M.max(0, source.column - reachColumns);
+          const c1 = M.min(columns - 1, source.column + reachColumns);
+          const ey = new Float32Array(r1 - r0 + 1);
+          for (let r = r0; r <= r1; r++) {
+            const dy = (r - source.row) * cellHeight;
+            ey[r - r0] = M.exp(-(dy * dy) * inv2r2);
+          }
+          const ex = new Float32Array(c1 - c0 + 1);
+          for (let c = c0; c <= c1; c++) {
+            const dx = (c - source.column) * cellWidth;
+            ex[c - c0] = M.exp(-(dx * dx) * inv2r2);
+          }
+          k = source._k = { r0, r1, c0, c1, ex, ey };
+        }
+        const { r0, r1, c0, c1, ex, ey } = k;
         if (r0 < actR0) actR0 = r0;
         if (r1 > actR1) actR1 = r1;
         if (c0 < actC0) actC0 = c0;
         if (c1 > actC1) actC1 = c1;
         for (let r = r0; r <= r1; r++) {
-          const dy = (r - source.row) * cellHeight;
-          const dy2 = dy * dy;
+          const gy = gain * ey[r - r0];
           const rowBase = r * columns;
           for (let c = c0; c <= c1; c++) {
-            const dx = (c - source.column) * cellWidth;
             const i = rowBase + c;
-            let v = height[i] + gain * M.exp(-(dx * dx + dy2) * inv2r2);
+            let v = height[i] + gy * ex[c - c0];
             const av = v < 0 ? -v : v;
             if (av > knee) v = (v < 0 ? -1 : 1) * (knee + span * M.tanh((av - knee) / span));
             height[i] = v;
           }
         }
-        source.time += WAVE_STEP;
+        source.time += ws;
         if (source.time < source.duration) sources[keep++] = source;
       }
       sources.length = keep;
     }
-    function step() {
+    function step(ws, ld, wld) {
       let peak = 0;
       if (actC0 <= actC1 && actR0 <= actR1) {
         const rStart = M.max(0, actR0 - 1);
         const rEnd = M.min(rows - 1, actR1 + 1);
         const cStart = M.max(0, actC0 - 1);
         const cEnd = M.min(columns - 1, actC1 + 1);
-        const decayMul = 1 - 0.35 * WAVE_STEP;
-        for (let r = rStart; r <= rEnd; r++) {
+        const decayMul = 1 - 0.35 * ws;
+        const rIn0 = M.max(1, rStart);
+        const rIn1 = M.min(rows - 2, rEnd);
+        const cIn0 = M.max(1, cStart);
+        const cIn1 = M.min(columns - 2, cEnd);
+        const stepBorderRow = (r) => {
           const rowBase = r * columns;
           const hasAbove = r > 0;
           const hasBelow = r < rows - 1;
@@ -442,32 +479,62 @@
             const above = hasAbove ? height[cell - columns] : here;
             const below = hasBelow ? height[cell + columns] : here;
             const laplacian = (left + right - 2 * here) * invW2 + (above + below - 2 * here) * invH2;
-            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * WAVE_STEP;
+            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+          }
+        };
+        if (rStart === 0 && rStart <= rEnd) stepBorderRow(0);
+        for (let r = rIn0; r <= rIn1; r++) {
+          const rowBase = r * columns;
+          if (cStart === 0 && cStart <= cEnd) {
+            const cell = rowBase;
+            const here = height[cell];
+            const right = columns > 1 ? height[cell + 1] : here;
+            const laplacian = (right - here) * invW2 + (height[cell - columns] + height[cell + columns] - 2 * here) * invH2;
+            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+          }
+          for (let c = cIn0; c <= cIn1; c++) {
+            const cell = rowBase + c;
+            const here2 = 2 * height[cell];
+            const laplacian = (height[cell - 1] + height[cell + 1] - here2) * invW2 + (height[cell - columns] + height[cell + columns] - here2) * invH2;
+            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+          }
+          if (cEnd === columns - 1 && cEnd > cStart && cEnd > 0) {
+            const cell = rowBase + cEnd;
+            const here = height[cell];
+            const laplacian = (height[cell - 1] - here) * invW2 + (height[cell - columns] + height[cell + columns] - 2 * here) * invH2;
+            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
           }
         }
+        if (rEnd === rows - 1 && rEnd > rStart && rEnd > 0) stepBorderRow(rEnd);
         let nC0 = columns;
         let nC1 = -1;
         let nR0 = rows;
         let nR1 = -1;
         for (let r = rStart; r <= rEnd; r++) {
           const rowBase = r * columns;
+          let rC0 = columns;
+          let rC1 = -1;
           for (let c = cStart; c <= cEnd; c++) {
             const cell = rowBase + c;
             const vel = velocity[cell];
-            let h = (height[cell] + vel * WAVE_STEP) * decayMul;
+            let h = (height[cell] + vel * ws) * decayMul;
             const a = h < 0 ? -h : h;
             const av = vel < 0 ? -vel : vel;
             if (a > peak) peak = a;
-            if (a > 1e-5 || av > 5e-5) {
+            if (a > 1.5e-4 || av > 6e-4) {
               height[cell] = h;
-              if (c < nC0) nC0 = c;
-              if (c > nC1) nC1 = c;
-              if (r < nR0) nR0 = r;
-              if (r > nR1) nR1 = r;
+              if (rC0 === columns) rC0 = c;
+              rC1 = c;
             } else if (h !== 0 || vel !== 0) {
               height[cell] = 0;
               velocity[cell] = 0;
             }
+          }
+          if (rC1 >= 0) {
+            if (rC0 < nC0) nC0 = rC0;
+            if (rC1 > nC1) nC1 = rC1;
+            if (r < nR0) nR0 = r;
+            nR1 = r;
           }
         }
         actC0 = nC0;
@@ -475,7 +542,7 @@
         actR0 = nR0;
         actR1 = nR1;
       }
-      drive();
+      drive(ws);
       if (peak === 0 && actC0 <= actC1) {
         for (let r = actR0; r <= actR1; r++) {
           const rowBase = r * columns;
@@ -485,8 +552,8 @@
           }
         }
       }
-      load *= loadDecay;
-      wakeLoad *= wakeLoadDecay;
+      load *= ld;
+      wakeLoad *= wld;
       moving = sources.length > 0 || peak > REST_HEIGHT;
       if (!moving) {
         if (actC0 <= actC1 && actR0 <= actR1) {
@@ -504,6 +571,7 @@
         load = 0;
         wakeLoad = 0;
         baseSpeedPrimed = false;
+        highSpeed = false;
         actC0 = columns;
         actC1 = -1;
         actR0 = rows;
@@ -572,7 +640,7 @@
           moving = true;
           return;
         }
-        if (sources.length >= 24) {
+        if (sources.length >= 12) {
           const dropIdx = sources.findIndex((src) => src.skimmer);
           if (dropIdx >= 0) sources.splice(dropIdx, 1);
         }
@@ -590,11 +658,29 @@
         wakeLoad = M.min(2.4, wakeLoad + 0.28);
         moving = true;
       },
+      getBounds(out) {
+        out[0] = actR0;
+        out[1] = actR1;
+        out[2] = actC0;
+        out[3] = actC1;
+        return out;
+      },
       advance(seconds) {
+        if (!moving) {
+          behind = 0;
+          return;
+        }
+        const ws = highSpeed ? WAVE_STEP : WAKE_STEP;
+        const ld = highSpeed ? loadDecay : loadDecayWake;
+        const wld = highSpeed ? wakeLoadDecay : wakeLoadDecayWake;
         behind += M.min(seconds, MAX_ADVANCE);
-        while (behind >= WAVE_STEP) {
-          step();
-          behind -= WAVE_STEP;
+        while (behind >= ws) {
+          step(ws, ld, wld);
+          behind -= ws;
+          if (!moving) {
+            behind = 0;
+            break;
+          }
         }
       },
     };
@@ -764,14 +850,29 @@ color = vec4(rgb * a, a);
       strength: cfg ? M.max(0, M.min(1, Number(cfg.strength ?? 1))) : 0,
     };
   }
+  function isSoftwareWebGL(gl) {
+    try {
+      let info = String(gl.getParameter(gl.RENDERER) || '');
+      const dbg = gl.getExtension && gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        const unmasked = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+        if (unmasked) info += ' ' + unmasked;
+      }
+      return /swiftshader|llvmpipe|softpipe|software|basic render driver|mesa offscreen|subzero/i.test(info);
+    } catch {
+      return false;
+    }
+  }
   function createWebGL2Renderer(canvas, columns, rows) {
     const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false });
     if (!gl || gl.isContextLost?.()) return null;
+    const isSoftware = isSoftwareWebGL(gl);
     const atlasCanvas = canvas.ownerDocument.createElement('canvas');
     const atlasContext = atlasCanvas.getContext('2d');
     if (!atlasContext) return null;
     const data = new Uint8Array(columns * rows * 4);
     let program, cellTexture, atlasTexture, uniforms, atlasKey = '';
+    let lastW = -1, lastH = -1, lastDpr = -1, lastDark = -1, lastSpec = -1;
     function compile(type, source) {
       const sh = gl.createShader(type);
       gl.shaderSource(sh, source);
@@ -819,6 +920,7 @@ color = vec4(rgb * a, a);
       gl.uniform1i(uniforms.cells, 0);
       gl.uniform1i(uniforms.atlas, 1);
       atlasKey = '';
+      lastW = lastH = lastDpr = lastDark = lastSpec = -1;
     }
     function buildAtlas(font, dpr) {
       const key = font + '|' + dpr;
@@ -851,16 +953,24 @@ color = vec4(rgb * a, a);
     }
     return {
       mode: 'webgl2',
+      isSoftware,
       data,
       build,
       isContextLost: () => Boolean(gl.isContextLost?.()),
       draw(palette, dpr, uploadCells = true) {
         if (!program || gl.isContextLost?.()) return;
         buildAtlas(palette.fontFamily, dpr);
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.uniform2f(uniforms.size, canvas.width, canvas.height);
-        gl.uniform2f(uniforms.grid, columns, rows);
-        gl.uniform2f(uniforms.cellPixels, RIPPLE.cellWidth * dpr, RIPPLE.cellHeight * dpr);
+        const w = canvas.width;
+        const h = canvas.height;
+        if (w !== lastW || h !== lastH || dpr !== lastDpr) {
+          gl.viewport(0, 0, w, h);
+          gl.uniform2f(uniforms.size, w, h);
+          gl.uniform2f(uniforms.grid, columns, rows);
+          gl.uniform2f(uniforms.cellPixels, RIPPLE.cellWidth * dpr, RIPPLE.cellHeight * dpr);
+          lastW = w;
+          lastH = h;
+          lastDpr = dpr;
+        }
         gl.uniform3f(uniforms.ink, palette.ink[0] / 255, palette.ink[1] / 255, palette.ink[2] / 255);
         gl.uniform3f(uniforms.wave, palette.wave[0] / 255, palette.wave[1] / 255, palette.wave[2] / 255);
         const aura = readAura(palette);
@@ -870,8 +980,15 @@ color = vec4(rgb * a, a);
         gl.uniform4f(uniforms.optics, RIPPLE.auraTint * (specCode === 5 ? 0.55 : 1), RIPPLE.prismTint * (specCode === 5 ? 0.45 : 1), RIPPLE.prismCap, palette.prismStrength);
         gl.uniform1f(uniforms.auraLift, RIPPLE.auraLift * amb * (palette.auraLiftScale ?? 1));
         gl.uniform1f(uniforms.auraPhase, palette.auraPhase || 0);
-        gl.uniform1f(uniforms.lightMode, palette.dark === false ? 1 : 0);
-        gl.uniform1f(uniforms.spectrumMode, specCode);
+        const darkVal = palette.dark === false ? 1 : 0;
+        if (darkVal !== lastDark) {
+          gl.uniform1f(uniforms.lightMode, darkVal);
+          lastDark = darkVal;
+        }
+        if (specCode !== lastSpec) {
+          gl.uniform1f(uniforms.spectrumMode, specCode);
+          lastSpec = specCode;
+        }
         const neb = palette.nebula;
         const n0 = neb && neb[0];
         const n1 = neb && neb[1];
@@ -887,8 +1004,6 @@ color = vec4(rgb * a, a);
         if (uploadCells !== false) {
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, data);
         }
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
       dispose(keep) {
@@ -1189,6 +1304,12 @@ color = vec4(rgb * a, a);
     let glowing = false;
     let prismBurst = 0;
     let stale = true;
+    let lastDrift = -Infinity;
+    let litR0 = rows;
+    let litR1 = -1;
+    let litC0 = columns;
+    let litC1 = -1;
+    const wBounds = [0, -1, 0, -1];
     const colClouds = new Array(M.max(0, columns));
     const featherCols = M.max(1, columns * RIPPLE.edgeFeather);
     const featherRows = M.max(1, rows * RIPPLE.edgeFeather);
@@ -1311,6 +1432,7 @@ color = vec4(rgb * a, a);
     }
     return {
       mode: renderer ? renderer.mode : 'none',
+      isSoftware: Boolean(renderer && renderer.isSoftware),
       isContextLost: () => Boolean(renderer && renderer.isContextLost && renderer.isContextLost()),
       invalidate() { stale = true; },
       setCalmZones(zones) {
@@ -1404,7 +1526,7 @@ color = vec4(rgb * a, a);
           eff.dark !== lastIdleDark ||
           eff.alphaScale !== lastIdleAlphaScale ||
           renderer.mode !== 'webgl2' ||
-          M.abs(now - lastIdleRefreshMs) >= RIPPLE.nebulaFrameMs;
+          M.abs(now - lastIdleRefreshMs) >= 120;
 
         if (renderer.mode === 'webgl2' && !needIdleRefresh && !waveActive && !glowing && burst <= 0) {
           renderer.draw(eff, canvas.width / (columns * cellWidth), false);
@@ -1447,15 +1569,31 @@ color = vec4(rgb * a, a);
         const idleThemeScale = idleAlpha * themeScale;
         const height = waves.height;
         const { data } = renderer;
-        for (let c = 0; c < columns; c++) {
-          colClouds[c] = cloudColumn(c + drift);
+        if (drift !== lastDrift) {
+          lastDrift = drift;
+          for (let c = 0; c < columns; c++) {
+            colClouds[c] = cloudColumn(c + drift);
+          }
         }
+        let rStart = 0, rEnd = rows - 1, cStart = 0, cEnd = columns - 1;
+        if (!needIdleRefresh && typeof waves.getBounds === 'function') {
+          waves.getBounds(wBounds);
+          const wR0 = wBounds[0] <= wBounds[1] ? M.max(0, wBounds[0] - 1) : rows;
+          const wR1 = wBounds[0] <= wBounds[1] ? M.min(rows - 1, wBounds[1] + 1) : -1;
+          const wC0 = wBounds[2] <= wBounds[3] ? M.max(0, wBounds[2] - 1) : columns;
+          const wC1 = wBounds[2] <= wBounds[3] ? M.min(columns - 1, wBounds[3] + 1) : -1;
+          rStart = litR0 < wR0 ? litR0 : wR0;
+          rEnd = litR1 > wR1 ? litR1 : wR1;
+          cStart = litC0 < wC0 ? litC0 : wC0;
+          cEnd = litC1 > wC1 ? litC1 : wC1;
+        }
+        let nLitR0 = rows, nLitR1 = -1, nLitC0 = columns, nLitC1 = -1;
         let brightest = 0;
-        for (let row = 0; row < rows; row++) {
+        for (let row = rStart; row <= rEnd; row++) {
           const rowBase = row * columns;
           const hasAbove = row > 0;
           const hasBelow = row < rows - 1;
-          for (let column = 0; column < columns; column++) {
+          for (let column = cStart; column <= cEnd; column++) {
             const cell = rowBase + column;
             const here = height[cell];
             const prevG = glow[cell];
@@ -1472,19 +1610,25 @@ color = vec4(rgb * a, a);
               continue;
             }
             const breath = 1 - breathHalf * (1 + bs * breathCos[cell] + bc * breathSin[cell]);
-            const strength = M.tanh(RIPPLE.waveGain * (here < 0 ? -here : here));
+            const strength = here === 0 ? 0 : fastTanh(RIPPLE.waveGain * (here < 0 ? -here : here));
             const decayed = prevG * decay;
             const shown = decayed > strength ? decayed : strength;
             const lit = shown < 0.01 ? 0 : shown;
             glow[cell] = lit;
             wasLit[cell] = lit > 0 ? 1 : 0;
+            if (lit > 0) {
+              if (row < nLitR0) nLitR0 = row;
+              if (row > nLitR1) nLitR1 = row;
+              if (column < nLitC0) nLitC0 = column;
+              if (column > nLitC1) nLitC1 = column;
+            }
             let alpha = idleAlpha * colClouds[column][row] * breath;
             let packed = 0;
             let waveMix = strength;
             if (lit > 0) {
               if (lit > brightest) brightest = lit;
               const rawRatio = (patch[cell] * (lit * RIPPLE.glowAlpha + strength * RIPPLE.waveAlpha)) * invCap;
-              alpha += cap * M.tanh(rawRatio);
+              alpha += cap * fastTanh(rawRatio);
               const sBoost = strength * 1.15;
               const lBoost = lit * 0.42;
               const mixRaw = sBoost > lBoost ? sBoost : lBoost;
@@ -1502,7 +1646,7 @@ color = vec4(rgb * a, a);
                 const amt = smooth((g - prismThreshold) * invPrismSpan);
                 const level = M.round(amt * PRISM_LEVELS);
                 if (level > 0) {
-                  let hue = M.atan2(gy, gx + 1e-6) * bandScale + M.tanh(here * 2.4) * 0.3;
+                  let hue = M.atan2(gy, gx + 1e-6) * bandScale + fastTanh(here * 2.4) * 0.3;
                   hue -= M.floor(hue);
                   packed = (level << 5) | (M.floor(hue * HUE_LEVELS) & 31);
                 }
@@ -1516,6 +1660,10 @@ color = vec4(rgb * a, a);
             data[at + 3] = packed;
           }
         }
+        litR0 = nLitR0;
+        litR1 = nLitR1;
+        litC0 = nLitC0;
+        litC1 = nLitC1;
         renderer.draw(eff, canvas.width / (columns * cellWidth));
         if (burst > 0) {
           prismBurst = still ? 0 : burst * M.exp(-M.max(0.016, rawDt) / 0.38);
@@ -1686,13 +1834,16 @@ mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 float fbm(vec2 p) {
 float v = 0.0;
-float a = 0.5;
-for (int i = 0; i < 4; i++) {
+float a = 0.5714286;
+for (int i = 0; i < 3; i++) {
 v += a * noise(p);
 p = p * 2.03 + 17.1;
 a *= 0.5;
 }
 return v;
+}
+float fbm2(vec2 p) {
+return 0.6666667 * noise(p) + 0.3333333 * noise(p * 2.03 + 17.1);
 }
 float halftone(vec2 px, vec2 res, float y, float t, float cell, float msk) {
 float persp = 1.0 / (0.55 + y);
@@ -1701,7 +1852,7 @@ g.y += 10.0 * sin(g.x * 0.007 + t * 0.42) + 3.2 * sin(g.x * 0.019 - t * 0.28) - 
 vec2 uvCell = g / cell;
 vec2 c = fract(uvCell) - 0.5;
 float dist = length(c);
-float aa = clamp(fwidth(dist) * 1.15, 0.035, 0.14);
+float aa = clamp(1.15 * persp / (max(uDpr, 0.2) * cell), 0.035, 0.14);
 float r = 0.08 + 0.16 * msk;
 return (1.0 - smoothstep(r - aa, r + aa * 0.35, dist)) * msk;
 }
@@ -1782,25 +1933,29 @@ outColor = vec4(0.0);
 return;
 }
 float topFeather = 1.0 - smoothstep(1.15 + 0.14 * surgeUp, 1.58 + 0.22 * surgeUp, yCut);
-vec2 px = gl_FragCoord.xy / max(uDpr, 0.5);
-vec2 res = uRes / max(uDpr, 0.5);
+float dprSafe = max(uDpr, 0.2);
+vec2 px = gl_FragCoord.xy / dprSafe;
+vec2 res = uRes / dprSafe;
 float t = uTime;
-vec2 p = (px - res * 0.5) / max(res.y, 1.0);
-vec2 q = p + 0.09 * vec2(fbm(p * 2.0 + vec2(t * 0.16, 0.0)), fbm(p * 2.0 + vec2(3.1, -t * 0.13))) - 0.045;
 float y = uv.y / reach;
 float waveA = sin(uv.x * 5.2 - t * 0.68);
 float waveB = sin(uv.x * 8.6 + t * 0.46 + 1.4);
 float curtain = 0.5 + 0.32 * waveA + 0.18 * waveB;
 float jut = (fbm(vec2(px.x / 220.0 + t * 0.18, t * 0.11)) - 0.5) * 0.68 + (waveA * 0.65 + waveB * 0.35) * 0.24;
-float h = y + stretch * (0.36 * jut + 0.11 * (fbm(vec2(px.x / 90.0 - t * 0.21, t * 0.14 + 3.0)) - 0.5));
+float h = y + stretch * (0.36 * jut + 0.11 * (fbm2(vec2(px.x / 90.0 - t * 0.21, t * 0.14 + 3.0)) - 0.5));
 float glow = exp(-max(h, 0.0) * max(h, 0.0) * 4.0) * (0.76 + 0.42 * curtain) * mix(0.35, 1.0, smoothstep(0.0, 0.3, uv.x) * (1.0 - smoothstep(0.7, 1.0, uv.x)));
-float basePhase = px.x / max(res.x, 1.0) * 0.9 + t * 0.15 + 0.22 * fbm(q * 1.5);
+if (glow < 0.001 && abs(uSurge) <= 0.0001) {
+outColor = vec4(0.0);
+return;
+}
+vec2 p = (px - res * 0.5) / max(res.y, 1.0);
+vec2 q = p + 0.09 * vec2(fbm2(p * 2.0 + vec2(t * 0.16, 0.0)), fbm2(p * 2.0 + vec2(3.1, -t * 0.13))) - 0.045;
+float basePhase = px.x / max(res.x, 1.0) * 0.9 + t * 0.15 + 0.22 * fbm2(q * 1.5);
 float semId = floor(uSemantic + 0.001);
 float semW = semId > 0.5 ? clamp(1.0 - (uSemantic - semId) / 0.98, 0.0, 1.0) : 0.0;
 vec3 base = sm(spectrumBaseDark(uSpectrum, basePhase), 1.0, basePhase, semId, semW);
 float n = fbm(q * 3.0 + t * 0.16);
 float field = (1.0 - exp(-1.8 * glow * (0.75 + 0.45 * n))) / (1.0 - exp(-1.8 * 1.2));
-float pPhase = uv.x * 1.18 - t * 0.18 + 0.28 * fbm(q * 2.1 + vec2(0.0, t * 0.12)) + 0.14 * y;
 vec3 dotPrismTint = vec3(0.0);
 float dotPrismMix = 0.0;
 float dotBoost = 0.0;
@@ -1810,6 +1965,9 @@ float chimeWave = 0.0;
 float chimePhase = 0.0;
 bool M = abs(uSpectrum - 5.0) < 0.5;
 float effPrism = M ? uPrism * 0.28 : uPrism;
+float pPhase = (uDark <= 0.5 || effPrism > 0.0001 || abs(uSurge) > 0.0001)
+? (uv.x * 1.18 - t * 0.18 + 0.28 * fbm2(q * 2.1 + vec2(0.0, t * 0.12)) + 0.14 * y)
+: 0.0;
 if (effPrism > 0.0001 || abs(uSurge) > 0.0001) {
 vec3 pCol = sm(spectrumPrismDark(uSpectrum, pPhase), 1.0, pPhase, semId, semW);
 if (effPrism > 0.0001) {
@@ -1838,7 +1996,7 @@ field *= topFeather;
 dotBoost *= topFeather;
 float band = smoothstep(0.3, 0.55, field) * (1.0 - smoothstep(0.7, 0.98, field));
 float dotMsk = clamp(band * 0.8 * smoothstep(0.12, 0.32, -jut) + dotBoost, 0.0, 1.0);
-float dA = halftone(px, res, uv.y, t, 7.0, dotMsk);
+float dA = dotMsk > 0.001 ? halftone(px, res, uv.y, t, 7.0, dotMsk) : 0.0;
 float grain=hash(px+fract(t*7.)*91.)-.5;
 vec3 c,dc;float a,da;
 if(uDark>.5){
@@ -1887,7 +2045,10 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
       ? canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false })
       : null;
     if (!gl || gl.isContextLost?.()) return null;
+    const isSoftware = isSoftwareWebGL(gl);
     let program = null;
+    let lastW = -1;
+    let lastH = -1;
     const u = {};
     function compile(type, source) {
       const sh = gl.createShader(type);
@@ -1921,6 +2082,8 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
       for (const name of ['uRes', 'uDpr', 'uTime', 'uDark', 'uReach', 'uIntensity', 'uStretch', 'uPresence', 'uPrism', 'uSurge', 'uSpeed', 'uSpectrum', 'uSemantic']) {
         u[name] = gl.getUniformLocation(program, name);
       }
+      lastW = -1;
+      lastH = -1;
     }
     try {
       build();
@@ -1930,6 +2093,7 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     }
     return {
       mode: 'webgl2',
+      isSoftware,
       build,
       isContextLost: () => Boolean(gl.isContextLost?.()),
       clear() {
@@ -1940,7 +2104,11 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
       },
       draw(w, h, dpr, timeSec, dark, intensity, presence, reach = DEFAULT_HORIZON_AURA.reach, prism = 0, surge = 0, speed = 1, spectrumCode = 0, semanticCode = 0) {
         if (!program || gl.isContextLost?.()) return;
-        gl.viewport(0, 0, w, h);
+        if (w !== lastW || h !== lastH) {
+          gl.viewport(0, 0, w, h);
+          lastW = w;
+          lastH = h;
+        }
         gl.useProgram(program);
         gl.uniform2f(u.uRes, w, h);
         gl.uniform1f(u.uDpr, dpr);
@@ -1955,8 +2123,6 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
         gl.uniform1f(u.uSpeed, speed);
         if (u.uSpectrum) gl.uniform1f(u.uSpectrum, spectrumCode);
         if (u.uSemantic) gl.uniform1f(u.uSemantic, semanticCode);
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
       dispose(keep) {
@@ -2199,6 +2365,7 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     if (!canvas) {
       return {
         mode: 'none',
+        isSoftware: false,
         resize() {},
         invalidate() {},
         clear() {},
@@ -2218,7 +2385,8 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     const renderer = (force2D ? null : createBrandHorizonGLRenderer(canvas)) || createBrandHorizon2DRenderer(canvas);
     let cssW = M.max(0, Number(options.width ?? canvas.clientWidth ?? 0));
     let cssH = M.max(0, Number(options.height ?? canvas.clientHeight ?? 0));
-    let dpr = M.max(0.5, M.min(1.75, Number(options.dpr || 1)));
+    let dpr = M.max(0.2, M.min(1.75, Number(options.dpr || 1)));
+    const effDpr = (d) => (renderer && renderer.isSoftware ? M.max(0.2, +(d * 0.55).toFixed(3)) : d);
     const baseAura = {
       reach: clampFinite(options.reach, DEFAULT_HORIZON_AURA.reach, 0.05, 1),
       prism: clampFinite(options.prism, DEFAULT_HORIZON_AURA.prism, 0, 1),
@@ -2260,9 +2428,10 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     function syncSize(w, h, nextDpr) {
       const nw = M.max(0, M.round(Number(w || 0)));
       const nh = M.max(0, M.round(Number(h || 0)));
-      const nd = M.max(0.5, M.min(1.75, Number(nextDpr || dpr || 1)));
-      const pw = M.max(1, M.round(nw * nd));
-      const ph = M.max(1, M.round(nh * nd));
+      const nd = M.max(0.2, M.min(1.75, Number(nextDpr || dpr || 1)));
+      const ed = effDpr(nd);
+      const pw = M.max(1, M.round(nw * ed));
+      const ph = M.max(1, M.round(nh * ed));
       if (nw !== cssW || nh !== cssH || nd !== dpr || canvas.width !== pw || canvas.height !== ph) {
         cssW = nw;
         cssH = nh;
@@ -2410,7 +2579,10 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
         || M.abs(surge - lastSurge) >= 0.001
         || M.abs(speed - lastSpeed) >= 0.005;
       const isGpuGlow = Boolean(renderer && renderer.mode === 'webgl2');
-      const frameGap = isGpuGlow ? 0 : (ext ? 14 : (basePresence < 1 ? 33 : 42));
+      const fastGlow = M.abs(surge) > 0.001 || M.abs((semanticCode > 0 ? 1 : 0) - semMix) > 0.005 || speed > 1.05;
+      const frameGap = isGpuGlow
+        ? (renderer.isSoftware ? (fastGlow ? 66 : 120) : (fastGlow ? 24 : 50))
+        : (fastGlow ? 24 : (basePresence < 1 ? 33 : 66));
       if (!stale && !dirty && (still || (frameGap > 0 && M.abs(nowMs - lastDrawMs) < frameGap))) {
         if (forceStatic) sleeping = true;
         return false;
@@ -2451,7 +2623,7 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
       const intensity = isDefaultHome ? breath * (0.2 + 0.8 * strength) : breath * (0.55 + 0.45 * strength);
       const strengthGain = strength <= 0 ? 0 : (strength >= 0.999 ? 1 : M.pow(strength, 0.78));
       const presence = basePresence * strengthGain;
-      renderer.draw(canvas.width, canvas.height, dpr, 12 + flowSec, dark, intensity, presence, reach, prism, surge, speed, spectrumCode, effSem);
+      renderer.draw(canvas.width, canvas.height, effDpr(dpr), 12 + flowSec, dark, intensity, presence, reach, prism, surge, speed, spectrumCode, effSem);
       clearedZero = false;
       lastDrawMs = nowMs;
       lastDark = dark;
@@ -2467,6 +2639,7 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     }
     return {
       mode: renderer ? renderer.mode : 'none',
+      isSoftware: Boolean(renderer && renderer.isSoftware),
       isContextLost: () => Boolean(renderer && renderer.isContextLost && renderer.isContextLost()),
       resize(w, h, nextDpr) {
         syncSize(w, h, nextDpr);

@@ -31,6 +31,7 @@ import {
   mapPrismPatchToSettingsPatch,
   mapSettingsToPrismRuntimeConfig,
 } from '../shared/settings-normalization.mjs';
+import { WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_KEY } from '../shared/window-bridge-protocol.mjs';
 import { setPrismBridgeHooks } from './api-actions.mjs';
 import {
   DATA_DIR,
@@ -39,6 +40,7 @@ import {
   normalizeFullSettings,
   saveJson,
 } from './config.mjs';
+import { resolveEndpointContext } from './endpoint-registry.mjs';
 import { buildPrismHomeSnapshot } from './prism-home-adapter.mjs';
 import { resolveDevToolsPortCandidates } from './window-bridge.mjs';
 
@@ -117,7 +119,10 @@ function isHostTargetCandidate(target) {
   if (!wsUrl) return false;
   const url = String(target.url || '').toLowerCase();
   const title = String(target.title || '').trim();
-  if (/^(?:devtools:\/\/|data:|chrome:|chrome-extension:|edge:|blob:|plugin:)/.test(url)) {
+  if (/^(?:devtools:\/\/|data:|chrome:|chrome-extension:|edge:|blob:|plugin:|vscode-webview:)/.test(url)) {
+    return false;
+  }
+  if (/sharedprocess/i.test(url)) {
     return false;
   }
   if (/^(?:untitled|launchpad)$/i.test(title) || /\/launchpad(?:\.html)?(?:[?#]|$)/i.test(url)) {
@@ -459,20 +464,37 @@ export function createPrismCdpHost(options = {}) {
     }
   }
 
-  async function injectAllChannelsIntoSession(session) {
-    if (stopped || session.closed) return;
-    const runtimeCfg = getRuntimeConfig();
-    const ch1 = buildPrismChannel1Expression(runtimeCfg);
-    try {
-      if (ch1.expression) {
-        const res = await session.socket.send('Page.addScriptToEvaluateOnNewDocument', {
-          source: ch1.expression,
-        });
-        session.newDocScriptId = res?.identifier || null;
-      }
-    } catch {}
-    await evaluateOnSession(session, ch1.expression);
-    await syncLazyChannelsOnSession(session, runtimeCfg);
+  function injectAllChannelsIntoSession(session) {
+    if (stopped || !session || session.closed) return Promise.resolve();
+    const prev = session.injectChain || Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(async () => {
+        if (stopped || session.closed) return;
+        const runtimeCfg = getRuntimeConfig();
+        const ch1 = buildPrismChannel1Expression(runtimeCfg);
+        try {
+          if (ch1.expression && session.newDocCodeHash !== ch1.codeHash) {
+            if (session.newDocScriptId) {
+              await session.socket
+                .send('Page.removeScriptToEvaluateOnNewDocument', {
+                  identifier: session.newDocScriptId,
+                })
+                .catch(() => {});
+              session.newDocScriptId = null;
+            }
+            const res = await session.socket.send('Page.addScriptToEvaluateOnNewDocument', {
+              source: ch1.expression,
+            });
+            session.newDocScriptId = res?.identifier || null;
+            session.newDocCodeHash = ch1.codeHash || null;
+          }
+        } catch {}
+        await evaluateOnSession(session, ch1.expression);
+        await syncLazyChannelsOnSession(session, runtimeCfg);
+      });
+    session.injectChain = next;
+    return next;
   }
 
   async function handleBindingCall(session, params) {
@@ -533,11 +555,23 @@ export function createPrismCdpHost(options = {}) {
         return;
       }
       try {
+        const epExpr = `(() => { try { return String(window[${JSON.stringify(WINDOW_BRIDGE_KEY)}]?.[${JSON.stringify(WINDOW_BRIDGE_ENDPOINT_KEY)}] || 'local'); } catch { return 'local'; } })()`;
+        const epId = await evaluateOnSession(session, epExpr);
+        const ctx = resolveEndpointContext(epId || 'local');
+        if (!ctx.ok) {
+          await resolveSessionRpc(session, '__agPrismHomeResolve', reqId, {
+            ok: false,
+            error: ctx.error,
+            retryable: Boolean(ctx.retryable),
+          });
+          return;
+        }
         const snap = await buildPrismHomeSnapshot({
           range: input.range || 'all',
           workspace: input.workspace || 'all',
           includeArchived: input.includeArchived !== false,
           force: Boolean(input.force),
+          endpoint: ctx.endpoint,
         });
         await resolveSessionRpc(session, '__agPrismHomeResolve', reqId, snap);
       } catch (err) {
@@ -609,6 +643,8 @@ export function createPrismCdpHost(options = {}) {
       allowedMainContextIds: new Set(),
       settingsRequested: false,
       newDocScriptId: null,
+      newDocCodeHash: null,
+      injectChain: null,
       closed: false,
     };
     pageSessions.set(targetId, session);
@@ -636,7 +672,7 @@ export function createPrismCdpHost(options = {}) {
           session.allowedMainContextIds.clear();
         } else if (method === 'Runtime.bindingCalled') {
           void handleBindingCall(session, params);
-        } else if (method === 'Page.domContentEventFired' || method === 'Page.loadEventFired') {
+        } else if (method === 'Page.domContentEventFired') {
           void injectAllChannelsIntoSession(session);
         }
       },
@@ -654,13 +690,13 @@ export function createPrismCdpHost(options = {}) {
         return;
       }
       await sock.send('Page.enable');
-      await sock.send('Runtime.enable');
       try {
         const tree = await sock.send('Page.getFrameTree');
         if (tree?.frameTree?.frame?.id) {
           session.mainFrameId = String(tree.frameTree.frame.id);
         }
       } catch {}
+      await sock.send('Runtime.enable');
       for (const bName of ['__agPrismSetting', '__agPrismHomeCall', '__agPrismOmniCall', '__agPrismWallpaperCall']) {
         await sock.send('Runtime.addBinding', { name: bName }).catch(() => {});
       }

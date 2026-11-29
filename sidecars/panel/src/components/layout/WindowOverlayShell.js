@@ -3145,6 +3145,8 @@ export function mountWindowOverlay() {
   }
 
   let resizeObserver = null;
+  let lastDockedContainer = null;
+  let lastDockKind = '';
 
   function ensureCapsuleDocked() {
     if (disposed) return false;
@@ -3228,6 +3230,8 @@ export function mountWindowOverlay() {
       }
       if (capsuleHost.style.top) capsuleHost.style.top = '';
       if (capsuleHost.style.right) capsuleHost.style.right = '';
+      lastDockedContainer = targetContainer || null;
+      lastDockKind = kind || '';
 
       if (observedTitlebar !== titlebar) {
         observedTitlebar = titlebar;
@@ -3252,6 +3256,8 @@ export function mountWindowOverlay() {
       capsuleHost.style.display = 'none';
       patchAttr(capsuleHost, 'data-dock', 'pending-composer');
       patchAttr(capsuleHost, 'data-composer-push', null);
+      lastDockedContainer = null;
+      lastDockKind = '';
     } else if (bodyOrDoc) {
       if (capsuleHost.style.display === 'none') {
         capsuleHost.style.display = '';
@@ -3262,6 +3268,8 @@ export function mountWindowOverlay() {
       }
       patchAttr(capsuleHost, 'data-dock', 'fixed');
       patchAttr(capsuleHost, 'data-composer-push', null);
+      lastDockedContainer = null;
+      lastDockKind = '';
       updateFixedFallbackPosition();
     }
 
@@ -3719,6 +3727,12 @@ export function mountWindowOverlay() {
   };
   const onWindowResize = () => updateResponsiveLayout();
   const onPopState = () => syncHostRouteIfChanged();
+  const onOpenMonitorRequest = () => {
+    if (disposed) return;
+    if (!openSidebarExtension(capsuleHost)) {
+      setPopoverOpen(true);
+    }
+  };
   const onDocFocusIn = () => syncHostRouteIfChanged();
   const onVisibilityChange = () => {
     if (document.hidden) {
@@ -3744,17 +3758,126 @@ export function mountWindowOverlay() {
   let hostDomObserver = null;
   let hostDomRafId = 0;
   let hostDomMicrotaskPending = false;
+  let themeSyncRafId = 0;
+  let lastHostRouteCheckAt = 0;
+  let hostRouteDirty = true;
+
+  function isOverlayOrPrismNode(node) {
+    if (!node || node === document?.body || node === document?.documentElement || node === document?.head) {
+      return false;
+    }
+    const el = node.nodeType === 1 || node.tagName ? node : node.parentElement;
+    if (!el || el === document?.body || el === document?.documentElement || el === document?.head) {
+      return false;
+    }
+    if (el === capsuleHost || el === portalHost) return true;
+    const id = typeof el.id === 'string' ? el.id : '';
+    if (id && id.startsWith('ag-')) return true;
+    const cls = el.classList;
+    if (
+      cls &&
+      (cls.contains?.(TURN_SUMMARY_HOST_CLASS) ||
+        cls.contains?.('ces-root') ||
+        cls.contains?.('ces-inline') ||
+        cls.contains?.('ag-omni-menu'))
+    ) {
+      return true;
+    }
+    if (
+      el.hasAttribute?.('data-ag-owned') ||
+      el.hasAttribute?.('data-ag-prism-style') ||
+      el.hasAttribute?.('data-ag-cs-owned')
+    ) {
+      return true;
+    }
+    const pe = el.parentElement;
+    if (pe === capsuleHost || pe === portalHost) return true;
+    if (
+      pe &&
+      ((typeof pe.id === 'string' && pe.id.startsWith('ag-')) ||
+        pe.hasAttribute?.('data-ag-owned') ||
+        pe.hasAttribute?.('data-ag-prism-style') ||
+        pe.hasAttribute?.('data-ag-cs-owned'))
+    ) {
+      return true;
+    }
+    if (typeof el.closest === 'function') {
+      return Boolean(
+        el.closest(
+          `.${TURN_SUMMARY_HOST_CLASS}, [data-ag-owned], [data-ag-prism-style], [data-ag-cs-owned], [id^="ag-"], .ces-root, .ces-inline, .ag-omni-menu`
+        )
+      );
+    }
+    return false;
+  }
+
+  function isOverlayOrPrismRecord(r) {
+    if (!r) return false;
+    if (isOverlayOrPrismNode(r.target)) return true;
+    if (r.type !== 'childList') return false;
+    const added = r.addedNodes;
+    const removed = r.removedNodes;
+    const total = (added?.length || 0) + (removed?.length || 0);
+    if (!total) return false;
+    for (const list of [added, removed]) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i += 1) {
+        if (!isOverlayOrPrismNode(list[i])) return false;
+      }
+    }
+    return true;
+  }
+
+  function scheduleThemeSync() {
+    if (disposed) return;
+    const rafFn =
+      (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame.bind(window)
+        : null) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+    if (rafFn) {
+      if (themeSyncRafId) return;
+      themeSyncRafId = rafFn(() => {
+        themeSyncRafId = 0;
+        if (disposed) return;
+        syncWorkbenchThemeVars();
+        syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+      });
+      return;
+    }
+    syncWorkbenchThemeVars();
+    syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+  }
+
   function flushHostDomMutationCheck() {
     if (disposed) return;
-    syncHostRouteIfChanged();
+    const nowMs = Date.now();
+    const shouldCheckRouteAndTurns = hostRouteDirty || nowMs - lastHostRouteCheckAt >= 250;
+    if (shouldCheckRouteAndTurns) {
+      lastHostRouteCheckAt = nowMs;
+      hostRouteDirty = false;
+      syncHostRouteIfChanged();
+    }
     if (!observedWorkbench) {
       ensureWorkbenchThemeObserved();
     }
-    const dock = resolveRuntimeDockTarget();
-    if (!isDockPlacementSynced(dock)) {
-      scheduleDockSync();
+    const fastDockedOk =
+      Boolean(lastDockedContainer) &&
+      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar') &&
+      capsuleHost.isConnected &&
+      portalHost.isConnected &&
+      lastDockedContainer.isConnected &&
+      capsuleHost.parentElement === lastDockedContainer &&
+      capsuleHost.getAttribute('data-dock') === lastDockKind &&
+      capsuleHost.style.display !== 'none';
+    if (!fastDockedOk) {
+      const dock = resolveRuntimeDockTarget();
+      if (!isDockPlacementSynced(dock)) {
+        scheduleDockSync();
+      }
     }
-    syncChatTurnSummaries();
+    if (shouldCheckRouteAndTurns) {
+      syncChatTurnSummaries();
+    }
   }
   function scheduleHostDomMutationCheck() {
     if (disposed) return;
@@ -3783,9 +3906,15 @@ export function mountWindowOverlay() {
       if (document.body) resizeObserver.observe(document.body);
     }
     if (typeof MutationObserver !== 'undefined') {
-      themeObserver = new MutationObserver(() => {
-        syncWorkbenchThemeVars();
-        syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+      themeObserver = new MutationObserver((records) => {
+        if (
+          Array.isArray(records) &&
+          records.length > 0 &&
+          records.every(isOverlayOrPrismRecord)
+        ) {
+          return;
+        }
+        scheduleThemeSync();
       });
       if (document.head) {
         themeObserver.observe(document.head, {
@@ -3817,10 +3946,19 @@ export function mountWindowOverlay() {
                 r?.target === capsuleHost ||
                 r?.target === portalHost ||
                 r?.target?.classList?.contains?.(TURN_SUMMARY_HOST_CLASS) ||
-                r?.target?.closest?.(`.${TURN_SUMMARY_HOST_CLASS}`)
+                r?.target?.closest?.(`.${TURN_SUMMARY_HOST_CLASS}`) ||
+                isOverlayOrPrismRecord(r)
             )
           ) {
             return;
+          }
+          if (Array.isArray(records)) {
+            for (let i = 0; i < records.length; i += 1) {
+              if (records[i]?.type === 'attributes') {
+                hostRouteDirty = true;
+                break;
+              }
+            }
           }
           scheduleHostDomMutationCheck();
         });
@@ -3844,7 +3982,10 @@ export function mountWindowOverlay() {
   window.addEventListener?.('blur', onWindowBlur);
   window.addEventListener?.('resize', onWindowResize);
   window.addEventListener?.('popstate', onPopState);
-  navigator?.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
+  window.addEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
+  if (typeof navigator !== 'undefined') {
+    navigator.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
+  }
 
   const watchdogTimer = setInterval(() => {
     if (disposed) return;
@@ -4006,13 +4147,19 @@ export function mountWindowOverlay() {
         cancelAnimationFrame(dockRafId);
         dockRafId = 0;
       }
-      if (hostDomRafId) {
+      if (hostDomRafId || themeSyncRafId) {
         const cancelRaf =
           (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
             ? window.cancelAnimationFrame.bind(window)
             : null) || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
-        cancelRaf?.(hostDomRafId);
-        hostDomRafId = 0;
+        if (hostDomRafId) {
+          cancelRaf?.(hostDomRafId);
+          hostDomRafId = 0;
+        }
+        if (themeSyncRafId) {
+          cancelRaf?.(themeSyncRafId);
+          themeSyncRafId = 0;
+        }
       }
       stopPolling();
       stopAsyncTelemetryLoop();
@@ -4036,7 +4183,10 @@ export function mountWindowOverlay() {
       window.removeEventListener?.('blur', onWindowBlur);
       window.removeEventListener?.('resize', onWindowResize);
       window.removeEventListener?.('popstate', onPopState);
-      navigator?.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);
+      window.removeEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
+      if (typeof navigator !== 'undefined') {
+        navigator.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);
+      }
       restorePatchedActionToolbar();
       clearAllTurnSummaryHosts();
       turnSummaryExpandedState.clear();

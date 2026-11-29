@@ -373,6 +373,10 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     workspace: workspaceFilter || 'all',
     includeArchived,
     fetchedAtMs: nowMs,
+    endpoint: {
+      id: endpoint?.id || 'local',
+      isRemote,
+    },
     rollup: {
       sessions: sessionSet.size,
       activeSessions: activeSet.size,

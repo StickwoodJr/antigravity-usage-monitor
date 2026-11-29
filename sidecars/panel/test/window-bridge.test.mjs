@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { MockMutationObserver, createMockDom } from './mock-dom.mjs';
 import {
@@ -630,6 +631,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
   const titleRight = makeElement('div');
   titleRight.className = 'shrink-0 flex items-center';
   const nativeBtn = makeElement('button');
+  nativeBtn.setAttribute('data-testid', 'toggle-aux-sidebar');
   titleRight.appendChild(nativeBtn);
   titlebar.appendChild(titleLeft);
   titlebar.appendChild(titleRight);
@@ -1412,10 +1414,13 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(structurePane.hasAttribute('hidden'), true);
     assert.equal(otherPane.hasAttribute('hidden'), true);
 
-    // --- Tab 0: 常规 (languageSwitch, themeAccent, fontScaleSwitch, modernUiSwitch, pluginUpdateMode) ---
+    // --- Tab 0: 常规 (languageSwitch, themeAccent, fontScaleSwitch, modernUiSwitch, pluginUpdateMode, prismPanel) ---
+    const prismPanelEl = generalPane.querySelector('.prism-settings-panel');
+    assert.ok(prismPanelEl, 'Prism settings panel mounted in General tab');
+    const prismSegCount = prismPanelEl.querySelectorAll('.segmented').length;
     const generalSegControls = generalPane.querySelectorAll('.segmented');
     assert.equal(
-      generalSegControls.length,
+      generalSegControls.length - prismSegCount,
       3,
       'General tab has Language, FontScale, and Experimental Modern UI segmented controls'
     );
@@ -1444,9 +1449,10 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(langBtns[1].textContent, 'Chinese (English)');
     assert.equal(langBtns[2].textContent, 'English');
     assert.equal(langBtns[1].classList.contains('is-active'), true, 'mockSettings language zh-CN selects index 1');
+    const prismSelectCount = prismPanelEl.querySelectorAll('.custom-select').length;
     const generalSelects = generalPane.querySelectorAll('.custom-select');
-    assert.equal(generalSelects.length, 1, 'General tab has Update Mode select');
-    const updateModeSelectEl = generalSelects[0];
+    assert.equal(generalSelects.length - prismSelectCount, 1, 'General tab has Update Mode select');
+    const updateModeSelectEl = generalSelects[generalSelects.length - 1];
 
     // Theme accent picker: switch to emerald, verify CSS vars injected on both hosts, then restore host
     const swatchBtns = generalPane.querySelectorAll('.theme-swatch-btn');
@@ -2712,8 +2718,17 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(ov.updateBridge({ port: 51234, token: 'rotated-token-456' }), true);
     assert.equal(mockWindow.__AGUsageMonitorBridge.port, 51234);
     assert.equal(mockDocument.getElementById('ag-usage-monitor-capsule'), capsuleHost);
+
+    // Verify ag-usage:open-monitor CustomEvent fallback opens popover when no Plugins trigger exists
+    ov.close();
+    assert.equal(ov.isOpen(), false);
+    const openMonitorListeners = winListeners.get('ag-usage:open-monitor') || [];
+    assert.equal(openMonitorListeners.length, 1);
+    for (const fn of openMonitorListeners) fn({});
+    assert.equal(ov.isOpen(), true);
   } finally {
     mockWindow.__AGUsageMonitorOverlay?.dispose?.();
+    assert.equal((winListeners.get('ag-usage:open-monitor') || []).length, 0);
     assert.equal(mockDocument.getElementById('ag-usage-monitor-capsule'), null);
     assert.equal(mockDocument.getElementById('ag-usage-monitor-portal'), null);
   }
@@ -3400,10 +3415,7 @@ test('Antigravity IDE iframe route association, LS process discovery, and 0-tool
   assert.equal(unknownResp.error.code, -32601);
 
   // 4. End-to-end child process stdio framing & clean shutdown on stdin EOF
-  const mcpEntryPath = path.resolve(
-    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
-    '../mcp-entry.mjs'
-  );
+  const mcpEntryPath = fileURLToPath(new URL('../mcp-entry.mjs', import.meta.url));
   const child = spawn(process.execPath, [mcpEntryPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,

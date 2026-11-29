@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { DatabaseSync } from 'node:sqlite';
+import { getNodeSqliteDatabaseSync } from '../backend/sqlite-client.mjs';
+
+const DatabaseSync = getNodeSqliteDatabaseSync();
 import {
   encodeProtoBytesField,
   encodeProtoStringField,
@@ -152,7 +154,10 @@ function createConvDb(dbPath, { cid, tid, source = 17, projectId = 'default-cli-
   db.close();
 }
 
-test('Cross-client session migration clones CLI/Legacy-IDE/Desktop SQLite sessions safely with fork dedup and rolling backups', () => {
+test(
+  'Cross-client session migration clones CLI/Legacy-IDE/Desktop SQLite sessions safely with fork dedup and rolling backups',
+  { skip: DatabaseSync ? false : 'node:sqlite is unavailable in this Node runtime' },
+  () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'ag-mig-test-'));
   const geminiDir = join(tempRoot, '.gemini');
   const backupDir = join(tempRoot, 'backups');

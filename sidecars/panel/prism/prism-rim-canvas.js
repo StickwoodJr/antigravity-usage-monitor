@@ -445,7 +445,7 @@
         return;
       }
       const now = typeof rafNow === 'number' && rafNow > 0 ? rafNow : performance.now();
-      const minGap = Math.max(0, Number(getMinFrameGapMs?.() ?? 0) || 0);
+      const minGap = Math.max(16, Number(getMinFrameGapMs?.() ?? 0) || 0);
       if (minGap > 0 && lastPrismDrawAt > 0 && now - lastPrismDrawAt < minGap) { schedRaf(); return; }
       lastPrismDrawAt = now;
       const { x, y } = lastPointerPos, allowReadRect = x >= -1000;

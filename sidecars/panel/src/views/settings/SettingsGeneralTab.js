@@ -572,7 +572,7 @@ export const SettingsGeneralTab = defineComponent({
       [wallpaperPickBtn, wallpaperClearBtn, wallpaperInfoEl]
     );
 
-    const prismPanel = h('section', { className: 'panel' }, [
+    const prismPanel = h('section', { className: 'panel prism-settings-panel' }, [
       h('div', { className: 'panel-header' }, [
         h('span', { className: 'panel-title' }, [
           createSvgIcon('sparkles', { size: 13 }),

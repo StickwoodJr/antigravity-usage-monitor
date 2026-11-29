@@ -213,10 +213,10 @@ fill:'forwards',commitOnFinish:true,reducedMotion:opts.reducedMotion,motionTier:
 }
 
 function findTarget(el){
-if(!el||isThoughtExcluded(el))return null;
+if(!el||(typeof document!=='undefined'&&(el===document.body||el===document.documentElement))||isThoughtExcluded(el))return null;
 let ic=el.getAttribute&&el.getAttribute('data-anim-icon')?el:null,host=ic?(el.closest&&el.closest(HOST_SEL))||el:null;
 if(!ic&&el.closest){ic=el.closest('[data-anim-icon]');if(ic)host=ic.closest(HOST_SEL)||ic;}
-if(!ic&&el.querySelector){ic=el.querySelector('[data-anim-icon]');if(ic)host=el;}
+if(!ic&&el.querySelector&&el.matches&&el.matches(HOST_SEL)){ic=el.querySelector('[data-anim-icon]');if(ic)host=el;}
 if(!ic&&el.closest){const b=el.closest(HOST_SEL);if(b&&b.querySelector){ic=b.querySelector('[data-anim-icon]');if(ic)host=b;}}
 if(!ic||isThoughtExcluded(host||ic))return null;
 const svg=ic.tagName&&ic.tagName.toLowerCase()==='svg'?ic:(ic.querySelector&&ic.querySelector('svg'))||ic;
