@@ -717,17 +717,28 @@
   border: 1px solid var(--border-hairline);
 }
 
-/* 0fps Idle / Blur / Reduced Motion Discipline */
-:root[data-prism-win-blur="1"] *,
-:host([data-prism-win-blur="1"]) *,
-:root[data-ag-cs-motion="off"] *,
-:host([data-ag-cs-motion="off"]) * {
+/* 0fps Idle / Blur / Reduced Motion Discipline
+ * Only pause continuous infinite animations on blur/hidden — pausing `*` would
+ * freeze one-shot opacity:0->1 entrance animations (.view-pane, popovers, rows)
+ * at frame 0 and leave the panel body blank when opened without iframe focus. */
+:root[data-prism-win-blur="1"] .is-spinning .svg-icon,
+:host([data-prism-win-blur="1"]) .is-spinning .svg-icon,
+:root[data-prism-win-blur="1"] .is-pulsing,
+:host([data-prism-win-blur="1"]) .is-pulsing,
+:root[data-prism-win-blur="1"] .wm-multi-btn.is-running .wm-multi-dot,
+:host([data-prism-win-blur="1"]) .wm-multi-btn.is-running .wm-multi-dot,
+:root[data-prism-win-blur="1"] .wm-multi-btn.is-waiting .wm-multi-dot,
+:host([data-prism-win-blur="1"]) .wm-multi-btn.is-waiting .wm-multi-dot,
+:root[data-prism-win-blur="1"] .wm-update-btn.is-updating .svg-icon,
+:host([data-prism-win-blur="1"]) .wm-update-btn.is-updating .svg-icon,
+:root[data-prism-win-blur="1"] .wm-ts-pulse,
+:host([data-prism-win-blur="1"]) .wm-ts-pulse {
   animation-play-state: paused !important;
 }
 :root[data-ag-cs-motion="off"] *,
 :host([data-ag-cs-motion="off"]) * {
   transition-duration: 0ms !important;
-  animation-duration: 0ms !important;
+  animation: none !important;
 }
 
 /* --- src/styles/base.css --- */

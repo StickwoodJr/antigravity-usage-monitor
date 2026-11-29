@@ -451,7 +451,7 @@
       const { x, y } = lastPointerPos, allowReadRect = x >= -1000;
       const activeTrack = getActiveCrystalTrack ? getActiveCrystalTrack() : null;
       if (
-        pDirty || !pBoxes.length || (!prismBoxRo && now - prismBoxCacheAt > 2500) || now - prismBoxCacheAt > 8000 ||
+        pDirty || !pBoxes.length || (!prismBoxRo && now - prismBoxCacheAt > 2500) || (prismBoxRo ? now - prismBoxCacheAt > 30000 : now - prismBoxCacheAt > 8000) ||
         activeTrack !== (orchE ? orchE.box : null) ||
         pBoxes.some((e) => dis(e.box) || (e.cv && e.cv.isConnected === false) || e.borderRadius < 0 || (allowReadRect && !e.rect))
       ) {

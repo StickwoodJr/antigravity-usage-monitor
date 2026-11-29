@@ -3595,7 +3595,7 @@ return { I18N_DICTIONARIES, normalizeI18nLanguage, detectHostSystemLocale, i18nS
 })();
 
 // --- src/core/appearance.js ---
-const { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync } = (() => {
+const { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge } = (() => {
 /**
  * @fileoverview Theme accent palette & panel font-scale appearance engine.
  * Applies CSS custom properties cleanly to Sidebar `:root` and Shadow DOM hosts,
@@ -4101,32 +4101,178 @@ function installPrismHostMessageThemeSync(getSettingsFn = null) {
     }
   };
 
-  const syncIdlePause = () => {
+  const isEmbeddedFrame = Boolean(window.parent && window.parent !== window);
+
+  const syncIdlePause = (applySettings = true) => {
     const isHidden = document.visibilityState === 'hidden' || document.hidden === true;
-    const isBlurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
+    const isBlurred =
+      !isEmbeddedFrame && typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
     if (isHidden || isBlurred) {
       setAttrIfChanged(rootEl, 'data-prism-win-blur', '1');
     } else {
       removeAttrIfPresent(rootEl, 'data-prism-win-blur');
-      if (typeof getSettingsFn === 'function') {
+      if (applySettings && typeof getSettingsFn === 'function') {
         applyAppearanceToRoot(rootEl, getSettingsFn(), { includeFontScale: true });
       }
     }
   };
 
+  const onFocusOrVisibility = () => syncIdlePause(true);
+
   window.addEventListener?.('message', onMessage);
-  window.addEventListener?.('blur', syncIdlePause);
-  window.addEventListener?.('focus', syncIdlePause);
-  document.addEventListener?.('visibilitychange', syncIdlePause);
+  window.addEventListener?.('blur', onFocusOrVisibility);
+  window.addEventListener?.('focus', onFocusOrVisibility);
+  document.addEventListener?.('visibilitychange', onFocusOrVisibility);
+  syncIdlePause(false);
 
   return () => {
     window.removeEventListener?.('message', onMessage);
-    window.removeEventListener?.('blur', syncIdlePause);
-    window.removeEventListener?.('focus', syncIdlePause);
-    document.removeEventListener?.('visibilitychange', syncIdlePause);
+    window.removeEventListener?.('blur', onFocusOrVisibility);
+    window.removeEventListener?.('focus', onFocusOrVisibility);
+    document.removeEventListener?.('visibilitychange', onFocusOrVisibility);
   };
 }
-return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync };
+
+/**
+ * Installs a `window` `message` bridge inside the Usage Monitor sidebar webview so the
+ * Antigravity host window can request precomputed `/api/prism/home-snapshot` payloads via
+ * `postMessage` when `plugin://` / `sidecar-iframe` targets are omitted from CDP `/json/list`.
+ *
+ * @returns {() => void}
+ */
+function installSidecarHomeSnapshotMessageBridge() {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    typeof window.sidecar?.fetch !== 'function' ||
+    !window.parent ||
+    window.parent === window
+  ) {
+    return () => {};
+  }
+
+  const isTrustedParentOrigin = (origin) => {
+    const o = String(origin ?? '').trim();
+    if (!o || o === 'null') return true;
+    return /^(?:vscode-file:\/\/vscode-app|file:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)$/i.test(
+      o
+    );
+  };
+
+  const onMessage = async (event) => {
+    if (!event || event.source !== window.parent) return;
+    if (!isTrustedParentOrigin(event.origin)) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.type !== 'ag-usage-monitor:home-snapshot-req') {
+      return;
+    }
+    const requestId = String(msg.requestId || '').trim();
+    if (!requestId) return;
+
+    const replyTarget = event.origin && event.origin !== 'null' ? event.origin : '*';
+    const postReply = (payload) => {
+      try {
+        event.source.postMessage(payload, replyTarget);
+      } catch {
+        try {
+          event.source.postMessage(payload, '*');
+        } catch {}
+      }
+    };
+
+    postReply({ type: 'ag-usage-monitor:home-snapshot-ack', requestId });
+
+    const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+    const range = ['all', '30d', '7d'].includes(String(params.range || ''))
+      ? String(params.range)
+      : 'all';
+    const workspace =
+      typeof params.workspace === 'string' && params.workspace ? params.workspace : 'all';
+    const includeArchived = params.includeArchived === false ? 'false' : 'true';
+    const force = params.force ? '1' : '0';
+    const conversationId = String(params.conversationId || '').trim();
+    const qsParams = new URLSearchParams({
+      range,
+      workspace,
+      includeArchived,
+      force,
+    });
+    if (conversationId) {
+      qsParams.set('conversationId', conversationId);
+    }
+    const requestPath = `/api/prism/home-snapshot?${qsParams.toString()}`;
+    const safeTimeout = Math.max(1000, Math.min(20000, Number(params.timeoutMs) || 12000));
+
+    let timer = 0;
+    try {
+      const fetchPromise = window.sidecar.fetch(requestPath, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Sidecar home-snapshot timeout')), safeTimeout);
+      });
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
+      let data = null;
+      let status = 200;
+      let resOk = true;
+      if (res && typeof res.json === 'function') {
+        status = Number(res.status || 200);
+        resOk = res.ok !== false && status >= 200 && status < 300;
+        data = await res.json().catch(() => null);
+      } else if (res && typeof res === 'object' && 'body' in res) {
+        status = Number(res.status || 200);
+        resOk = res.ok !== false && status >= 200 && status < 300;
+        data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body;
+      } else {
+        data = res;
+      }
+      if (!resOk) {
+        postReply({
+          type: 'ag-usage-monitor:home-snapshot-res',
+          requestId,
+          ok: false,
+          error: data?.error || `HTTP ${status}`,
+        });
+        return;
+      }
+      if (data && data.ok === true && data.rollup && typeof data.rollup === 'object') {
+        postReply({
+          type: 'ag-usage-monitor:home-snapshot-res',
+          requestId,
+          ok: true,
+          data,
+        });
+        return;
+      }
+      postReply({
+        type: 'ag-usage-monitor:home-snapshot-res',
+        requestId,
+        ok: false,
+        error: data?.error || 'Invalid home snapshot payload',
+      });
+    } catch (err) {
+      postReply({
+        type: 'ag-usage-monitor:home-snapshot-res',
+        requestId,
+        ok: false,
+        error: String(err?.message || err || 'Sidecar fetch error'),
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  window.addEventListener('message', onMessage);
+  try {
+    window.parent.postMessage({ type: 'ag-usage-monitor:sidecar-ready' }, '*');
+  } catch {}
+
+  return () => {
+    window.removeEventListener?.('message', onMessage);
+  };
+}
+return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge };
 })();
 
 // --- src/core/domPatch.js ---
@@ -39960,13 +40106,31 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
   const stopThemeMessageSync = installPrismHostMessageThemeSync(
     () => telemetryStore.getState().telemetry?.settings
   );
+  const stopSidecarHomeBridge = installSidecarHomeSnapshotMessageBridge();
   const stopPolling = startAsyncTelemetryLoop(2000);
+  const onSidebarVisible = () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    void fetchTelemetry({ force: false });
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onSidebarVisible);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', onSidebarVisible);
+  }
   return {
     appInstance,
     stopPolling: () => {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onSidebarVisible);
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', onSidebarVisible);
+      }
       hostThemeObserver?.disconnect?.();
       colorSchemeMql?.removeEventListener?.('change', onHostThemeChange);
       stopThemeMessageSync();
+      stopSidecarHomeBridge();
       unsubAppearance();
       stopPolling();
     },

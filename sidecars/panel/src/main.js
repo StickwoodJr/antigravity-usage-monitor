@@ -6,10 +6,14 @@
 
 import { App } from './App.js';
 import { mountWindowOverlay } from './components/layout/WindowOverlayShell.js';
-import { applyAppearanceToRoot, installPrismHostMessageThemeSync } from './core/appearance.js';
+import {
+  applyAppearanceToRoot,
+  installPrismHostMessageThemeSync,
+  installSidecarHomeSnapshotMessageBridge,
+} from './core/appearance.js';
 import { isWindowOverlayMode } from './core/httpClient.js';
 import { setI18nLanguage } from './i18n/index.js';
-import { startAsyncTelemetryLoop, telemetryStore } from './store/telemetryStore.js';
+import { fetchTelemetry, startAsyncTelemetryLoop, telemetryStore } from './store/telemetryStore.js';
 
 async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
   if (!mountTarget) return null;
@@ -68,13 +72,31 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
   const stopThemeMessageSync = installPrismHostMessageThemeSync(
     () => telemetryStore.getState().telemetry?.settings
   );
+  const stopSidecarHomeBridge = installSidecarHomeSnapshotMessageBridge();
   const stopPolling = startAsyncTelemetryLoop(2000);
+  const onSidebarVisible = () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    void fetchTelemetry({ force: false });
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onSidebarVisible);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', onSidebarVisible);
+  }
   return {
     appInstance,
     stopPolling: () => {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onSidebarVisible);
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', onSidebarVisible);
+      }
       hostThemeObserver?.disconnect?.();
       colorSchemeMql?.removeEventListener?.('change', onHostThemeChange);
       stopThemeMessageSync();
+      stopSidecarHomeBridge();
       unsubAppearance();
       stopPolling();
     },

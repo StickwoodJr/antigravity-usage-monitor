@@ -1058,6 +1058,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           : backendSnapshot?.scope === 'remote'
             ? (isZhScope ? '仅统计已同步到本设备的远程主机对话' : 'Counts sessions synced to this device from the remote host')
             : localNote;
+        const effectiveScopeTag = (backendSnapshot?.scope === 'remote-sidecar' || backendSnapshot?.scope === 'remote')
+          ? (isZhScope ? '远程主机' : 'Remote host')
+          : localTag;
         const makeLocalNote = () => dv(HC + 'local-note', effectiveScopeNote, { 'data-local-scope-note': '1' });
         const ac = fmtCnt(toNum(data.activeSessions));
         const ar = fmtCnt(arch);
@@ -1077,9 +1080,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           for (const [k, lb, vt, tt, stx] of [
             ['sessions', ui.kpiSessions || 'Sessions', fmtCnt(data.sessions), sT, sS],
             ['calls', ui.kpiCalls || 'Messages', fmtCnt(data.calls), String(data.calls)],
-            ['tokens', ui.kpiTokens || 'Total tokens', fmtTok(data.tokens), `${fmtCnt(data.tokens)} ${tokUnit}${swarmSub ? ` (${swarmSub})` : ''} · ${effectiveScopeNote}`, swarmSub || localTag],
+            ['tokens', ui.kpiTokens || 'Total tokens', fmtTok(data.tokens), `${fmtCnt(data.tokens)} ${tokUnit}${swarmSub ? ` (${swarmSub})` : ''} · ${effectiveScopeNote}`, swarmSub || effectiveScopeTag],
             ['days', ui.kpiDays || 'Active days', fmtCnt(data.activeDays), String(data.activeDays)],
-            ['cache', ui.kpiCacheHit || 'Cache Hit Rate', cacheVal, cacheTitle !== '—' ? `${cacheTitle} · ${effectiveScopeNote}` : effectiveScopeNote, localTag],
+            ['cache', ui.kpiCacheHit || 'Cache Hit Rate', cacheVal, cacheTitle !== '—' ? `${cacheTitle} · ${effectiveScopeNote}` : effectiveScopeNote, effectiveScopeTag],
             ['model', ui.kpiFavModel || 'Favorite model', data.model || '—', data.model || '—'],
           ]) {
             const cell = dv(stC, skeleton ? { 'data-stat': k, 'data-skeleton': '' } : { 'data-stat': k });
@@ -1211,8 +1214,24 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (focusSel) try { panel.querySelector?.(focusSel)?.focus?.(); } catch {}
     };
 
+    const onSidecarReadyMessage = (ev) => {
+      if (isDestroyed()) return;
+      const d = ev?.data;
+      if (!d || typeof d !== 'object' || d.type !== 'ag-usage-monitor:sidecar-ready') return;
+      if (wasHero && getHomeLayout() === 'studio' && backendSnapshot?.scope !== 'remote-sidecar') {
+        void refreshUsageRollup(true);
+      }
+    };
+    const msgWin = getWin();
+    if (isFn(msgWin?.addEventListener)) {
+      msgWin.addEventListener('message', onSidecarReadyMessage);
+    }
+
     const dispose = () => {
       if (disposed) return;
+      if (isFn(msgWin?.removeEventListener)) {
+        msgWin.removeEventListener('message', onSidecarReadyMessage);
+      }
       flushUsageCacheNow();
       clearUsageRetry();
       pendingUsageRefresh = false;

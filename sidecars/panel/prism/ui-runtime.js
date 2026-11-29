@@ -2966,6 +2966,7 @@
   GT.__agCsCleanups.push(teardownCore);
 
   let activePollMs = 0;
+  let lastPollRollupAt = 0;
   const restartPollTimer = () => {
     const nextMs = Math.max(5000, Number(cfg.pollIntervalMs || currentBaseConfig.pollIntervalMs) || 5000);
     if (pollTimer !== null && activePollMs === nextMs) return;
@@ -2976,7 +2977,13 @@
       const expectedThemeKey = `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
       if (expectedThemeKey !== lastThemeKey || !ha(de(), 'data-ag-prism')) applyRootAttrs();
       if (cfg.homeLayout === 'studio') {
-        if (homeStudioCtl.wasHero()) homeStudioCtl.scheduleUsageRollupRefresh(1800);
+        if (homeStudioCtl.wasHero()) {
+          const nowPoll = Date.now();
+          if (!homeStudioCtl.hasConnectedPanel?.() || nowPoll - lastPollRollupAt >= 30000) {
+            lastPollRollupAt = nowPoll;
+            homeStudioCtl.scheduleUsageRollupRefresh(1800);
+          }
+        }
         else if (!getHomeStudioMod() && qs(D, '.agy-home')) requestHomeStudioChannelIfNeeded();
       }
     }, nextMs);

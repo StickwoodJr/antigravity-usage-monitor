@@ -862,15 +862,22 @@
         let opt = computeConvAuraOptics(phase, state.phaseAt, now, dark, state.wasRunning, OPTICS_BUF, da);
         if (inLiftoffEbb) {
           const p = M.max(0, M.min(1, liftElapsed / 520));
+          const attack = p < 0.18 ? 1 - M.pow(1 - p / 0.18, 2) : 1;
           const ease = 1 - M.pow(1 - p, 2.25);
           const dt = gDa(dark, da) || [0, dark ? 0.31 : 0.64, 0, 0, 0.7, 0, 0.22];
+          const peakStr = dark ? 0.54 : 0.72;
+          const peakReach = 0.26;
+          const peakPrism = 0.56;
+          const str = dt[1] + (peakStr + (dt[1] - peakStr) * ease - dt[1]) * attack;
+          const reach = dt[6] + (peakReach + (dt[6] - peakReach) * ease - dt[6]) * attack;
+          const prism = dt[4] + (peakPrism + (dt[4] - peakPrism) * ease - dt[4]) * attack;
           opt = fillOptics(
             OPTICS_BUF,
-            0.92 + (dt[1] - 0.92) * ease,
-            scaleConvReach(0.31 + (dt[6] - 0.31) * ease),
-            0.78 + (dt[4] - 0.78) * ease,
-            0.38 * (1 - ease),
-            1.65 + (1.45 - 1.65) * ease,
+            str,
+            scaleConvReach(reach),
+            prism,
+            0.24 * (1 - ease) * attack,
+            1.45 + 0.12 * (1 - ease) * attack,
             'none',
             16
           );

@@ -205,7 +205,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
             force: Boolean(opts.force),
             conversationId: opts.conversationId || '',
           },
-          5000
+          12000
         );
         if (remoteSnap && remoteSnap.ok === true && remoteSnap.rollup && typeof remoteSnap.rollup === 'object') {
           const normalized = {

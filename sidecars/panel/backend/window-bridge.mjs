@@ -700,15 +700,16 @@ export function isSidecarWebviewTarget(target) {
   const type = String(target.type || '').trim().toLowerCase();
   if (type !== 'webview' && type !== 'iframe' && type !== 'page') return false;
   const wsUrl = String(target.webSocketDebuggerUrl || '').trim();
-  if (!wsUrl) return false;
+  const tid = String(target.id || '').trim();
+  if (!wsUrl && !tid) return false;
   const title = String(target.title || '').trim();
-  if (/usage\s*monitor/i.test(title)) {
+  if (/usage[-_\s]?monitor/i.test(title)) {
     return true;
   }
   const url = String(target.url || '').trim();
   if (
-    /usage[-_]?monitor/i.test(url) &&
-    /^(?:vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+|chrome-extension:\/\/|file:\/\/)/i.test(
+    /usage[-_\s]?monitor/i.test(url) &&
+    /^(?:plugin:\/\/|sidecar:\/\/|vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+|chrome-extension:\/\/|file:\/\/)/i.test(
       url
     )
   ) {
@@ -756,9 +757,16 @@ export function associateSidecarWebviewTargets(rawTargets, mainTargets, options 
       curId = parentTarget ? String(parentTarget.parentId || '').trim() : '';
     }
 
+    const rawWsUrl = String(t.webSocketDebuggerUrl || '').trim();
+    const tid = String(t.id || '').trim();
+    const fallbackWsUrl =
+      !rawWsUrl && cdpPort > 0 && tid
+        ? `ws://127.0.0.1:${cdpPort}/devtools/page/${encodeURIComponent(tid)}`
+        : rawWsUrl;
+
     const candidate = {
-      id: String(t.id || ''),
-      wsUrl: String(t.webSocketDebuggerUrl || '').trim(),
+      id: tid,
+      wsUrl: fallbackWsUrl,
       title: String(t.title || ''),
       url: String(t.url || ''),
       parentId: String(t.parentId || ''),
@@ -839,14 +847,16 @@ export function buildWindowSidecarHomeSnapshotExpression(params = {}) {
       ) {
         return { ok: false, notSidecar: true };
       }
-      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, ${safeTimeout}) : 0;
+      let timer = 0;
       try {
-        const res = await window.sidecar.fetch(${JSON.stringify(requestPath)}, {
+        const fetchPromise = window.sidecar.fetch(${JSON.stringify(requestPath)}, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-          signal: ctrl ? ctrl.signal : undefined,
         });
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Sidecar home-snapshot timeout')), ${safeTimeout});
+        });
+        const res = await Promise.race([fetchPromise, timeoutPromise]);
         let data = null;
         let status = 200;
         let resOk = true;
@@ -873,6 +883,122 @@ export function buildWindowSidecarHomeSnapshotExpression(params = {}) {
       }
     } catch (err) {
       return { ok: false, status: 0, error: String(err?.message || err || 'Sidecar fetch error') };
+    }
+  })()`;
+}
+
+/**
+ * 构造在 Antigravity 主窗口上下文中通过 `postMessage` 向同窗内嵌 Sidecar iframe
+ * (`iframe[data-testid="sidecar-iframe"]` 等) 请求 `/api/prism/home-snapshot` 的执行脚本。
+ *
+ * @param {{
+ *   range?: string,
+ *   workspace?: string,
+ *   includeArchived?: boolean,
+ *   force?: boolean,
+ *   conversationId?: string,
+ *   timeoutMs?: number,
+ * }} [params]
+ * @returns {string}
+ */
+export function buildWindowPostMessageSidecarHomeSnapshotExpression(params = {}) {
+  const range = ['all', '30d', '7d'].includes(String(params?.range || ''))
+    ? String(params.range)
+    : 'all';
+  const workspace =
+    typeof params?.workspace === 'string' && params.workspace ? params.workspace : 'all';
+  const includeArchived = params?.includeArchived !== false;
+  const force = Boolean(params?.force);
+  const conversationId = String(params?.conversationId || '').trim();
+  const safeTimeout = Math.max(1000, Math.min(20000, Number(params?.timeoutMs) || 12000));
+  const payloadParams = {
+    range,
+    workspace,
+    includeArchived,
+    force,
+    conversationId,
+    timeoutMs: safeTimeout,
+  };
+
+  return `(() => {
+    try {
+      if (typeof window === 'undefined' || typeof document === 'undefined') {
+        return Promise.resolve({ ok: false, noFrames: true });
+      }
+      const selectors = [
+        'iframe[data-testid="sidecar-iframe"]',
+        '[data-testid="sidecar-iframe-slot"] iframe',
+        'iframe[src^="plugin://"]',
+        'iframe[src^="vscode-webview://"]',
+      ];
+      const frames = [];
+      const seen = new Set();
+      for (const sel of selectors) {
+        const list = document.querySelectorAll ? document.querySelectorAll(sel) : [];
+        for (const el of list) {
+          if (!el || seen.has(el) || !el.contentWindow) continue;
+          seen.add(el);
+          frames.push(el);
+        }
+      }
+      if (frames.length === 0) {
+        return Promise.resolve({ ok: false, noFrames: true });
+      }
+      const matchedSources = new Set(frames.map((el) => el.contentWindow).filter(Boolean));
+      const requestId = 'ag_hs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+      return new Promise((resolve) => {
+        let settled = false;
+        let acked = false;
+        let ackTimer = 0;
+        let totalTimer = 0;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (ackTimer) clearTimeout(ackTimer);
+          if (totalTimer) clearTimeout(totalTimer);
+          try { window.removeEventListener('message', onMsg); } catch {}
+          resolve(result);
+        };
+        const onMsg = (ev) => {
+          if (!ev || !matchedSources.has(ev.source)) return;
+          const d = ev.data;
+          if (!d || typeof d !== 'object' || String(d.requestId || '') !== requestId) return;
+          if (d.type === 'ag-usage-monitor:home-snapshot-ack') {
+            acked = true;
+            if (ackTimer) {
+              clearTimeout(ackTimer);
+              ackTimer = 0;
+            }
+            return;
+          }
+          if (d.type === 'ag-usage-monitor:home-snapshot-res') {
+            if (d.ok && d.data && d.data.ok === true && d.data.rollup && typeof d.data.rollup === 'object') {
+              finish({ ok: true, data: d.data });
+            } else {
+              finish({ ok: false, error: String(d.error || 'Sidecar home-snapshot failed') });
+            }
+          }
+        };
+        window.addEventListener('message', onMsg);
+        ackTimer = setTimeout(() => {
+          if (!acked) finish({ ok: false, noAck: true });
+        }, 600);
+        totalTimer = setTimeout(() => {
+          finish({ ok: false, timeout: true });
+        }, ${safeTimeout});
+        const reqMsg = {
+          type: 'ag-usage-monitor:home-snapshot-req',
+          requestId,
+          params: ${JSON.stringify(payloadParams)},
+        };
+        for (const el of frames) {
+          try {
+            el.contentWindow.postMessage(reqMsg, '*');
+          } catch {}
+        }
+      });
+    } catch (err) {
+      return Promise.resolve({ ok: false, error: String(err?.message || err || 'postMessage error') });
     }
   })()`;
 }
@@ -2093,9 +2219,11 @@ export function createWindowBridgeController(options) {
         } catch {
           targetOriginKey = String(target.url || '');
         }
-        const cacheKey = `${wsUrl}::${targetOriginKey}`;
+        const cacheKey = `${wsUrl}::${targetOriginKey}::${String(target.title || '')}`;
         const cached = targetClassifyCache.get(cacheKey);
-        if (cached && nowClassifyMs - cached.ts < 4000) {
+        const hasFullInfo = Boolean(cached?.info?.csrfToken || cached?.info?.observedCsrfToken || cached?.info?.appConfig);
+        const cacheTtlMs = hasFullInfo ? 30000 : 4000;
+        if (cached && nowClassifyMs - cached.ts < cacheTtlMs) {
           probedByWsUrl.set(wsUrl, cached.info);
           return;
         }
@@ -2628,9 +2756,10 @@ export function createWindowBridgeController(options) {
     throw lastError || new Error(`Remote window RPC ${method} failed`);
   }
 
-  async function invokeRemoteSidecarHomeSnapshot(endpoint, params = {}, timeoutMs = 5000) {
+  async function invokeRemoteSidecarHomeSnapshot(endpoint, params = {}, timeoutMs = 12000) {
     const candidates = getRemoteEndpointSidecarWebviews(endpoint);
-    if (candidates.length === 0) {
+    const mainWsUrls = getRemoteEndpointTargetWsUrls(endpoint);
+    if (candidates.length === 0 && mainWsUrls.length === 0) {
       return null;
     }
     let effectiveLocalHost = String(localHostname || '').trim();
@@ -2639,16 +2768,15 @@ export function createWindowBridgeController(options) {
         .then((d) => String(d.os?.hostname?.() || '').trim())
         .catch(() => '');
     }
-    const expr = buildWindowSidecarHomeSnapshotExpression({ ...params, timeoutMs });
     const evalFn = typeof evaluateOnTargetFn === 'function' ? evaluateOnTargetFn : evaluateOnTarget;
-    const evalTimeoutMs = Math.max(cdpTimeoutMs, (Number(timeoutMs) || 5000) + 1500);
+    const evalTimeoutMs = Math.max(cdpTimeoutMs, (Number(timeoutMs) || 12000) + 1500);
     const registeredRemoteCount = listRegisteredRemoteEndpoints().length;
 
-    for (const cand of candidates) {
+    const trySidecarCandidate = async (cand, expr) => {
       try {
         const res = await evalFn(cand.wsUrl, expr, evalTimeoutMs);
         if (res?.error || res?.result?.exceptionDetails) {
-          continue;
+          return null;
         }
         const val = res?.result?.result?.value;
         if (val && val.ok === true && val.data && val.data.ok === true && val.data.rollup) {
@@ -2661,14 +2789,64 @@ export function createWindowBridgeController(options) {
               registeredRemoteCount
             )
           ) {
-            continue;
+            return null;
           }
           return val.data;
         }
       } catch {
         // 单个 Sidecar Webview 调用失败时继续尝试下一个候选
       }
+      return null;
+    };
+
+    const anchoredCandidates = candidates.filter((c) => c.anchored);
+    const unanchoredCandidates = candidates.filter((c) => !c.anchored);
+    const cdpExpr =
+      candidates.length > 0
+        ? buildWindowSidecarHomeSnapshotExpression({ ...params, timeoutMs })
+        : '';
+
+    // Tier 1: Anchored CDP sidecar webview targets
+    for (const cand of anchoredCandidates) {
+      const data = await trySidecarCandidate(cand, cdpExpr);
+      if (data) return data;
     }
+
+    // Tier 2: Main window postMessage -> embedded plugin:// sidecar iframe
+    if (mainWsUrls.length > 0) {
+      const pmExpr = buildWindowPostMessageSidecarHomeSnapshotExpression({ ...params, timeoutMs });
+      const localHostLower = effectiveLocalHost.toLowerCase();
+      for (const wsUrl of mainWsUrls) {
+        try {
+          const res = await evalFn(wsUrl, pmExpr, evalTimeoutMs);
+          if (res?.error || res?.result?.exceptionDetails) {
+            continue;
+          }
+          const val = res?.result?.result?.value;
+          if (val && val.ok === true && val.data && val.data.ok === true && val.data.rollup) {
+            const snapHost = String(val.data?.hostMeta?.hostname || '').trim().toLowerCase();
+            const isExplicitNonHeadlessLocal =
+              val.data?.hostMeta?.isHeadlessRemote === false &&
+              Boolean(localHostLower) &&
+              Boolean(snapHost) &&
+              snapHost === localHostLower;
+            if (isExplicitNonHeadlessLocal) {
+              continue;
+            }
+            return val.data;
+          }
+        } catch {
+          // Continue to next main window target
+        }
+      }
+    }
+
+    // Tier 3: Unanchored CDP sidecar webview targets
+    for (const cand of unanchoredCandidates) {
+      const data = await trySidecarCandidate(cand, cdpExpr);
+      if (data) return data;
+    }
+
     return null;
   }
 

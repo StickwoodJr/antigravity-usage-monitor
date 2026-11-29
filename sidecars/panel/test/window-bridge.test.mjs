@@ -11,6 +11,7 @@ import { MockMutationObserver, createMockDom } from './mock-dom.mjs';
 import {
   associateIdeIframeRoutes,
   associateSidecarWebviewTargets,
+  buildWindowPostMessageSidecarHomeSnapshotExpression,
   buildWindowSidecarHomeSnapshotExpression,
   createWindowBridgeController,
   detectHeadlessRemoteHost,
@@ -6943,6 +6944,34 @@ test('isSidecarWebviewTarget and associateSidecarWebviewTargets anchor Usage Mon
   assert.equal(associated[1].sidecarWebviewTargets.length, 1);
   assert.equal(associated[1].sidecarWebviewTargets[0].wsUrl, svUnanchored.webSocketDebuggerUrl);
   assert.equal(associated[1].sidecarWebviewTargets[0].anchored, false);
+
+  const svPlugin = {
+    id: 'sv-plugin',
+    parentId: 'main-1',
+    type: 'iframe',
+    title: 'Usage Monitor',
+    url: 'plugin://antigravity-usage-monitor/index.html',
+  };
+  const svSidecarScheme = {
+    id: 'sv-sidecar',
+    type: 'page',
+    title: 'Sidecar Panel',
+    url: 'sidecar://usage_monitor/index.html',
+  };
+  assert.equal(isSidecarWebviewTarget(svPlugin), true);
+  assert.equal(isSidecarWebviewTarget(svSidecarScheme), true);
+
+  const associatedPlugin = associateSidecarWebviewTargets(
+    [main1, svPlugin],
+    [main1],
+    { cdpPort: 9222 }
+  );
+  assert.equal(associatedPlugin[0].sidecarWebviewTargets.length, 1);
+  assert.equal(
+    associatedPlugin[0].sidecarWebviewTargets[0].wsUrl,
+    'ws://127.0.0.1:9222/devtools/page/sv-plugin'
+  );
+  assert.equal(associatedPlugin[0].sidecarWebviewTargets[0].anchored, true);
 });
 
 test('buildWindowSidecarHomeSnapshotExpression encodes snapshot params cleanly and guards on sidecar webview', async () => {
@@ -6959,11 +6988,11 @@ test('buildWindowSidecarHomeSnapshotExpression encodes snapshot params cleanly a
   assert.match(expr, /includeArchived=false/);
   assert.match(expr, /force=1/);
   assert.doesNotMatch(expr, /endpointId=/);
+  assert.doesNotMatch(expr, /\bAbortController\b|\bAbortSignal\b/);
   assert.match(expr, /app-root/);
 
   let requestedUrl = '';
   const sandbox = {
-    AbortController,
     setTimeout,
     clearTimeout,
     document: {
@@ -6999,6 +7028,70 @@ test('buildWindowSidecarHomeSnapshotExpression encodes snapshot params cleanly a
   });
   assert.equal(nonSidecarOut.ok, false);
   assert.equal(nonSidecarOut.notSidecar, true);
+});
+
+test('buildWindowPostMessageSidecarHomeSnapshotExpression compiles and handles postMessage ack and res without AbortSignal', async () => {
+  const expr = buildWindowPostMessageSidecarHomeSnapshotExpression({
+    range: '30d',
+    workspace: 'proj-a',
+    includeArchived: false,
+    force: true,
+    timeoutMs: 3200,
+  });
+  assert.doesNotThrow(() => new vm.Script(expr));
+  assert.match(expr, /ag-usage-monitor:home-snapshot-req/);
+  assert.match(expr, /ag-usage-monitor:home-snapshot-ack/);
+  assert.match(expr, /ag-usage-monitor:home-snapshot-res/);
+  assert.doesNotMatch(expr, /\bAbortController\b|\bAbortSignal\b/);
+
+  const listeners = new Set();
+  const frameWindow = {
+    postMessage(msg) {
+      for (const fn of [...listeners]) {
+        fn({
+          source: frameWindow,
+          data: {
+            type: 'ag-usage-monitor:home-snapshot-ack',
+            requestId: msg.requestId,
+          },
+        });
+        fn({
+          source: frameWindow,
+          data: {
+            type: 'ag-usage-monitor:home-snapshot-res',
+            requestId: msg.requestId,
+            ok: true,
+            data: {
+              ok: true,
+              rollup: { sessions: 453, tokens: 5140000000 },
+              hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true },
+            },
+          },
+        });
+      }
+    },
+  };
+
+  const sandbox = {
+    setTimeout,
+    clearTimeout,
+    document: {
+      querySelectorAll: (sel) => (sel.includes('sidecar-iframe') ? [{ contentWindow: frameWindow }] : []),
+    },
+    window: {
+      addEventListener: (type, fn) => {
+        if (type === 'message') listeners.add(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (type === 'message') listeners.delete(fn);
+      },
+    },
+  };
+
+  const pmOut = await vm.runInNewContext(expr, sandbox);
+  assert.equal(pmOut.ok, true);
+  assert.equal(pmOut.data.rollup.sessions, 453);
+  assert.equal(listeners.size, 0, 'message listener cleaned up after completion');
 });
 
 test('shouldAcceptUnanchoredSidecarSnapshot and invokeRemoteSidecarHomeSnapshot enforce host isolation and anchored priority', async () => {
@@ -7051,6 +7144,7 @@ test('shouldAcceptUnanchoredSidecarSnapshot and invokeRemoteSidecarHomeSnapshot 
       label: 'vm-linux',
       stableHostKey: 'ssh://user@vm-linux:22',
     });
+    const mainRemoteWs = 'ws://127.0.0.1:9222/devtools/page/main-remote';
     const anchoredWs = 'ws://127.0.0.1:9222/devtools/page/sv-anchored';
     const unanchoredWs = 'ws://127.0.0.1:9222/devtools/page/sv-unanchored';
     ep.sidecarWebviews.set(unanchoredWs, { wsUrl: unanchoredWs, anchored: false, lastSeenMs: Date.now() });
@@ -7058,11 +7152,31 @@ test('shouldAcceptUnanchoredSidecarSnapshot and invokeRemoteSidecarHomeSnapshot 
 
     const callOrder = [];
     let unanchoredMode = 'local';
+    let mainRemoteMode = 'no-iframe';
     const ctrl = createWindowBridgeController({
       handleApiRequest: () => ({ status: 200, body: '{}' }),
       localHostname: 'laptop',
       evaluateOnTargetFn: async (wsUrl) => {
         callOrder.push(wsUrl);
+        if (wsUrl === mainRemoteWs) {
+          if (mainRemoteMode === 'postmessage') {
+            return {
+              result: {
+                result: {
+                  value: {
+                    ok: true,
+                    data: {
+                      ok: true,
+                      rollup: { sessions: 453 },
+                      hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true },
+                    },
+                  },
+                },
+              },
+            };
+          }
+          return { result: { result: { value: { ok: false, noFrames: true } } } };
+        }
         if (wsUrl === anchoredWs && unanchoredMode === 'fallback-test') {
           return { result: { result: { value: { ok: false, notSidecar: true } } } };
         }
@@ -7128,6 +7242,16 @@ test('shouldAcceptUnanchoredSidecarSnapshot and invokeRemoteSidecarHomeSnapshot 
     unanchoredMode = 'remote';
     const acceptedRemote = await ctrl.invokeRemoteSidecarHomeSnapshot(ep, { range: 'all' });
     assert.equal(acceptedRemote.rollup.sessions, 453);
+
+    callOrder.length = 0;
+    mainRemoteMode = 'postmessage';
+    const tier2Res = await ctrl.invokeRemoteSidecarHomeSnapshot(ep, { range: 'all' });
+    assert.equal(tier2Res.rollup.sessions, 453);
+    assert.deepEqual(
+      callOrder,
+      [mainRemoteWs],
+      'Tier 2 postMessage bridge succeeds and short-circuits before unanchored CDP targets'
+    );
   } finally {
     clearRemoteEndpointRegistry();
     setRemoteSidecarHomeSnapshotInvoker(null);

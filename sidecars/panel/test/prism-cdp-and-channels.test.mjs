@@ -16,6 +16,7 @@ import { buildPrismHomeSnapshot } from '../backend/prism-home-adapter.mjs';
 import { backendHarness } from './backend-harness.mjs';
 import { createMockDom } from './mock-dom.mjs';
 import { normalizePrismAmbientIntensity } from '../shared/settings-normalization.mjs';
+import { installPrismHostMessageThemeSync } from '../src/core/appearance.js';
 import {
   buildPrismChannel1Expression,
   buildPrismHomeStudioExpression,
@@ -523,14 +524,176 @@ test('buildPrismHomeSnapshot delegates remote endpoints to sidecar invoker, cach
   }
 });
 
-test('prism ripple, aura, and smooth-caret modules compile cleanly', () => {
+test('prism ripple, aura, choreography, home studio, and smooth-caret modules compile cleanly', () => {
   for (const rel of [
     '../prism/home-ripple-host.js',
     '../prism/conv-aura.js',
     '../prism/ripple-core.js',
     '../prism/smooth-caret.js',
+    '../prism/stream-choreography.js',
+    '../prism/home-studio-panel.js',
   ]) {
     const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
     assert.doesNotThrow(() => new vm.Script(src), `${rel} should compile without syntax errors`);
+  }
+});
+
+test('stream-choreography gates Hero A liftoff behind homeSubmitAt and clears on suppressEntryMotion', () => {
+  const { window: mockWin, document: mockDoc } = createMockDom();
+  let nowTick = 1000;
+  let ebbCalls = 0;
+
+  const sandbox = {
+    window: mockWin,
+    document: mockDoc,
+    performance: { now: () => nowTick },
+    requestAnimationFrame: (fn) => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
+    setTimeout,
+    clearTimeout,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Set,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  const src = fs.readFileSync(path.resolve(__dirname, '../prism/stream-choreography.js'), 'utf8');
+  vm.runInContext(src, sandbox);
+
+  const formalConv = mockDoc.createElement('div');
+  const inputBox = mockDoc.createElement('div');
+  inputBox.setAttribute('data-testid', 'agent-input-box');
+  formalConv.appendChild(inputBox);
+  mockDoc.body.appendChild(formalConv);
+
+  const ctl = sandbox.__agPrismStreamChoreography.createStreamChoreographyController({
+    motionEngine: { spring: () => {} },
+    isDestroyed: () => false,
+    isMotionStandardOrUltra: () => true,
+    isMotionUltra: () => true,
+    isConvRunning: () => false,
+    isThoughtIsolatedNode: () => false,
+    isThoughtMutationRecord: () => false,
+    isManagedThoughtPanel: () => false,
+    setAttrIfChanged: (el, k, v) => el?.setAttribute?.(k, v),
+    runGuardedMut: (fn) => fn(),
+    convAuraCtl: {
+      triggerLiftoffEbb: () => {
+        ebbCalls += 1;
+      },
+    },
+  });
+
+  try {
+    // 1. Initialize on Home
+    ctl.syncHeroRouteChoreography({ inHome: true, formalConv: null, homeComposerSampled: true, checkCaustics: false });
+
+    // 2. Route Home -> Conversation WITHOUT submit (e.g. clicking an existing thread): must NOT trigger Hero A liftoff
+    nowTick += 200;
+    ctl.syncHeroRouteChoreography({ inHome: false, formalConv, checkCaustics: false });
+    assert.equal(mockDoc.querySelectorAll('.ag-cs-liftoff-veil').length, 0);
+    assert.equal(ebbCalls, 0);
+
+    // 3. Return to Home, trigger submit ripple, then call suppressEntryMotion: must suppress Hero A liftoff
+    ctl.syncHeroRouteChoreography({ inHome: true, formalConv: null, homeComposerSampled: true, checkCaustics: false });
+    nowTick += 50;
+    ctl.triggerHomeLiftoffRippleBurst();
+    ctl.suppressEntryMotion(900);
+    nowTick += 50;
+    ctl.syncHeroRouteChoreography({ inHome: false, formalConv, checkCaustics: false });
+    assert.equal(mockDoc.querySelectorAll('.ag-cs-liftoff-veil').length, 0);
+    assert.equal(ebbCalls, 0);
+
+    // Advance past suppressEntryMotion window
+    nowTick += 1200;
+
+    // 4. Return to Home, submit without suppression, transition within 2400ms -> Hero A liftoff fires once
+    ctl.syncHeroRouteChoreography({ inHome: true, formalConv: null, homeComposerSampled: true, checkCaustics: false });
+    nowTick += 50;
+    ctl.triggerHomeLiftoffRippleBurst();
+    nowTick += 150;
+    ctl.syncHeroRouteChoreography({ inHome: false, formalConv, checkCaustics: false });
+    assert.equal(mockDoc.querySelectorAll('.ag-cs-liftoff-veil').length, 1);
+    assert.equal(ebbCalls, 1);
+  } finally {
+    ctl.clearTransientTimers();
+  }
+});
+
+test('sidebar blur discipline never pauses entrance animations and ignores blur inside embedded iframes', () => {
+  const themeCss = fs.readFileSync(path.resolve(__dirname, '../src/styles/prism-themes.css'), 'utf8');
+  const builtCss = fs.readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8');
+  assert.doesNotMatch(themeCss, /:root\[data-prism-win-blur="1"\]\s*\*/);
+  assert.doesNotMatch(builtCss, /:root\[data-prism-win-blur="1"\]\s*\*/);
+
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const attrs = new Map();
+  const rootEl = {
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+    hasAttribute: (k) => attrs.has(k),
+    style: { setProperty: () => {}, removeProperty: () => {}, getPropertyValue: () => '' },
+  };
+
+  let hiddenFlag = false;
+  const fakeWindow = {
+    parent: { isParentHost: true },
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => winListeners.get(type)?.delete(fn),
+  };
+  const fakeDocument = {
+    documentElement: rootEl,
+    get hidden() {
+      return hiddenFlag;
+    },
+    get visibilityState() {
+      return hiddenFlag ? 'hidden' : 'visible';
+    },
+    hasFocus: () => false,
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => docListeners.get(type)?.delete(fn),
+  };
+
+  globalThis.window = fakeWindow;
+  globalThis.document = fakeDocument;
+  try {
+    const cleanup = installPrismHostMessageThemeSync();
+    assert.equal(rootEl.hasAttribute('data-prism-win-blur'), false);
+
+    // Embedded sidebar iframe blur without hidden must NOT apply data-prism-win-blur
+    for (const fn of winListeners.get('blur') || []) fn();
+    assert.equal(rootEl.hasAttribute('data-prism-win-blur'), false);
+
+    // Hiding the iframe sets data-prism-win-blur="1", and unhiding clears it
+    hiddenFlag = true;
+    for (const fn of docListeners.get('visibilitychange') || []) fn();
+    assert.equal(rootEl.getAttribute('data-prism-win-blur'), '1');
+
+    hiddenFlag = false;
+    for (const fn of docListeners.get('visibilitychange') || []) fn();
+    assert.equal(rootEl.hasAttribute('data-prism-win-blur'), false);
+
+    cleanup();
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
   }
 });

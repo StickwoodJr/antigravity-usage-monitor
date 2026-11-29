@@ -88,6 +88,7 @@
       lastGroupPress: null,
     };
     let lastHomeRect = null;
+    let homeSubmitAt = 0;
     let liftoffBubbleUntil = 0;
     let suppressEntryMotionUntil = 0;
     let runInit = false;
@@ -690,6 +691,7 @@
     };
 
     const triggerHomeLiftoffRippleBurst = () => {
+      homeSubmitAt = nowOf();
       const home = qs(docOf(), '.agy-home');
       if (!home) return;
       const r = sampleHomeComposerRect();
@@ -723,25 +725,32 @@
       ring.className = 'ag-cs-liftoff-ring';
       veil.appendChild(ring);
       d.body?.appendChild(veil);
-      scheduleTransient(() => veil.remove(), 540);
+      let veilRemoved = false;
+      const removeVeil = () => {
+        if (veilRemoved) return;
+        veilRemoved = true;
+        try { veil.remove(); } catch {}
+      };
+      ring.addEventListener?.('animationend', removeVeil, { once: true });
+      scheduleTransient(removeVeil, 900);
 
       const inputBox = qs(formalConv, '[data-testid="agent-input-box"]') || qs(d, '[data-testid="agent-input-box"]');
       if (inputBox && typeof motionEngine?.spring === 'function') {
         const nr = measuredRect || rectOf(inputBox);
-        const rawDelta = r && nr ? M.round(r.top - nr.top) : -160;
+        const rawDelta = r && nr ? M.round(r.top - nr.top) : -120;
         const hostFade = Boolean(
           closestOf(inputBox, '.animate-fade-in, .no-transitions') ||
             closestOf(formalConv, '.no-transitions') ||
             clHas(formalConv, 'no-transitions')
         );
         const dy = hostFade
-          ? M.max(-24, M.min(0, rawDelta === 0 ? -10 : M.round(rawDelta * 0.08)))
-          : M.max(-420, M.min(-24, rawDelta === 0 ? -140 : rawDelta));
+          ? M.max(-16, M.min(0, rawDelta === 0 ? -8 : M.round(rawDelta * 0.06)))
+          : M.max(-120, M.min(-16, rawDelta === 0 ? -72 : rawDelta));
         try {
           motionEngine.spring(
             inputBox,
-            [{ transform: `translateY(${dy}px) scale(${hostFade ? 0.996 : 0.985})` }, { transform: 'translateY(0) scale(1)' }],
-            { durationMs: hostFade ? 220 : 480, stiffness: hostFade ? 360 : 310, damping: hostFade ? 32 : 28, slot: 'liftoff-dock' }
+            [{ transform: `translateY(${dy}px) scale(${hostFade ? 0.996 : 0.99})` }, { transform: 'translateY(0) scale(1)' }],
+            { durationMs: hostFade ? 200 : 340, stiffness: hostFade ? 360 : 320, damping: hostFade ? 32 : 30, slot: 'liftoff-dock' }
           );
         } catch {}
       }
@@ -1239,10 +1248,21 @@
         heroState.wasInHome = inHome;
         heroState.wasInFormalConv = inFormalConv;
       } else {
-        if (!(suppressEntryMotionUntil > nowOf())) {
-          if (heroState.wasInHome && !inHome && inFormalConv) triggerHeroALiftoff(formalConv, measured?.convInputRect || null);
-          else if (heroState.wasInFormalConv && !heroState.wasInHome && inHome) triggerHeroBHomeReturn();
+        const nowRoute = nowOf();
+        if (!(suppressEntryMotionUntil > nowRoute)) {
+          if (heroState.wasInHome && !inHome && inFormalConv) {
+            if (homeSubmitAt > 0 && nowRoute - homeSubmitAt <= 2400) {
+              homeSubmitAt = 0;
+              triggerHeroALiftoff(formalConv, measured?.convInputRect || null);
+            } else {
+              homeSubmitAt = 0;
+            }
+          } else if (heroState.wasInFormalConv && !heroState.wasInHome && inHome) {
+            homeSubmitAt = 0;
+            triggerHeroBHomeReturn();
+          }
         } else {
+          homeSubmitAt = 0;
           liftoffBubbleUntil = 0;
         }
         heroState.wasInHome = inHome;
@@ -1754,6 +1774,7 @@
       scheduleDeferredConvEntry,
       suppressEntryMotion(ms) {
         suppressEntryMotionUntil = M.max(suppressEntryMotionUntil, nowOf() + M.max(120, Number(ms) || 900));
+        homeSubmitAt = 0;
         liftoffBubbleUntil = 0;
         const d = docOf();
         if (d) for (const n of qsa(d, '.ag-cs-liftoff-veil,.ag-cs-sidebar-glide-pill')) n.remove();
