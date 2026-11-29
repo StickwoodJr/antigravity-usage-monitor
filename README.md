@@ -17,7 +17,7 @@ English · [简体中文](README.zh-CN.md)
 
 <br />
 
-<img src="assets/preview.png" alt="Antigravity Usage Monitor Preview" width="100%" />
+<img src="assets/preview.png" alt="Antigravity 2.0 Chat Homepage with Obsidian Prism Home Studio and Usage Monitor Sidebar" width="100%" />
 
 <br />
 
