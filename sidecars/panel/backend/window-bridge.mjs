@@ -44,10 +44,13 @@ import {
 } from './context-windows.mjs';
 import {
   getRegisteredRemoteEndpoint,
+  getRemoteEndpointSidecarWebviews,
   getRemoteEndpointTargetWsUrls,
+  listRegisteredRemoteEndpoints,
   normalizeEndpointId,
   pruneStaleRemoteEndpoints,
   registerRemoteEndpoint,
+  setRemoteSidecarHomeSnapshotInvoker,
   setRemoteWindowRpcInvoker,
 } from './endpoint-registry.mjs';
 import { getLocalHubPorts } from './ls-discovery.mjs';
@@ -65,6 +68,23 @@ const overlayMethods = Object.fromEntries(
 const BRIDGE_MAX_BODY_BYTES = 64 * 1024;
 const BRIDGE_MAX_EXPORT_BODY_BYTES = 8 * 1024 * 1024;
 const ALLOWED_BRIDGE_PATHS = new Set(BRIDGE_API_PATHS);
+
+/**
+ * Detects a headless Linux SSH host where no desktop Antigravity Electron UI runs
+ * (the top capsule is managed by the desktop app, so missing local CDP is expected).
+ *
+ * @param {Record<string, string|undefined>} [env=process.env]
+ * @param {string} [platform=process.platform]
+ * @returns {boolean}
+ */
+export function detectHeadlessRemoteHost(env = process.env, platform = process.platform) {
+  return (
+    platform === 'linux' &&
+    !env?.DISPLAY &&
+    !env?.WAYLAND_DISPLAY &&
+    Boolean(env?.SSH_CONNECTION || env?.SSH_CLIENT || env?.SSH_TTY)
+  );
+}
 
 /**
  * 解析各操作系统下 Antigravity 2.0 与 Antigravity IDE 写入 `DevToolsActivePort` 的候选路径列表。
@@ -669,6 +689,253 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
 }
 
 /**
+ * 判断 CDP 目标是否为 Usage Monitor 侧栏 Webview，供远端主机 Home Studio 快照直连复用。
+ *
+ * @param {object} target
+ * @returns {boolean}
+ */
+export function isSidecarWebviewTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  if (isAntigravityMainPageTarget(target)) return false;
+  const type = String(target.type || '').trim().toLowerCase();
+  if (type !== 'webview' && type !== 'iframe' && type !== 'page') return false;
+  const wsUrl = String(target.webSocketDebuggerUrl || '').trim();
+  if (!wsUrl) return false;
+  const title = String(target.title || '').trim();
+  if (/usage\s*monitor/i.test(title)) {
+    return true;
+  }
+  const url = String(target.url || '').trim();
+  if (
+    /usage[-_]?monitor/i.test(url) &&
+    /^(?:vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+|chrome-extension:\/\/|file:\/\/)/i.test(
+      url
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 将同一 CDP 调试端口下的 Usage Monitor 侧栏 Webview 目标按 `parentId` 树锚定到对应的主窗口，
+ * 未能命中 `parentId` 链的候选则作为 `anchored: false` 兜底候选附加在主窗口后。
+ *
+ * @param {Array<object>} rawTargets
+ * @param {Array<object>} mainTargets
+ * @param {{ cdpPort?: number }} [options]
+ * @returns {Array<object>}
+ */
+export function associateSidecarWebviewTargets(rawTargets, mainTargets, options = undefined) {
+  if (!Array.isArray(mainTargets) || mainTargets.length === 0) return [];
+  const cdpPort = Number(options?.cdpPort || 0);
+  const allList = Array.isArray(rawTargets) ? rawTargets : mainTargets;
+  const byId = new Map();
+  for (const t of allList) {
+    if (t && typeof t === 'object' && t.id) {
+      byId.set(String(t.id), t);
+    }
+  }
+
+  const mainIds = new Set(mainTargets.map((t) => String(t?.id || '')).filter(Boolean));
+  const anchoredByMainId = new Map();
+  const unanchored = [];
+
+  for (const t of allList) {
+    if (!isSidecarWebviewTarget(t)) continue;
+    let matchedMainId = '';
+    let curId = String(t.parentId || '').trim();
+    const visited = new Set();
+    while (curId && !visited.has(curId)) {
+      visited.add(curId);
+      if (mainIds.has(curId)) {
+        matchedMainId = curId;
+        break;
+      }
+      const parentTarget = byId.get(curId);
+      curId = parentTarget ? String(parentTarget.parentId || '').trim() : '';
+    }
+
+    const candidate = {
+      id: String(t.id || ''),
+      wsUrl: String(t.webSocketDebuggerUrl || '').trim(),
+      title: String(t.title || ''),
+      url: String(t.url || ''),
+      parentId: String(t.parentId || ''),
+      cdpPort,
+      anchored: Boolean(matchedMainId),
+    };
+
+    if (matchedMainId) {
+      if (!anchoredByMainId.has(matchedMainId)) {
+        anchoredByMainId.set(matchedMainId, []);
+      }
+      anchoredByMainId.get(matchedMainId).push(candidate);
+    } else {
+      unanchored.push(candidate);
+    }
+  }
+
+  return mainTargets.map((mainTarget) => {
+    const tid = String(mainTarget?.id || '');
+    const anchoredList = tid && anchoredByMainId.has(tid) ? anchoredByMainId.get(tid) : [];
+    const seenWs = new Set();
+    const merged = [];
+    for (const item of [...anchoredList, ...unanchored]) {
+      if (!item?.wsUrl || seenWs.has(item.wsUrl)) continue;
+      seenWs.add(item.wsUrl);
+      merged.push(item);
+    }
+    return {
+      ...mainTarget,
+      sidecarWebviewTargets: merged,
+    };
+  });
+}
+
+/**
+ * 构造在 Usage Monitor 侧栏 Webview 内通过 `window.sidecar.fetch('/api/prism/home-snapshot?...')`
+ * 直接拉取所在主机预计算 Home Studio 快照的 CDP 执行脚本。
+ *
+ * @param {{
+ *   range?: string,
+ *   workspace?: string,
+ *   includeArchived?: boolean,
+ *   force?: boolean,
+ *   conversationId?: string,
+ *   timeoutMs?: number,
+ * }} [params]
+ * @returns {string}
+ */
+export function buildWindowSidecarHomeSnapshotExpression(params = {}) {
+  const range = ['all', '30d', '7d'].includes(String(params?.range || ''))
+    ? String(params.range)
+    : 'all';
+  const workspace =
+    typeof params?.workspace === 'string' && params.workspace ? params.workspace : 'all';
+  const includeArchived = params?.includeArchived === false ? 'false' : 'true';
+  const force = params?.force ? '1' : '0';
+  const conversationId = String(params?.conversationId || '').trim();
+
+  const qsParams = new URLSearchParams({
+    range,
+    workspace,
+    includeArchived,
+    force,
+  });
+  if (conversationId) {
+    qsParams.set('conversationId', conversationId);
+  }
+  const requestPath = `/api/prism/home-snapshot?${qsParams.toString()}`;
+  const safeTimeout = Math.max(1000, Math.min(20000, Number(params?.timeoutMs) || 5000));
+
+  return `(async () => {
+    try {
+      if (
+        typeof window === 'undefined' ||
+        typeof window.sidecar?.fetch !== 'function' ||
+        typeof document === 'undefined' ||
+        !document.getElementById('app-root')
+      ) {
+        return { ok: false, notSidecar: true };
+      }
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, ${safeTimeout}) : 0;
+      try {
+        const res = await window.sidecar.fetch(${JSON.stringify(requestPath)}, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        let data = null;
+        let status = 200;
+        let resOk = true;
+        if (res && typeof res.json === 'function') {
+          status = Number(res.status || 200);
+          resOk = res.ok !== false && status >= 200 && status < 300;
+          data = await res.json().catch(() => null);
+        } else if (res && typeof res === 'object' && 'body' in res) {
+          status = Number(res.status || 200);
+          resOk = res.ok !== false && status >= 200 && status < 300;
+          data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body;
+        } else {
+          data = res;
+        }
+        if (!resOk) {
+          return { ok: false, status, error: data?.error || ('HTTP ' + status) };
+        }
+        if (data && data.ok === true && data.rollup && typeof data.rollup === 'object') {
+          return { ok: true, data };
+        }
+        return { ok: false, status, error: data?.error || 'Invalid home snapshot payload' };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch (err) {
+      return { ok: false, status: 0, error: String(err?.message || err || 'Sidecar fetch error') };
+    }
+  })()`;
+}
+
+function endpointMatchesRemoteHostname(endpoint, remoteHost) {
+  if (!remoteHost) return false;
+  const candidates = [endpoint?.stableHostKey, endpoint?.label]
+    .map((v) => String(v || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (candidates.length === 0) return false;
+  const hostShort = remoteHost.split('.')[0];
+  for (const rawCand of candidates) {
+    let cleaned = rawCand.replace(/^ssh:\/\//, '').replace(/:\d+$/, '');
+    const atIdx = cleaned.lastIndexOf('@');
+    if (atIdx >= 0) cleaned = cleaned.slice(atIdx + 1);
+    const cleanedShort = cleaned.split('.')[0];
+    if (
+      cleaned === remoteHost ||
+      rawCand.includes(remoteHost) ||
+      remoteHost.includes(cleaned) ||
+      (hostShort && cleanedShort && hostShort === cleanedShort)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 对未通过 `parentId` 树锚定的 Sidecar Webview 兜底快照执行严格主机隔离校验，
+ * 防止把本机桌面 Sidecar 或另一台远端主机的数据串入当前远端端点。
+ *
+ * @param {object|null|undefined} data
+ * @param {object|null|undefined} endpoint
+ * @param {string} [localHostname='']
+ * @param {number} [registeredRemoteCount=1]
+ * @returns {boolean}
+ */
+export function shouldAcceptUnanchoredSidecarSnapshot(
+  data,
+  endpoint,
+  localHostname = '',
+  registeredRemoteCount = 1
+) {
+  const meta = data?.hostMeta;
+  if (!meta || typeof meta !== 'object') return false;
+  const remoteHost = String(meta.hostname || '').trim().toLowerCase();
+  const localHost = String(localHostname || '').trim().toLowerCase();
+  const isHeadless = Boolean(meta.isHeadlessRemote);
+
+  if (!isHeadless && localHost && remoteHost && remoteHost === localHost) {
+    return false;
+  }
+  if (!remoteHost && !isHeadless) {
+    return false;
+  }
+  if (Number(registeredRemoteCount || 0) > 1) {
+    return endpointMatchesRemoteHostname(endpoint, remoteHost);
+  }
+  return true;
+}
+
+/**
  * 从窗口内的 `window.__APP_CONFIG__` 与标题提取远端 / SSH 主机标识元数据。
  *
  * @param {object|null|undefined} appConfig
@@ -1022,6 +1289,8 @@ export function createWindowBridgeController(options) {
     bindRemoteRpcInvoker = false,
     getLocalHubPortsFn = getLocalHubPorts,
     resolveLocalContextRulesFn = null,
+    localHostname = '',
+    evaluateOnTargetFn = null,
   } = options || {};
 
   function isPidAlive(pid) {
@@ -1073,12 +1342,15 @@ export function createWindowBridgeController(options) {
 
   async function loadNodeDeps() {
     if (!nodeDepsPromise) {
-      nodeDepsPromise = Promise.all([import('node:http'), import('node:crypto')]).then(
-        ([httpMod, cryptoMod]) => ({
-          http: httpMod.default || httpMod,
-          crypto: cryptoMod.default || cryptoMod,
-        })
-      );
+      nodeDepsPromise = Promise.all([
+        import('node:http'),
+        import('node:crypto'),
+        import('node:os'),
+      ]).then(([httpMod, cryptoMod, osMod]) => ({
+        http: httpMod.default || httpMod,
+        crypto: cryptoMod.default || cryptoMod,
+        os: osMod.default || osMod,
+      }));
     }
     return nodeDepsPromise;
   }
@@ -1417,10 +1689,14 @@ export function createWindowBridgeController(options) {
     });
     const parsed = JSON.parse(rawBody);
     if (!Array.isArray(parsed)) return [];
-    const associated = associateIdeIframeRoutes(
+    const associated = associateSidecarWebviewTargets(
       parsed,
-      parsed.filter(isAntigravityMainPageTarget),
-      { lsAddr: lsRuntimeEndpoint.addr, cdpPort }
+      associateIdeIframeRoutes(
+        parsed,
+        parsed.filter(isAntigravityMainPageTarget),
+        { lsAddr: lsRuntimeEndpoint.addr, cdpPort }
+      ),
+      { cdpPort }
     );
     for (const mainT of associated) {
       if (Array.isArray(mainT.ideChatTargets)) {
@@ -1717,25 +1993,27 @@ export function createWindowBridgeController(options) {
     const cdpPorts = findActiveDevToolsPorts();
     if (!cdpPorts.length) {
       pruneStaleRemoteEndpoints(new Set());
-      updateBridgeStatus(enabled || needsMainCdpContext ? 'no_devtools_port' : 'disabled', {
+      const missingReason = detectHeadlessRemoteHost(env, platform) ? 'remote_host' : 'no_devtools_port';
+      updateBridgeStatus(enabled || needsMainCdpContext ? missingReason : 'disabled', {
         enabled,
         leasedBySelf,
         bundleVersion,
         prevLease: currentLease,
       });
-      return { ok: false, enabled, reason: 'no_devtools_port', injected: 0 };
+      return { ok: false, enabled, reason: missingReason, injected: 0 };
     }
 
     const { reachableCount, targets } = await collectAllMainWindowTargets(cdpPorts);
     if (reachableCount === 0) {
       pruneStaleRemoteEndpoints(new Set());
-      updateBridgeStatus(enabled || needsMainCdpContext ? 'cdp_unreachable' : 'disabled', {
+      const unreachableReason = detectHeadlessRemoteHost(env, platform) ? 'remote_host' : 'cdp_unreachable';
+      updateBridgeStatus(enabled || needsMainCdpContext ? unreachableReason : 'disabled', {
         enabled,
         leasedBySelf,
         bundleVersion,
         prevLease: currentLease,
       });
-      return { ok: false, enabled, reason: 'cdp_unreachable', injected: 0 };
+      return { ok: false, enabled, reason: unreachableReason, injected: 0 };
     }
     if (!targets.length) {
       pruneStaleRemoteEndpoints(new Set());
@@ -1861,6 +2139,7 @@ export function createWindowBridgeController(options) {
     }
 
     const activeRemoteWsUrls = new Set();
+    const activeRemoteSidecarWsUrls = new Set();
     for (const target of targets) {
       const wsUrl = String(target.webSocketDebuggerUrl || '');
       const probedInfo = probedByWsUrl.get(wsUrl) || null;
@@ -1879,6 +2158,20 @@ export function createWindowBridgeController(options) {
           label: cls.hostLabel,
           stableHostKey: cls.stableHostKey,
         });
+        if (!(ep.sidecarWebviews instanceof Map)) {
+          ep.sidecarWebviews = new Map();
+        }
+        const nowSidecarMs = Date.now();
+        for (const sv of target.sidecarWebviewTargets || []) {
+          if (!sv?.wsUrl) continue;
+          const prevSv = ep.sidecarWebviews.get(sv.wsUrl);
+          ep.sidecarWebviews.set(sv.wsUrl, {
+            ...sv,
+            anchored: Boolean(sv.anchored || prevSv?.anchored),
+            lastSeenMs: nowSidecarMs,
+          });
+          activeRemoteSidecarWsUrls.add(sv.wsUrl);
+        }
         target.endpointId = ep.id;
         target.isRemoteEndpoint = true;
         target.endpointLabel = ep.label;
@@ -1983,7 +2276,7 @@ export function createWindowBridgeController(options) {
     }
 
     if (!enabled) {
-      pruneStaleRemoteEndpoints(activeRemoteWsUrls);
+      pruneStaleRemoteEndpoints(activeRemoteWsUrls, undefined, activeRemoteSidecarWsUrls);
       if (!hadInjectedTargets && !hadInjectedChatFrames && !forceReinject) {
         updateBridgeStatus('disabled', {
           enabled: false,
@@ -2283,7 +2576,7 @@ export function createWindowBridgeController(options) {
       }
     }
 
-    pruneStaleRemoteEndpoints(activeRemoteWsUrls);
+    pruneStaleRemoteEndpoints(activeRemoteWsUrls, undefined, activeRemoteSidecarWsUrls);
     cdpFallbackActive = sawCdpTransport;
     updateBridgeStatus(aliveCount > 0 ? 'active' : 'no_targets', {
       enabled: true,
@@ -2335,8 +2628,53 @@ export function createWindowBridgeController(options) {
     throw lastError || new Error(`Remote window RPC ${method} failed`);
   }
 
+  async function invokeRemoteSidecarHomeSnapshot(endpoint, params = {}, timeoutMs = 5000) {
+    const candidates = getRemoteEndpointSidecarWebviews(endpoint);
+    if (candidates.length === 0) {
+      return null;
+    }
+    let effectiveLocalHost = String(localHostname || '').trim();
+    if (!effectiveLocalHost) {
+      effectiveLocalHost = await loadNodeDeps()
+        .then((d) => String(d.os?.hostname?.() || '').trim())
+        .catch(() => '');
+    }
+    const expr = buildWindowSidecarHomeSnapshotExpression({ ...params, timeoutMs });
+    const evalFn = typeof evaluateOnTargetFn === 'function' ? evaluateOnTargetFn : evaluateOnTarget;
+    const evalTimeoutMs = Math.max(cdpTimeoutMs, (Number(timeoutMs) || 5000) + 1500);
+    const registeredRemoteCount = listRegisteredRemoteEndpoints().length;
+
+    for (const cand of candidates) {
+      try {
+        const res = await evalFn(cand.wsUrl, expr, evalTimeoutMs);
+        if (res?.error || res?.result?.exceptionDetails) {
+          continue;
+        }
+        const val = res?.result?.result?.value;
+        if (val && val.ok === true && val.data && val.data.ok === true && val.data.rollup) {
+          if (
+            !cand.anchored &&
+            !shouldAcceptUnanchoredSidecarSnapshot(
+              val.data,
+              endpoint,
+              effectiveLocalHost,
+              registeredRemoteCount
+            )
+          ) {
+            continue;
+          }
+          return val.data;
+        }
+      } catch {
+        // 单个 Sidecar Webview 调用失败时继续尝试下一个候选
+      }
+    }
+    return null;
+  }
+
   if (bindRemoteRpcInvoker) {
     setRemoteWindowRpcInvoker(invokeRemoteWindowRpc);
+    setRemoteSidecarHomeSnapshotInvoker(invokeRemoteSidecarHomeSnapshot);
   }
 
   function syncAllWindows(opts = {}) {
@@ -2369,6 +2707,7 @@ export function createWindowBridgeController(options) {
     contextWindowBootId = `${process.pid}:${Date.now()}`;
     if (bindRemoteRpcInvoker) {
       setRemoteWindowRpcInvoker(invokeRemoteWindowRpc);
+      setRemoteSidecarHomeSnapshotInvoker(invokeRemoteSidecarHomeSnapshot);
     }
     if (initialTimer) clearTimeout(initialTimer);
     if (pollTimer) clearTimeout(pollTimer);
@@ -2442,6 +2781,7 @@ export function createWindowBridgeController(options) {
     hadContextWindows = false;
     if (bindRemoteRpcInvoker) {
       setRemoteWindowRpcInvoker(null);
+      setRemoteSidecarHomeSnapshotInvoker(null);
     }
     if (server) {
       const srv = server;
@@ -2469,6 +2809,7 @@ export function createWindowBridgeController(options) {
     ensureBridgeServer,
     syncAllWindows,
     invokeRemoteWindowRpc,
+    invokeRemoteSidecarHomeSnapshot,
     notifySettingChanged,
     notifyContextWindowsChanged,
     start,

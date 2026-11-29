@@ -344,6 +344,8 @@
         canvas,
         width: -1,
         height: -1,
+        cols: 0,
+        rows: 0,
         dpr: 0,
         sleeping: false,
         parked: false,
@@ -510,6 +512,10 @@
         const dpr = M.min(window.devicePixelRatio || 1, 2);
         const gc = state.glowCanvas;
         const lostF = fLost || isLost(canvas, state.field);
+        const cw = rippleCore.RIPPLE.cellWidth;
+        const ch = rippleCore.RIPPLE.cellHeight;
+        const cols = M.ceil(w / cw);
+        const rows = M.ceil(h / ch);
         if (w === state.width && h === state.height && dpr === state.dpr && !lostF) {
           cRect = null;
           if (shrunk || gLost || isLost(gc, state.glow) || (pw > 0 && ph > 0 && (!hasSz(canvas) || (gc && !hasSz(gc))))) {
@@ -522,13 +528,21 @@
           }
           return;
         }
-        const cw = rippleCore.RIPPLE.cellWidth;
-        const ch = rippleCore.RIPPLE.cellHeight;
-        const cols = M.ceil(w / cw);
-        const rows = M.ceil(h / ch);
+        if (cols === state.cols && rows === state.rows && dpr === state.dpr && !lostF && !shrunk && hasSz(canvas)) {
+          state.width = w;
+          state.height = h;
+          cRect = null;
+          updateCalm();
+          syncG(w, h);
+          state.glow?.invalidate?.();
+          force1 = true;
+          return;
+        }
         const was2d = state.field?.mode === '2d';
         state.width = w;
         state.height = h;
+        state.cols = cols;
+        state.rows = rows;
         state.dpr = dpr;
         pw = M.round(cols * cw * dpr);
         ph = M.round(rows * ch * dpr);
@@ -559,7 +573,7 @@
         if (shrunk) layout();
         state.sleeping = false;
         ra(host, 'data-ripple-sleep');
-        if (hP() || isStr()) {
+        if (hP()) {
           if ((!drawn || force1) && hasSz(canvas)) drawFrame(nowOf());
           return enterIdleSleep();
         }
@@ -568,10 +582,7 @@
       }
 
       streamChkFn = () => {
-        if (isStr()) {
-          auraState.active = false;
-          if (!state.sleeping) enterIdleSleep();
-        }
+        if (state.mode === 'conv' && !hP() && state.sleeping && state.waves?.active?.()) wake();
       };
 
       function drawFrame(now) {
@@ -581,20 +592,21 @@
         if (d.hidden) return reclaim();
         if (state.mode === 'conv' && isConvBlocked()) return parkRipple();
         const streaming = isStr();
-        if (streaming) auraState.active = false;
-        const still = motionReduced() || streaming;
+        const still = motionReduced();
         const vsDt = lastTs > 0 && now > lastTs ? now - lastTs : now - lastDraw;
         lastTs = now;
         const rawGap = M.max(0, Number(getMinFrameGapMs?.() ?? 0) || 0);
-        const recentInteraction = (auraState.active && lsa > 0 && now - lsa < 500) || (tideAt > 0 && now - tideAt < 480);
+        const wavesLive = Boolean(state.waves?.active?.());
+        const recentInteraction = wavesLive || (auraState.active && lsa > 0 && now - lsa < 500) || (tideAt > 0 && now - tideAt < 480);
         const activeFull = state.mode === 'home' || state.convLevel === 'full';
         const swGl = Boolean(state.field?.isSoftware || state.glow?.isSoftware);
-        const minGap = activeFull && recentInteraction
-          ? M.max(swGl ? 50 : 16, rawGap)
-          : M.max(swGl ? 66 : 33, rawGap);
-        if (!still && drawn && !force1 && minGap > 0 && lastDraw > 0 && now - lastDraw < minGap && !hP()) {
-          const rem = minGap - (now - lastDraw);
-          if (typeof setTimeout === 'function' && rem > M.max(8, vsDt + 2)) {
+        const minGap = swGl
+          ? (activeFull && recentInteraction ? M.max(50, rawGap) : M.max(66, rawGap))
+          : (streaming ? M.max(rawGap, 1000 / 60) : rawGap);
+        const rem = minGap - (now - lastDraw);
+        const dueTol = !swGl ? M.max(0, vsDt * 0.5) : 0;
+        if (!still && drawn && !force1 && minGap > 0 && lastDraw > 0 && rem > dueTol && !hP()) {
+          if (swGl && typeof setTimeout === 'function' && rem > M.max(8, vsDt * 2)) {
             if (timer) clearTimeout(timer);
             timer = setTimeout(() => { timer = 0; wake(); }, M.max(4, M.ceil(rem)));
           } else wake();
@@ -622,7 +634,7 @@
         const amb = ambScale();
         if (amb <= 0.001 && auraState.active) auraState.active = false;
         let aSet = 0;
-        if (!streaming && amb > 0.001 && auraState.active && lsa > 0) {
+        if (amb > 0.001 && auraState.active && lsa > 0) {
           const age = M.max(0, now - lsa);
           if (age >= IDLE_MS) { auraState.active = false; auraState.f = 0; aSet = 1; }
           else {
@@ -630,10 +642,10 @@
             auraState.f = u * u * (3 - 2 * u) * (aWk && now - aWk < 180 ? cl((now - aWk) / 180, 0.12, 1) : 1);
           }
         }
-        const aRec = !streaming && amb > 0.001 && auraState.active && lsa > 0 && now - lsa < IDLE_MS;
+        const aRec = amb > 0.001 && auraState.active && lsa > 0 && now - lsa < IDLE_MS;
         const inI = state.mode === 'home' && !still && amb > 0.001 && now - mountedAt < INTRO_MS;
-        const busy = !streaming && Boolean(state.field?.busy?.());
-        const need = force1 || !drawn || aSet || (Boolean(state.glowCanvas) && amb <= 0.001 && !gZero) || inT || inI || aRec || (!streaming && Boolean(state.field?.needsDraw(aT, still)));
+        const busy = Boolean(state.field?.busy?.());
+        const need = force1 || !drawn || aSet || (Boolean(state.glowCanvas) && amb <= 0.001 && !gZero) || inT || inI || aRec || Boolean(state.field?.needsDraw(aT, still));
 
         if (hasSz(canvas) && need) {
           force1 = false;
@@ -645,7 +657,7 @@
               if (!gZero) { state.glow?.clear?.(); gZero = true; }
             } else {
               gZero = false;
-              state.glow?.draw?.(aT, { dark: pal.dark, still, strength: inT ? state.aura.strength : 1, reach: state.aura.reach, ambientIntensity: amb, spectrum: sp });
+              state.glow?.draw?.(aT, { dark: pal.dark, still, strength: inT ? state.aura.strength : 1, reach: state.aura.reach, ambientIntensity: amb, spectrum: sp, minFrameGapMs: minGap });
             }
           }
           state.field.draw(aT, pal, still);
@@ -682,8 +694,12 @@
           const ph0 = state.height;
           layout();
           if (state.width !== pw0 || state.height !== ph0 || state.mode === 'conv') updateCalm();
+          if (timer) { clearTimeout(timer); timer = 0; }
+          state.rafId = cAF(state.rafId);
+          wanted = false;
+          force1 = true;
           invAll();
-          wake();
+          drawFrame(nowOf());
         };
         if (!shrunk && state.width > 0 && state.height > 0 && !d.hidden && typeof requestAnimationFrame === 'function') {
           state.rafId = cAF(state.rafId);
@@ -695,12 +711,13 @@
       state.onMove = (ev) => {
         if (motionReduced()) return;
         if (!isAB()) wb = false;
-        if (hP() || isStr()) return;
+        if (hP()) return;
         const c = state.mode === 'conv';
         const cp = c ? C_P[state.convLevel] || C_P.medium : null;
         const nr = nowOf();
         if (c) {
-          if ((lcma > 0 && nr - lcma < cp[4]) || isIgnoredConv(ev.target, false)) return;
+          const moveGap = state.field?.isSoftware ? cp[4] : M.min(cp[4], 8);
+          if ((lcma > 0 && nr - lcma < moveGap) || isIgnoredConv(ev.target, false)) return;
           lcma = nr;
         }
         if (!cRect || nr - cRectAt > 1500) {
@@ -724,7 +741,7 @@
           const cs = cp ? cp[6] : 56;
           if (spd >= ms) {
             carry += dist;
-            if (carry >= cs && now - lastSkimAt >= 24) {
+            if (carry >= cs && now - lastSkimAt >= (state.field?.isSoftware ? 24 : 12)) {
               carry = M.min(20, carry - cs);
               lastSkimAt = now;
               state.waves.skimmer?.(M.floor(x / rippleCore.RIPPLE.cellWidth), M.floor(y / rippleCore.RIPPLE.cellHeight), cl((spd - ms) / 1800, 0.05, 1) * (cp ? cp[3] : 1));
@@ -761,7 +778,7 @@
       };
 
       state.onPress = (ev) => {
-        if (ev.button !== 0 || motionReduced() || ambScale() <= 0.001 || hP() || isStr()) return;
+        if (ev.button !== 0 || motionReduced() || ambScale() <= 0.001 || hP()) return;
         const c = state.mode === 'conv';
         if (c && isIgnoredConv(ev.target, true)) return;
         const cp = c ? C_P[state.convLevel] || C_P.medium : null;
@@ -789,7 +806,7 @@
         const s = shrunk;
         if (s || !hasSz(canvas)) layout();
         const ok = s && hasSz(canvas);
-        if (!hP() && !isStr()) { prev = nowOf(); force1 = true; ok ? drawFrame(prev) : wake(); }
+        if (!hP()) { prev = nowOf(); force1 = true; ok ? drawFrame(prev) : wake(); }
         else if (ok && !drawn) drawFrame(nowOf());
         else enterIdleSleep();
       };
@@ -819,7 +836,17 @@
       };
 
       if (typeof ResizeObserver === 'function') {
-        const doLay = () => { rRaf = 0; if (!isDestroyed() && !state.parked) { layout(); wake(); } };
+        const doLay = () => {
+          rRaf = 0;
+          if (isDestroyed() || state.parked) return;
+          layout();
+          if (timer) { clearTimeout(timer); timer = 0; }
+          state.rafId = cAF(state.rafId);
+          wanted = false;
+          force1 = true;
+          invAll();
+          drawFrame(nowOf());
+        };
         ro = new ResizeObserver(() => { typeof requestAnimationFrame !== 'function' ? doLay() : !rRaf && (rRaf = rAF(doLay)); });
       }
       mountToRoot(state, mode, tr);

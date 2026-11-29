@@ -10,17 +10,27 @@ import vm from 'node:vm';
 import { MockMutationObserver, createMockDom } from './mock-dom.mjs';
 import {
   associateIdeIframeRoutes,
+  associateSidecarWebviewTargets,
+  buildWindowSidecarHomeSnapshotExpression,
   createWindowBridgeController,
+  detectHeadlessRemoteHost,
   ensureIdeRemoteDebuggingArgv,
   ensureRemoteDebuggingInArgvText,
   extractIdeExtensionCascadeId,
   isAllowedBridgeOrigin,
   isAntigravityMainPageTarget,
   isIdeExtensionChatTarget,
+  isSidecarWebviewTarget,
   parseDevToolsPortFile,
   resolveDevToolsPortCandidates,
   resolveIdeArgvPath,
+  shouldAcceptUnanchoredSidecarSnapshot,
 } from '../backend/window-bridge.mjs';
+import {
+  clearRemoteEndpointRegistry,
+  registerRemoteEndpoint,
+  setRemoteSidecarHomeSnapshotInvoker,
+} from '../backend/endpoint-registry.mjs';
 import {
   buildSanitizedDesktopRelaunchEnv,
   buildWindowsRelaunchInnerScript,
@@ -6846,5 +6856,280 @@ test('Clicking top bar pill or Swarm button while sidebar is open does not click
     if (globalThis.window && globalThis.window[WINDOW_OVERLAY_KEY]) {
       delete globalThis.window[WINDOW_OVERLAY_KEY];
     }
+  }
+});
+
+test('detectHeadlessRemoteHost identifies headless Linux SSH sessions only', () => {
+  assert.equal(detectHeadlessRemoteHost({ SSH_CONNECTION: '1.2.3.4 1 5.6.7.8 22' }, 'linux'), true);
+  assert.equal(detectHeadlessRemoteHost({ SSH_CLIENT: '1.2.3.4 1 22' }, 'linux'), true);
+  assert.equal(detectHeadlessRemoteHost({ SSH_TTY: '/dev/pts/0' }, 'linux'), true);
+  assert.equal(
+    detectHeadlessRemoteHost({ SSH_CONNECTION: '1.2.3.4 1 5.6.7.8 22', DISPLAY: ':0' }, 'linux'),
+    false
+  );
+  assert.equal(
+    detectHeadlessRemoteHost({ SSH_CONNECTION: '1.2.3.4 1 5.6.7.8 22', WAYLAND_DISPLAY: 'wayland-0' }, 'linux'),
+    false
+  );
+  assert.equal(detectHeadlessRemoteHost({}, 'linux'), false);
+  assert.equal(detectHeadlessRemoteHost({ SSH_CONNECTION: '1.2.3.4 1 5.6.7.8 22' }, 'win32'), false);
+  assert.equal(detectHeadlessRemoteHost({ SSH_CONNECTION: '1.2.3.4 1 5.6.7.8 22' }, 'darwin'), false);
+});
+
+test('isSidecarWebviewTarget and associateSidecarWebviewTargets anchor Usage Monitor webviews to parent main targets', () => {
+  const main1 = {
+    id: 'main-1',
+    type: 'page',
+    title: 'workbench [SSH: vm-linux]',
+    url: 'vscode-file://vscode-app/workbench.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/main-1',
+  };
+  const main2 = {
+    id: 'main-2',
+    type: 'page',
+    title: 'local-workspace',
+    url: 'vscode-file://vscode-app/workbench.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/main-2',
+  };
+  const intermediateHost = {
+    id: 'host-frame-1',
+    parentId: 'main-1',
+    type: 'iframe',
+    url: 'https://127.0.0.1:1234/host',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/host-frame-1',
+  };
+  const svAnchored = {
+    id: 'sv-1',
+    parentId: 'host-frame-1',
+    type: 'webview',
+    title: 'Usage Monitor',
+    url: 'vscode-webview://abc/index.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/sv-1',
+  };
+  const svUnanchored = {
+    id: 'sv-2',
+    parentId: '',
+    type: 'webview',
+    title: '',
+    url: 'vscode-webview://xyz/index.html?extension=usage-monitor',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/sv-2',
+  };
+  const otherExt = {
+    id: 'other-1',
+    parentId: 'main-1',
+    type: 'webview',
+    title: 'Git Graph',
+    url: 'vscode-webview://git-graph/index.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/other-1',
+  };
+
+  assert.equal(isSidecarWebviewTarget(svAnchored), true);
+  assert.equal(isSidecarWebviewTarget(svUnanchored), true);
+  assert.equal(isSidecarWebviewTarget(otherExt), false);
+  assert.equal(isSidecarWebviewTarget(main1), false);
+
+  const associated = associateSidecarWebviewTargets(
+    [main1, main2, intermediateHost, svAnchored, svUnanchored, otherExt],
+    [main1, main2],
+    { cdpPort: 9222 }
+  );
+  assert.equal(associated.length, 2);
+  assert.equal(associated[0].sidecarWebviewTargets.length, 2);
+  assert.equal(associated[0].sidecarWebviewTargets[0].wsUrl, svAnchored.webSocketDebuggerUrl);
+  assert.equal(associated[0].sidecarWebviewTargets[0].anchored, true);
+  assert.equal(associated[0].sidecarWebviewTargets[1].wsUrl, svUnanchored.webSocketDebuggerUrl);
+  assert.equal(associated[0].sidecarWebviewTargets[1].anchored, false);
+
+  assert.equal(associated[1].sidecarWebviewTargets.length, 1);
+  assert.equal(associated[1].sidecarWebviewTargets[0].wsUrl, svUnanchored.webSocketDebuggerUrl);
+  assert.equal(associated[1].sidecarWebviewTargets[0].anchored, false);
+});
+
+test('buildWindowSidecarHomeSnapshotExpression encodes snapshot params cleanly and guards on sidecar webview', async () => {
+  const expr = buildWindowSidecarHomeSnapshotExpression({
+    range: '30d',
+    workspace: 'proj-a',
+    includeArchived: false,
+    force: true,
+    timeoutMs: 3200,
+  });
+  assert.match(expr, /\/api\/prism\/home-snapshot\?/);
+  assert.match(expr, /range=30d/);
+  assert.match(expr, /workspace=proj-a/);
+  assert.match(expr, /includeArchived=false/);
+  assert.match(expr, /force=1/);
+  assert.doesNotMatch(expr, /endpointId=/);
+  assert.match(expr, /app-root/);
+
+  let requestedUrl = '';
+  const sandbox = {
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    document: {
+      getElementById: (id) => (id === 'app-root' ? { id: 'app-root' } : null),
+    },
+    window: {
+      sidecar: {
+        fetch: async (url) => {
+          requestedUrl = url;
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                ok: true,
+                rollup: { sessions: 453, tokens: 5140000000 },
+                hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true },
+              };
+            },
+          };
+        },
+      },
+    },
+  };
+  const okOut = await vm.runInNewContext(expr, sandbox);
+  assert.equal(okOut.ok, true);
+  assert.equal(okOut.data.rollup.sessions, 453);
+  assert.match(requestedUrl, /^\/api\/prism\/home-snapshot\?range=30d&workspace=proj-a&includeArchived=false&force=1$/);
+
+  const nonSidecarOut = await vm.runInNewContext(expr, {
+    ...sandbox,
+    document: { getElementById: () => null },
+  });
+  assert.equal(nonSidecarOut.ok, false);
+  assert.equal(nonSidecarOut.notSidecar, true);
+});
+
+test('shouldAcceptUnanchoredSidecarSnapshot and invokeRemoteSidecarHomeSnapshot enforce host isolation and anchored priority', async () => {
+  assert.equal(shouldAcceptUnanchoredSidecarSnapshot({ rollup: {} }, { label: 'vm-linux' }, 'laptop', 1), false);
+  assert.equal(
+    shouldAcceptUnanchoredSidecarSnapshot(
+      { hostMeta: { hostname: 'laptop', isHeadlessRemote: false } },
+      { label: 'vm-linux' },
+      'laptop',
+      1
+    ),
+    false
+  );
+  assert.equal(
+    shouldAcceptUnanchoredSidecarSnapshot(
+      { hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true } },
+      { label: 'vm-linux' },
+      'laptop',
+      1
+    ),
+    true
+  );
+  assert.equal(
+    shouldAcceptUnanchoredSidecarSnapshot(
+      { hostMeta: { hostname: 'other-vm', isHeadlessRemote: true } },
+      { stableHostKey: 'ssh://user@vm-linux:22', label: 'vm-linux' },
+      'laptop',
+      2
+    ),
+    false
+  );
+  assert.equal(
+    shouldAcceptUnanchoredSidecarSnapshot(
+      { hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true } },
+      { stableHostKey: 'ssh://user@vm-linux:22', label: 'vm-linux' },
+      'laptop',
+      2
+    ),
+    true
+  );
+
+  clearRemoteEndpointRegistry();
+  setRemoteSidecarHomeSnapshotInvoker(null);
+  try {
+    const ep = registerRemoteEndpoint({
+      origin: 'https://127.0.0.1:41001',
+      baseUrl: 'https://127.0.0.1:41001',
+      csrfToken: 'tok-vm',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/main-remote',
+      label: 'vm-linux',
+      stableHostKey: 'ssh://user@vm-linux:22',
+    });
+    const anchoredWs = 'ws://127.0.0.1:9222/devtools/page/sv-anchored';
+    const unanchoredWs = 'ws://127.0.0.1:9222/devtools/page/sv-unanchored';
+    ep.sidecarWebviews.set(unanchoredWs, { wsUrl: unanchoredWs, anchored: false, lastSeenMs: Date.now() });
+    ep.sidecarWebviews.set(anchoredWs, { wsUrl: anchoredWs, anchored: true, lastSeenMs: Date.now() - 500 });
+
+    const callOrder = [];
+    let unanchoredMode = 'local';
+    const ctrl = createWindowBridgeController({
+      handleApiRequest: () => ({ status: 200, body: '{}' }),
+      localHostname: 'laptop',
+      evaluateOnTargetFn: async (wsUrl) => {
+        callOrder.push(wsUrl);
+        if (wsUrl === anchoredWs && unanchoredMode === 'fallback-test') {
+          return { result: { result: { value: { ok: false, notSidecar: true } } } };
+        }
+        if (wsUrl === anchoredWs) {
+          return {
+            result: {
+              result: {
+                value: {
+                  ok: true,
+                  data: {
+                    ok: true,
+                    rollup: { sessions: 453 },
+                    hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true },
+                  },
+                },
+              },
+            },
+          };
+        }
+        if (wsUrl === unanchoredWs && unanchoredMode === 'local') {
+          return {
+            result: {
+              result: {
+                value: {
+                  ok: true,
+                  data: {
+                    ok: true,
+                    rollup: { sessions: 3 },
+                    hostMeta: { hostname: 'laptop', isHeadlessRemote: false },
+                  },
+                },
+              },
+            },
+          };
+        }
+        return {
+          result: {
+            result: {
+              value: {
+                ok: true,
+                data: {
+                  ok: true,
+                  rollup: { sessions: 453 },
+                  hostMeta: { hostname: 'vm-linux', isHeadlessRemote: true },
+                },
+              },
+            },
+          },
+        };
+      },
+    });
+
+    const anchoredRes = await ctrl.invokeRemoteSidecarHomeSnapshot(ep, { range: 'all' });
+    assert.equal(anchoredRes.rollup.sessions, 453);
+    assert.deepEqual(callOrder, [anchoredWs], 'Anchored target is attempted first and short-circuits');
+
+    callOrder.length = 0;
+    ep.sidecarWebviews.delete(anchoredWs);
+    unanchoredMode = 'local';
+    const rejectedLocal = await ctrl.invokeRemoteSidecarHomeSnapshot(ep, { range: 'all' });
+    assert.equal(rejectedLocal, null, 'Unanchored local desktop sidecar snapshot is rejected');
+
+    unanchoredMode = 'remote';
+    const acceptedRemote = await ctrl.invokeRemoteSidecarHomeSnapshot(ep, { range: 'all' });
+    assert.equal(acceptedRemote.rollup.sessions, 453);
+  } finally {
+    clearRemoteEndpointRegistry();
+    setRemoteSidecarHomeSnapshotInvoker(null);
   }
 });

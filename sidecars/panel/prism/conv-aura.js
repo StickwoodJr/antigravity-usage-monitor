@@ -887,13 +887,13 @@
         const schedFrameMs = smoothPreSleep
           ? M.max(33, minGap)
           : smoothActiveGpu
-          ? M.max(16, minGap)
+          ? (minGap > 0 ? minGap : 16)
           : (phase === 'idle' ? M.max(160, opt.frameMs || 160) : opt.frameMs || 32);
         const burstGap = M.max(minGap, inLiftoffEbb ? 16 : 20);
         const effectiveMinGap = smoothPreSleep
           ? M.max(31, schedFrameMs - 2)
           : smoothActiveGpu
-          ? M.max(15, minGap)
+          ? (minGap > 0 ? M.max(0, minGap - 2) : 15)
           : isBurstTransient
           ? burstGap
           : M.max(minGap, M.max(0, schedFrameMs - 2));

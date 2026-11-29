@@ -29,8 +29,30 @@
     const caretPrevState = new WeakMap();
     const caretNodeCache = new WeakMap();
     const selectionSigCache = new WeakMap();
+    const editorObservers = new Map();
+
+    function disconnectEditorObservers() {
+      for (const mo of editorObservers.values()) {
+        try { mo.disconnect(); } catch {}
+      }
+      editorObservers.clear();
+    }
+
+    function ensureEditorObserver(ed) {
+      if (!ed || typeof MutationObserver !== 'function') return;
+      if (editorObservers.has(ed)) return;
+      try {
+        const mo = new MutationObserver(() => {
+          if (isDestroyed() || !isEnabled()) return;
+          queue(false, false, false);
+        });
+        mo.observe(ed, { childList: true, characterData: true, subtree: true });
+        editorObservers.set(ed, mo);
+      } catch {}
+    }
 
     function teardown() {
+      disconnectEditorObservers();
       if (caretTypingTimer) {
         clearTimeout(caretTypingTimer);
         caretTypingTimer = null;
@@ -118,11 +140,44 @@
 
             const sc = range.startContainer;
             const so = range.startOffset;
+            const isPositiveRect = (rect) => Boolean(rect && (rect.width > 0 || rect.height > 0) && (rect.left > 0 || rect.top > 0 || rect.right > 0));
+            const getElemEdgeRect = (el, wantEnd) => {
+              if (!el || el.nodeType !== 1 || el.nodeName === 'BR') return null;
+              if (typeof el.getClientRects === 'function') {
+                const cRects = el.getClientRects();
+                if (cRects && cRects.length > 0) {
+                  for (let idx = wantEnd ? cRects.length - 1 : 0; wantEnd ? idx >= 0 : idx < cRects.length; idx += wantEnd ? -1 : 1) {
+                    if (isPositiveRect(cRects[idx])) return cRects[idx];
+                  }
+                }
+              }
+              if (typeof el.getBoundingClientRect === 'function') {
+                const bRect = el.getBoundingClientRect();
+                if (isPositiveRect(bRect)) return bRect;
+              }
+              return null;
+            };
+            const alignCaretHeight = (rect, left) => {
+              const h = Math.min(estGlyphH, rect.height || estGlyphH);
+              const top = rect.height > h ? rect.top + (rect.height - h) * 0.5 : rect.top;
+              return checkScrollBounds({ collapsed: true, left, top, height: h });
+            };
             if (sc?.nodeName === 'BR' && typeof sc.getBoundingClientRect === 'function') {
               const brRect = sc.getBoundingClientRect();
               if (brRect && brRect.height > 0 && (brRect.left > 0 || brRect.top > 0)) {
                 if (!ed.textContent) cacheEmptyProbe(brRect);
                 return checkScrollBounds({ collapsed: true, left: brRect.left, top: brRect.top, height: brRect.height });
+              }
+            }
+            if (sc && sc.nodeType === 3) {
+              const cleanTxt = (sc.nodeValue || '').replace(/\u200b/g, '');
+              if (cleanTxt.length === 0) {
+                let sib = sc.previousSibling;
+                while (sib && sib.nodeType === 3 && !(sib.nodeValue || '').replace(/\u200b/g, '')) {
+                  sib = sib.previousSibling;
+                }
+                const prevRect = getElemEdgeRect(sib, true);
+                if (prevRect) return alignCaretHeight(prevRect, prevRect.right);
               }
             }
             if (sc && sc.nodeType === 1) {
@@ -148,6 +203,30 @@
                   if (isManagedEmptyLine && sc.childNodes.length <= 1 && !ed.textContent) cacheEmptyProbe(box);
                   return checkScrollBounds(box);
                 }
+              }
+              if (childPrev) {
+                let prevNode = childPrev;
+                while (prevNode && prevNode.nodeType === 3 && !(prevNode.nodeValue || '').replace(/\u200b/g, '')) {
+                  prevNode = prevNode.previousSibling;
+                }
+                if (prevNode && prevNode.nodeType === 1 && prevNode.nodeName !== 'BR') {
+                  const prevRect = getElemEdgeRect(prevNode, true);
+                  if (prevRect) return alignCaretHeight(prevRect, prevRect.right);
+                } else if (prevNode && prevNode.nodeType === 3 && (prevNode.nodeValue || '').length > 0 && typeof document.createRange === 'function') {
+                  try {
+                    const tr = document.createRange();
+                    const len = prevNode.nodeValue.length;
+                    tr.setStart(prevNode, Math.max(0, len - 1));
+                    tr.setEnd(prevNode, len);
+                    const tRects = typeof tr.getClientRects === 'function' ? tr.getClientRects() : [];
+                    const tr0 = tRects && tRects.length > 0 ? tRects[tRects.length - 1] : tr.getBoundingClientRect?.();
+                    if (isPositiveRect(tr0)) return alignCaretHeight(tr0, tr0.right);
+                  } catch {}
+                }
+              }
+              if (childAt && childAt.nodeType === 1 && childAt.nodeName !== 'BR') {
+                const nextRect = getElemEdgeRect(childAt, false);
+                if (nextRect) return alignCaretHeight(nextRect, nextRect.left);
               }
               if (typeof sc.getBoundingClientRect === 'function' && sc !== ed) {
                 const scRect = sc.getBoundingClientRect();
@@ -208,6 +287,7 @@
       const sel = typeof document.getSelection === 'function' ? document.getSelection() : null;
       const list = [];
       for (const ed of editors) {
+        ensureEditorObserver(ed);
         const host = ed.parentElement;
         if (!host) continue;
         const isFocused = activeEl === ed || Boolean(activeEl && ed.contains && ed.contains(activeEl));
@@ -229,6 +309,9 @@
         const fNode = r0 && r0.endContainer !== undefined ? r0.endContainer : rc > 0 ? sel.focusNode : null;
         const fOff = r0 && typeof r0.endOffset === 'number' ? r0.endOffset : rc > 0 ? sel.focusOffset : -1;
         const childCnt = ed.childNodes ? ed.childNodes.length : 0;
+        const fChildCnt = fNode
+          ? (fNode.nodeType === 3 ? (fNode.parentNode?.childNodes?.length || 0) : (fNode.childNodes?.length || 0))
+          : 0;
         const textSig =
           fNode && typeof fNode.nodeValue === 'string'
             ? fNode.nodeValue.length
@@ -244,6 +327,7 @@
             prevSig.focusNode === fNode &&
             prevSig.focusOffset === fOff &&
             prevSig.childCnt === childCnt &&
+            prevSig.fChildCnt === fChildCnt &&
             prevSig.textSig === textSig;
           // Zero forced-reflow fast path: skip scrollLeft/scrollTop DOM layout reads unless scroll was flagged or selection actually changed!
           if (sameSelection && !checkScroll) continue;
@@ -270,6 +354,7 @@
           focusNode: fNode,
           focusOffset: fOff,
           childCnt,
+          fChildCnt,
           textSig,
           edScrollLeft,
           edScrollTop,

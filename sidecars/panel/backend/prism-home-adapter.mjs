@@ -7,16 +7,35 @@
  * Adapted for antigravity-usage-monitor (GPL-3.0-only) on 2026-11-26.
  */
 
-import { getEndpointCacheStore } from './endpoint-registry.mjs';
+import { hostname as getOsHostname } from 'node:os';
+import {
+  getEndpointCacheStore,
+  getRemoteSidecarHomeSnapshotInvoker,
+} from './endpoint-registry.mjs';
 import { loadExternalDeepStatsCache } from './local-scanner.mjs';
 import { createStepModelResolver, resolveModelInfo } from './model-pricing.mjs';
 import { computeQuotaForecast } from './quota-pools.mjs';
 import { buildTelemetryPayload } from './telemetry-builder.mjs';
 import { normalizeWorkspaceBucket } from './usage-aggregator.mjs';
+import { detectHeadlessRemoteHost } from './window-bridge.mjs';
 
 const HOME_HEAT_WEEKS = 26;
 const HOME_HEAT_STEPS = 5;
 const HOME_CHART_DAYS = 30;
+const REMOTE_SIDECAR_HOME_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function buildLocalHostMeta() {
+  let host = '';
+  try {
+    host = String(getOsHostname() || '').trim();
+  } catch {
+    host = '';
+  }
+  return {
+    hostname: host,
+    isHeadlessRemote: detectHeadlessRemoteHost(),
+  };
+}
 
 function toNum(v) {
   const n = Number(v);
@@ -167,6 +186,67 @@ export async function buildPrismHomeSnapshot(opts = {}) {
   const startDay = rangeStartDayKey(rangeDays, nowDate);
   const inRange = (dk) => !startDay || dk >= startDay;
 
+  if (isRemote) {
+    const cacheKey = `${rangeId}|${workspaceFilter || 'all'}|${+includeArchived}`;
+    const sidecarCache =
+      endpoint?.remoteSidecarHomeCache instanceof Map ? endpoint.remoteSidecarHomeCache : null;
+    const invoker =
+      typeof opts.remoteSidecarInvoker === 'function'
+        ? opts.remoteSidecarInvoker
+        : getRemoteSidecarHomeSnapshotInvoker();
+    if (typeof invoker === 'function') {
+      try {
+        const remoteSnap = await invoker(
+          endpoint,
+          {
+            range: rangeId,
+            workspace: workspaceFilter || 'all',
+            includeArchived,
+            force: Boolean(opts.force),
+            conversationId: opts.conversationId || '',
+          },
+          5000
+        );
+        if (remoteSnap && remoteSnap.ok === true && remoteSnap.rollup && typeof remoteSnap.rollup === 'object') {
+          const normalized = {
+            ...remoteSnap,
+            ok: true,
+            scope: 'remote-sidecar',
+            fromSidecarCache: false,
+            endpoint: {
+              id: endpoint?.id || 'remote',
+              isRemote: true,
+            },
+          };
+          if (sidecarCache) {
+            if (sidecarCache.size >= 24 && !sidecarCache.has(cacheKey)) {
+              const oldestKey = sidecarCache.keys().next().value;
+              if (oldestKey !== undefined) sidecarCache.delete(oldestKey);
+            }
+            sidecarCache.set(cacheKey, { snapshot: normalized, fetchedAtMs: nowMs });
+          }
+          return normalized;
+        }
+      } catch {
+        // Fallback to cache or desktop-synced remote endpoint snapshot
+      }
+    }
+    if (!opts.force && sidecarCache) {
+      const cached = sidecarCache.get(cacheKey);
+      if (
+        cached?.snapshot &&
+        nowMs - Number(cached.fetchedAtMs || 0) < REMOTE_SIDECAR_HOME_CACHE_TTL_MS
+      ) {
+        return {
+          ...cached.snapshot,
+          scope: 'remote-sidecar',
+          fromSidecarCache: true,
+          cachedAtMs: cached.fetchedAtMs,
+        };
+      }
+    }
+  }
+
   let telemetry = null;
   try {
     telemetry = await buildTelemetryPayload(opts.conversationId || '', Boolean(opts.force), {
@@ -178,10 +258,49 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     telemetry = null;
   }
 
+  let hasFullTelemetry = Boolean(telemetry && telemetry.scope !== 'consumption');
+
+  if (!telemetry?.quotas?.pools?.length) {
+    let fullTimer = 0;
+    try {
+      const fullPromise = Promise.resolve(
+        buildTelemetryPayload(opts.conversationId || '', false, {
+          range: 'all',
+          endpoint,
+        })
+      );
+      fullPromise.catch(() => {});
+      const fullTelemetry = await Promise.race([
+        fullPromise,
+        new Promise((resolve) => {
+          fullTimer = setTimeout(() => resolve(null), 6000);
+        }),
+      ]);
+      if (fullTelemetry && typeof fullTelemetry === 'object') {
+        telemetry = {
+          ...(telemetry && typeof telemetry === 'object' ? telemetry : {}),
+          ...(fullTelemetry.quotas ? { quotas: fullTelemetry.quotas } : {}),
+          ...(Array.isArray(fullTelemetry.conversations) ? { conversations: fullTelemetry.conversations } : {}),
+          ...(fullTelemetry.settings ? { settings: fullTelemetry.settings } : {}),
+          ...(fullTelemetry.activeConversation ? { activeConversation: fullTelemetry.activeConversation } : {}),
+        };
+        if (fullTelemetry.scope !== 'consumption' && Array.isArray(fullTelemetry.conversations)) {
+          hasFullTelemetry = true;
+        }
+      }
+    } catch {
+    } finally {
+      if (fullTimer) clearTimeout(fullTimer);
+    }
+  }
+
+  const hasAuthoritativeConvs = hasFullTelemetry && Array.isArray(telemetry?.conversations);
   const liveConvMap = new Map();
-  for (const conv of Array.isArray(telemetry?.conversations) ? telemetry.conversations : []) {
-    if (conv?.cascadeId) {
-      liveConvMap.set(String(conv.cascadeId).toLowerCase(), conv);
+  if (hasAuthoritativeConvs) {
+    for (const conv of telemetry.conversations) {
+      if (conv?.cascadeId) {
+        liveConvMap.set(String(conv.cascadeId).toLowerCase(), conv);
+      }
     }
   }
 
@@ -193,8 +312,8 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     const cid = String(rawId || '').toLowerCase();
     if (!cid || !entry || typeof entry !== 'object') continue;
     const prev = mergedByLower.get(cid);
-    if (!prev || (entry.steps?.length || 0) > (prev.steps?.length || 0)) {
-      mergedByLower.set(cid, { cid, entry, archived: !liveConvMap.has(cid) && liveConvMap.size > 0 });
+    if (!prev || (entry.steps?.length || 0) > (prev.entry?.steps?.length || 0)) {
+      mergedByLower.set(cid, { cid, entry, archived: hasAuthoritativeConvs && !liveConvMap.has(cid) && liveConvMap.size > 0 });
     }
   }
   for (const ext of externalConvos.values()) {
@@ -205,7 +324,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
       mergedByLower.set(cid, {
         cid,
         entry: ext,
-        archived: !liveConvMap.has(cid) && liveConvMap.size > 0,
+        archived: hasAuthoritativeConvs && !liveConvMap.has(cid) && liveConvMap.size > 0,
       });
     }
   }
@@ -284,7 +403,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
       if (!includeArchived && isArch) continue;
 
       const modelInfo = resolveModel ? resolveModel(st) : resolveModelInfo(st.modelKey);
-      const modelId = String(modelInfo?.shortName || modelInfo?.label || st.modelKey || 'unknown');
+      const modelId = String(modelInfo?.baseLabel || modelInfo?.label || modelInfo?.shortName || st.modelKey || 'unknown');
 
       allDayTotals[dk] = (allDayTotals[dk] || 0) + stepTotal;
       if (!allDayModels[dk]) allDayModels[dk] = Object.create(null);
@@ -369,6 +488,9 @@ export async function buildPrismHomeSnapshot(opts = {}) {
 
   return {
     ok: true,
+    scope: isRemote ? 'remote' : 'local',
+    hostMeta: buildLocalHostMeta(),
+    cachedSessions: mergedByLower.size,
     range: rangeId,
     workspace: workspaceFilter || 'all',
     includeArchived,

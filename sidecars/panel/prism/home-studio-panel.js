@@ -241,6 +241,24 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     let quotaBindingSeq = 0;
     let usageDataEpoch = 0;
     let deferredUsageTimer = 0;
+    let usageRetryTimer = 0;
+    let usageRetryAttempt = 0;
+    let pendingUsageRefresh = false;
+    let pendingUsageRefreshForce = false;
+    const USAGE_RETRY_DELAYS = [1500, 3000, 6000, 12000, 20000];
+    const MAX_USAGE_RETRIES = 6;
+    const clearUsageRetry = () => {
+      if (usageRetryTimer) { clearTimeout(usageRetryTimer); usageRetryTimer = 0; }
+    };
+    const scheduleUsageRetry = (force = false) => {
+      if (isDestroyed() || usageRetryTimer || usageRetryAttempt >= MAX_USAGE_RETRIES) return;
+      const delay = USAGE_RETRY_DELAYS[Math.min(usageRetryAttempt, USAGE_RETRY_DELAYS.length - 1)];
+      usageRetryAttempt += 1;
+      usageRetryTimer = setTimeout(() => {
+        usageRetryTimer = 0;
+        if (!isDestroyed() && getHomeLayout() === 'studio') void refreshUsageRollup(force);
+      }, delay);
+    };
     let saveUsageTimer = 0;
     let saveUsageIdle = 0;
     let heatTipRaf = 0;
@@ -448,7 +466,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       return withTimeout(() => new Promise((res) => {
         win[k] = cb = (id, p) => (id === reqId ? (restore(), res(p && typeof p === "object" ? p : null)) : isFn(prev) && prev(id, p));
         try { win.__agPrismHomeCall(JSON.stringify({ id: reqId, input })); } catch { restore(); res(null); }
-      }), 10500, restore);
+      }), 20000, restore);
     };
     const openFullUsageMonitor = () => {
       const win = getWin();
@@ -486,7 +504,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           let snap = null;
           const pick = (v) => { if (hasUsableQuotas(v)) snap = v; };
           const tryPick = async (fn, ms) => pick(await withTimeout(fn, ms));
-          if (isFn(win.__agPrismHomeCall)) { const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force }); if (hRes?.ok) { if (hRes.rollup) { backendSnapshot = hRes; backendSnapKey = `${activeRange}|${activeWorkspace}|${+includeArchived}`; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; } pick(hRes.quotas); } }
+          if (isFn(win.__agPrismHomeCall)) { const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force }); if (hRes?.ok) { if (hRes.rollup) { backendSnapshot = hRes; backendSnapKey = `${activeRange}|${activeWorkspace}|${+includeArchived}`; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } pick(hRes.quotas); } }
           if (!hasUsableQuotas(snap) && isFn(hm) && !isPH) await tryPick(() => hm.call(host, req), 3000);
           if (!hasUsableQuotas(snap) && !telemetryOff) {
             if (isPH && isFn(hm)) await tryPick(() => hm.call(host, req), 10500);
@@ -503,7 +521,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           return liveQuotaSnap;
         } finally {
           quotaLoading = false; quotaPending = null;
-          if (!isDestroyed() && activeTab === 'quotas') renderHomePanel();
+          if (!isDestroyed()) renderHomePanel();
         }
       })());
     };
@@ -523,14 +541,21 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     };
 
     const refreshUsageRollup = async (force = false) => {
-      if (isDestroyed() || usageLoading || !usageCore) return;
+      if (isDestroyed() || !usageCore) return;
+      if (usageLoading) {
+        pendingUsageRefresh = true;
+        if (force) pendingUsageRefreshForce = true;
+        return;
+      }
       const winDirect = getWin();
       if (isFn(winDirect?.__agPrismHomeCall)) {
         const wantKey = `${activeRange}|${activeWorkspace}|${+includeArchived}`;
         const nowDirect = Date.now();
-        if (!force && usageHasData && backendSnapKey === wantKey && nowDirect - lastUsageFetchAt < 45000) return;
+        const snapTtlMs = backendSnapshot?.scope === 'remote' ? 15000 : 45000;
+        if (!force && usageHasData && backendSnapKey === wantKey && nowDirect - lastUsageFetchAt < snapTtlMs) return;
         usageLoading = true;
         if (!usageHasData) renderHomePanel();
+        let gotRollup = false;
         try {
           const res = await callPrismHomeBinding(winDirect, {
             action: "snapshot",
@@ -540,12 +565,16 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             force: !!force,
           });
           if (!isDestroyed() && res?.ok && res.rollup) {
+            gotRollup = true;
             backendSnapshot = res;
             backendSnapKey = wantKey;
             cachedAggData = null;
+            cachedAggKey = '';
             usageHasData = true;
             lastUsageFetchAt = Date.now();
             usageDataEpoch += 1;
+            usageRetryAttempt = 0;
+            clearUsageRetry();
             if (hasUsableQuotas(res.quotas)) {
               liveQuotaSnap = res.quotas;
               lastQuotaFetchAt = Date.now();
@@ -553,14 +582,28 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
               quotaEpoch += 1;
             }
           }
-        } catch {}
-        usageLoading = false;
-        if (!isDestroyed()) renderHomePanel();
+        } catch {
+        } finally {
+          usageLoading = false;
+          if (!isDestroyed()) {
+            if (!gotRollup && !pendingUsageRefresh) scheduleUsageRetry(force);
+            renderHomePanel();
+            if (pendingUsageRefresh) {
+              const nextForce = pendingUsageRefreshForce;
+              pendingUsageRefresh = false;
+              pendingUsageRefreshForce = false;
+              void refreshUsageRollup(nextForce);
+            }
+          }
+        }
         return;
       }
       const liveSnapProm = refreshLiveTelemetrySnapshot(force);
       const h = ensureHooks();
-      if (!h) { if (!usageHasData) { usageHasData = true; renderHomePanel(); } return; }
+      if (!h) {
+        if (!usageHasData) scheduleUsageRetry(force);
+        return;
+      }
       const now = Date.now();
       const st = h.store?.getState?.() || {};
       const reduxSums = st.trajectorySummaries?.summaries || {};
@@ -736,15 +779,26 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         if (!isDestroyed()) usageHasData = true;
       } finally {
         usageLoading = false;
-        if (!isDestroyed()) renderHomePanel();
+        if (!isDestroyed()) {
+          renderHomePanel();
+          if (pendingUsageRefresh) {
+            const nextForce = pendingUsageRefreshForce;
+            pendingUsageRefresh = false;
+            pendingUsageRefreshForce = false;
+            void refreshUsageRollup(nextForce);
+          }
+        }
       }
     };
 
     const syncGreeting = (inHero) => {
       if (inHero && !wasHero) {
-        if (!usageHasData) bookPick = Math.random();
+        if (!usageHasData) { bookPick = Math.random(); usageRetryAttempt = 0; }
         if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(1800);
-      } else if (!inHero && deferredUsageTimer) { clearTimeout(deferredUsageTimer); deferredUsageTimer = 0; }
+      } else if (!inHero) {
+        if (deferredUsageTimer) { clearTimeout(deferredUsageTimer); deferredUsageTimer = 0; }
+        clearUsageRetry();
+      }
       wasHero = !!inHero;
 
       const h1 = getDoc()?.querySelector('[data-testid="home-greeting"] h1');
@@ -817,6 +871,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
 
     const unmountPanelSeat = () => {
       if (deferredUsageTimer) { clearTimeout(deferredUsageTimer); deferredUsageTimer = 0; }
+      clearUsageRetry();
       parkPanelSeat();
       panelSeat = panelEl = heatTipEl = null;
       lastPanelRenderKey = '';
@@ -900,16 +955,22 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const ui = uiText(lang);
       const fb = studioFb(lang);
       const skeleton = !usageHasData;
-      const aggKey = `${usageDataEpoch}|${usageRecords.size}|${activeRange}|${activeWorkspace}|${+includeArchived}|${lang}|${bookPick}`;
+      const hasHomeBinding = isFn(getWin()?.__agPrismHomeCall);
+      const aggKey = `${usageDataEpoch}|${backendSnapKey}|${usageRecords.size}|${activeRange}|${activeWorkspace}|${+includeArchived}|${lang}|${bookPick}`;
       let data = cachedAggData;
       const wantSnapKey = `${activeRange}|${activeWorkspace}|${+includeArchived}`;
-      if (backendSnapshot?.rollup && backendSnapKey === wantSnapKey) {
+      if (backendSnapshot?.rollup && (backendSnapKey === wantSnapKey || hasHomeBinding)) {
         if (!data || cachedAggKey !== aggKey) {
           const r = backendSnapshot.rollup;
           const funBook = usageCore.formatHomeFunBook ? usageCore.formatHomeFunBook(r.tokens, bookPick, lang) : "";
           data = { ...r, funBook };
           cachedAggKey = aggKey;
           cachedAggData = data;
+        }
+      } else if (hasHomeBinding) {
+        if (!data || cachedAggKey !== aggKey) {
+          data = usageCore.aggregateUsageRollup([], activeRange, bookPick, lang, undefined, { workspace: activeWorkspace, includeArchived });
+          cachedAggKey = aggKey; cachedAggData = data;
         }
       } else if (!data || cachedAggKey !== aggKey) {
         data = usageCore.aggregateUsageRollup([...usageRecords.values()], activeRange, bookPick, lang, undefined, { workspace: activeWorkspace, includeArchived });
@@ -923,7 +984,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const isQuotasTab = activeTab === 'quotas';
       const arch = toNum(data.archivedSessions);
       const hasArch = !!(data.hasArchived || arch > 0);
-      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? +quotaLoading : 0, isQuotasTab ? quotaEpoch : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate != null ? data.cacheHitRate.toFixed(3) : '-', data.activeDays, data.model || ''].join('|');
+      const renderKey = [curScope, backendSnapshot?.scope || '', lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? +quotaLoading : 0, isQuotasTab ? quotaEpoch : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate != null ? data.cacheHitRate.toFixed(3) : '-', data.activeDays, data.model || ''].join('|');
       if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
       lastPanelRenderKey = renderKey;
 
@@ -991,7 +1052,13 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
 
         if (isQuotasTab) { renderQuotasView(panel, lang, ui); return; }
 
-        const makeLocalNote = () => dv(HC + 'local-note', localNote, { 'data-local-scope-note': '1' });
+        const isZhScope = String(lang || '').toLowerCase().startsWith('zh');
+        const effectiveScopeNote = backendSnapshot?.scope === 'remote-sidecar'
+          ? (isZhScope ? '已同步远程主机 Usage Monitor 全部会话' : 'Counts all sessions synced from remote host Usage Monitor')
+          : backendSnapshot?.scope === 'remote'
+            ? (isZhScope ? '仅统计已同步到本设备的远程主机对话' : 'Counts sessions synced to this device from the remote host')
+            : localNote;
+        const makeLocalNote = () => dv(HC + 'local-note', effectiveScopeNote, { 'data-local-scope-note': '1' });
         const ac = fmtCnt(toNum(data.activeSessions));
         const ar = fmtCnt(arch);
         const sS = arch > 0 ? `${kA} ${ac} · ${kH} ${ar}` : !includeArchived ? actLbl : '';
@@ -1010,9 +1077,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           for (const [k, lb, vt, tt, stx] of [
             ['sessions', ui.kpiSessions || 'Sessions', fmtCnt(data.sessions), sT, sS],
             ['calls', ui.kpiCalls || 'Messages', fmtCnt(data.calls), String(data.calls)],
-            ['tokens', ui.kpiTokens || 'Total tokens', fmtTok(data.tokens), `${fmtCnt(data.tokens)} ${tokUnit}${swarmSub ? ` (${swarmSub})` : ''} · ${localNote}`, swarmSub || localTag],
+            ['tokens', ui.kpiTokens || 'Total tokens', fmtTok(data.tokens), `${fmtCnt(data.tokens)} ${tokUnit}${swarmSub ? ` (${swarmSub})` : ''} · ${effectiveScopeNote}`, swarmSub || localTag],
             ['days', ui.kpiDays || 'Active days', fmtCnt(data.activeDays), String(data.activeDays)],
-            ['cache', ui.kpiCacheHit || 'Cache Hit Rate', cacheVal, cacheTitle !== '—' ? `${cacheTitle} · ${localNote}` : localNote, localTag],
+            ['cache', ui.kpiCacheHit || 'Cache Hit Rate', cacheVal, cacheTitle !== '—' ? `${cacheTitle} · ${effectiveScopeNote}` : effectiveScopeNote, localTag],
             ['model', ui.kpiFavModel || 'Favorite model', data.model || '—', data.model || '—'],
           ]) {
             const cell = dv(stC, skeleton ? { 'data-stat': k, 'data-skeleton': '' } : { 'data-stat': k });
@@ -1024,7 +1091,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           }
           ap(panel, stats);
 
-          const heat = dv(HC + 'heat', { ...(skeleton ? { 'data-skeleton': '' } : {}), 'data-local-only': '1', 'aria-label': localNote });
+          const heat = dv(HC + 'heat', { ...(skeleton ? { 'data-skeleton': '' } : {}), 'data-local-only': '1', 'aria-label': effectiveScopeNote });
           const fmt = usageCore.homeShortDateFormat(lang);
           const heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
           for (const c of data.grid.cells) {
@@ -1147,6 +1214,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const dispose = () => {
       if (disposed) return;
       flushUsageCacheNow();
+      clearUsageRetry();
+      pendingUsageRefresh = false;
+      pendingUsageRefreshForce = false;
       disposed = true;
       unmountPanelSeat();
       restoreGreetings();

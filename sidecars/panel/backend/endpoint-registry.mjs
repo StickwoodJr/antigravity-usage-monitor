@@ -37,6 +37,7 @@ const ENDPOINT_REMOTE_CACHE_DIR = join(DATA_DIR, 'remote_caches');
 const remoteEndpointRegistry = new Map();
 let nextEndpointInstanceId = 0;
 let registeredWindowRpcInvoker = null;
+let registeredSidecarHomeSnapshotInvoker = null;
 
 /**
  * 校验并归一化 `endpointId`；空值默认回退 `'local'`，非法格式返回 `null`。
@@ -197,6 +198,8 @@ export function registerRemoteEndpoint(info = {}) {
       contextModelCatalog: null,
       failedFetchCooldownMap: new Map(),
       liveActivityMemo: new Map(),
+      sidecarWebviews: new Map(),
+      remoteSidecarHomeCache: new Map(),
     };
     remoteEndpointRegistry.set(identity.id, entry);
   } else {
@@ -411,14 +414,27 @@ export function trackEndpointRequestEnd(endpoint) {
  * @param {Set<string>} activeRemoteWsUrls
  * @param {number} [ttlMs=60000]
  */
-export function pruneStaleRemoteEndpoints(activeRemoteWsUrls, ttlMs = ENDPOINT_STALE_TTL_MS) {
+export function pruneStaleRemoteEndpoints(
+  activeRemoteWsUrls,
+  ttlMs = ENDPOINT_STALE_TTL_MS,
+  activeSidecarWsUrls = null
+) {
   const nowMs = Date.now();
   const activeSet = activeRemoteWsUrls instanceof Set ? activeRemoteWsUrls : new Set();
+  const activeSidecarSet = activeSidecarWsUrls instanceof Set ? activeSidecarWsUrls : null;
 
   for (const [id, ep] of remoteEndpointRegistry.entries()) {
     for (const [wsUrl, tInfo] of ep.targets.entries()) {
       if (!activeSet.has(wsUrl) && nowMs - (tInfo.lastSeenMs || 0) >= ttlMs) {
         ep.targets.delete(wsUrl);
+      }
+    }
+    if (ep.sidecarWebviews instanceof Map) {
+      for (const [svWsUrl, svInfo] of ep.sidecarWebviews.entries()) {
+        const isActiveSv = activeSidecarSet ? activeSidecarSet.has(svWsUrl) : false;
+        if (!isActiveSv && nowMs - (svInfo?.lastSeenMs || 0) >= ttlMs) {
+          ep.sidecarWebviews.delete(svWsUrl);
+        }
       }
     }
     const stillActive = Array.from(ep.targets.keys()).some((wsUrl) => activeSet.has(wsUrl));
@@ -459,6 +475,38 @@ export function setRemoteWindowRpcInvoker(invoker) {
 
 export function getRemoteWindowRpcInvoker() {
   return registeredWindowRpcInvoker;
+}
+
+/**
+ * 获取远端端点已发现的 Usage Monitor 侧栏 Webview 候选列表（父窗口锚定目标优先，按最近发现时间降序）。
+ *
+ * @param {object|null|undefined} endpoint
+ * @returns {Array<object>}
+ */
+export function getRemoteEndpointSidecarWebviews(endpoint) {
+  const map = endpoint?.sidecarWebviews;
+  if (!(map instanceof Map) || map.size === 0) return [];
+  return Array.from(map.values())
+    .filter((entry) => entry && typeof entry.wsUrl === 'string' && entry.wsUrl)
+    .sort((a, b) => {
+      const aAnch = a.anchored ? 1 : 0;
+      const bAnch = b.anchored ? 1 : 0;
+      if (aAnch !== bAnch) return bAnch - aAnch;
+      return Number(b.lastSeenMs || 0) - Number(a.lastSeenMs || 0);
+    });
+}
+
+/**
+ * 注册远端 Sidecar Webview `/api/prism/home-snapshot` 拉取执行器（由 `window-bridge.mjs` 绑定 CDP）。
+ *
+ * @param {((endpoint: object, params: object, timeoutMs?: number) => Promise<object|null>)|null} invoker
+ */
+export function setRemoteSidecarHomeSnapshotInvoker(invoker) {
+  registeredSidecarHomeSnapshotInvoker = typeof invoker === 'function' ? invoker : null;
+}
+
+export function getRemoteSidecarHomeSnapshotInvoker() {
+  return registeredSidecarHomeSnapshotInvoker;
 }
 
 if (typeof process !== 'undefined' && typeof process?.once === 'function') {

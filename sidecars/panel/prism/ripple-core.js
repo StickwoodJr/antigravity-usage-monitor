@@ -2580,8 +2580,11 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
         || M.abs(speed - lastSpeed) >= 0.005;
       const isGpuGlow = Boolean(renderer && renderer.mode === 'webgl2');
       const fastGlow = M.abs(surge) > 0.001 || M.abs((semanticCode > 0 ? 1 : 0) - semMix) > 0.005 || speed > 1.05;
+      const hostMinGap = extra && extra.minFrameGapMs !== undefined && Number.isFinite(Number(extra.minFrameGapMs))
+        ? M.max(0, Number(extra.minFrameGapMs))
+        : null;
       const frameGap = isGpuGlow
-        ? (renderer.isSoftware ? (fastGlow ? 66 : 120) : (fastGlow ? 24 : 50))
+        ? (renderer.isSoftware ? (fastGlow ? 66 : 120) : (hostMinGap !== null ? hostMinGap : (fastGlow ? 8 : 50)))
         : (fastGlow ? 24 : (basePresence < 1 ? 33 : 66));
       if (!stale && !dirty && (still || (frameGap > 0 && M.abs(nowMs - lastDrawMs) < frameGap))) {
         if (forceStatic) sleeping = true;
