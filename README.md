@@ -4,18 +4,16 @@
 
 # Antigravity Usage & Speed Monitor
 
-Local usage, speed, context, and quota monitor for Google Antigravity 2.0, Antigravity IDE, and Antigravity CLI, with no external npm dependencies.
+**Security-hardened local usage, speed, context, and quota monitor + Obsidian Prism optical UI suite** for Google Antigravity 2.0, Antigravity IDE, and Antigravity CLI — with **zero external npm dependencies**.
 
-[![Release](https://img.shields.io/github/v/release/StickwoodJr/antigravity-usage-monitor?style=flat-square&color=2A5E76&label=release)](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/StickwoodJr/antigravity-usage-monitor/total?style=flat-square&color=0ea5e9)](https://github.com/StickwoodJr/antigravity-usage-monitor/releases)
-[![Stars](https://img.shields.io/github/stars/StickwoodJr/antigravity-usage-monitor?style=flat-square&color=f59e0b)](https://github.com/StickwoodJr/antigravity-usage-monitor/stargazers)
-[![License](https://img.shields.io/github/license/StickwoodJr/antigravity-usage-monitor?style=flat-square&color=3b82f6)](LICENSE)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20npm%20packages-10b981?style=flat-square)](#local-development)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3b82f6?style=flat-square)](LICENSE)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20npm%20packages-10b981?style=flat-square)](#architecture--local-development)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#client-support)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.5%20recommended-339933?style=flat-square)](#architecture--local-development)
 
 English · [简体中文](README.zh-CN.md)
 
-[Security Hardening](#hardened-security-fork) · [Features](#features) · [Screenshots](#screenshots) · [Client Support](#client-support) · [Installation](#installation) · [Usage](#usage) · [Development](#local-development)
+[Security](#security-hardening) · [Features](#core-telemetry-features) · [Obsidian Prism](#obsidian-prism-optical-ui-suite) · [Screenshots](#screenshots) · [Clients](#client-support) · [Install](#installation--updating) · [Usage](#usage) · [Development](#architecture--local-development) · [Attribution](#attribution--license)
 
 <br />
 
@@ -29,97 +27,113 @@ English · [简体中文](README.zh-CN.md)
 
 ---
 
-## Hardened Security Fork
+## What This Fork Combines
 
-This repository (`StickwoodJr/antigravity-usage-monitor`) is a security-hardened fork of `yuhuan-dev/antigravity-usage-monitor`. It preserves the full telemetry UI, standalone web server, sidebar panel, and all window mount modes (`dual`, `composer`, `sidebar`), while removing intrusive host mutations, credential harvesting, traffic interception, and unverified self-update paths:
+`StickwoodJr/antigravity-usage-monitor` brings three pillars together in one self-contained Antigravity plugin:
 
-1. **No Silent OS Shortcut / Registry / `argv.json` Patching or UAC Relaunch**: Removed `windows-shortcut-provision.ps1` and disabled all automatic `.lnk`, `.desktop`, autostart, Windows Registry (`HKCU\Run`, `HKCU\Software\Classes`), and `~/.antigravity-ide/argv.json` writes as well as `-Verb RunAs` / WMI UAC relaunches. All mount modes (`dual`, `composer`, `sidebar`) remain supported—launch Antigravity manually with `--remote-debugging-port=0` if you want the titlebar or composer overlay capsule.
-2. **No OAuth Credential Vault, Win32 Credential Store Access, or Binary OAuth Secret Extraction**: Removed `account-credentials.ps1`, Windows Credential Manager (`CredReadW`) / DPAPI vault access, and PE binary scanning for OAuth client secrets. Multi-account credential switching is hard-disabled (`disabled_in_hardened_fork`).
-3. **No CloudCode MITM Proxy / `SetCloudCodeURL` Interception**: Hard-disabled the local CloudCode MITM proxy server, Windows proxy registry lookups, and `SetCloudCodeURL` RPC redirection.
-4. **Mandatory SHA-256 + Zip Slip/Symlink Verification & No Silent Startup GitHub Fetches**: Removed the unverified `codeload.github.com` branch-ZIP fallback, silent startup GitHub fetches, and background auto-updates (`pluginUpdateMode` defaults to `'off'`, and `'auto'` is disallowed). Manual ZIP updates from `StickwoodJr/antigravity-usage-monitor` require a matching `.sha256` checksum and pass pure-Node PKZIP Zip Slip (`..`/absolute paths) and symlink validation.
-5. **Opt-In CLI `statusLine`**: `enableCliStatusLine` defaults to `false`, so `~/.gemini/antigravity-cli/settings.json` is never modified unless you explicitly opt in.
-
-> [!TIP]
-> **Safe Usage Options**:
-> - **Sidebar Only mode**: Works inside Antigravity with zero extra flags or host changes.
-> - **Standalone Web Server**: Run `node sidecars/panel/standalone.mjs --port 8787` (binds to `127.0.0.1` by default) and open `http://localhost:8787` in your browser.
-> - **Topbar / Dual / Composer Overlay Capsule**: Close Antigravity and launch it manually with `--remote-debugging-port=0` so the local CDP bridge attaches without modifying OS shortcuts or registry entries.
+- **Full-Stack Local Telemetry**: Live `tok/s` & `TTFT`, 10-category context inspection, multi-pool quota & burn-rate tracking, multi-agent / Native Swarm timeline attribution, historical heatmaps, native `.xlsx` / Markdown exports, and SSH Remote full-history synchronization across Desktop, IDE, and CLI.
+- **Obsidian Prism Optical UI Suite**: Unified workbench styling (`4` optical themes, `5` accent tones, damped spring motion, Home Studio dashboard, cut-crystal Orchestrator Reasoning Effort Slider, Prompt Outline rail, and zero-byte opt-in Wallpaper & Pixel Mascot modules).
+- **Hardened Security Posture**: Strips out OS shortcut/registry/launcher patching, credential store harvesting, local CloudCode MITM proxying, and unverified background auto-updates—keeping host mutations opt-in and verification strict.
 
 ---
 
-## Features
+## Security Hardening
 
-- **Live Metrics & Customizable Layout**: Tracks output speed (`tok/s`), time-to-first-token (`TTFT`), session average speed, step/session USD cost, cache hit rate, tightest remaining quota, and session tokens. You can choose and reorder the overview metric cards (4 shown by default out of 9 options) and section blocks.
-- **10-Category Context Breakdown**: Shows the token breakdown of the latest request across assistant replies, tool results, user messages, subagent notifications, checkpoints, system prompts, system tools, MCP tools, skills, and user rules, with a switcher between the main agent and spawned subagents.
-- **Quota Pool Tracking, Lease Reservation & Burn-Rate Reference**: Reads 5-hour and weekly quotas, reset timers, and cycle consumption across `Gemini`, `Gemini 4 Argon`, `Gemini 4 Carbon`, and `Claude & GPT` pools (plus Ultra `5x / 20x` tier badges), renders an in-flight lease reservation segment with an account-isolated per-model burn-rate & equivalent full-pool cost popover (`?`), and preserves cached quota data with a stale notice when upstream is temporarily unavailable.
-- **Main Agent, Subagents, Swarm & SSH Isolation**: Merges main agent, subagent, and Native Swarm worker steps in chronological order (or filters by individual agent), renders optional turn rails, expands running tasks inline, and isolates per-window caches and quotas across multiple SSH Remote windows (`endpointId`).
-- **Call Details, Timing Tooltips & Anomaly Chips**: Includes **By Step** and **By Model** tabs (with multi-model LOESS throughput/TTFT fit charts), clickable column sorting, hover TTFT/duration stage breakdowns, accent-highlighted compaction rows with diagnostic tooltips, and an optional live search & 9-category anomaly/compaction/low-cache/slow-TTFT filter toolbar. Supports 2–14 configurable columns and custom token DSL strings such as `context:in:cache`.
-- **Historical Usage, Project Attribution & Heatmap**: Summarizes tokens, uncached input vs. cache-read savings, thinking/output split, smooth hourly/daily trend curves (switching automatically to a GitHub-style daily calendar heatmap over `>90` days), **Model / Project (Workspace) / Session** rankings, client attribution (`Desktop App` / `IDE` / `CLI`), and monthly bar charts with pointer-following breakdown popovers across `Today`, `1d`, `7d`, `14d`, `30d`, `All`, or custom date/time ranges.
-- **Native `.xlsx` / Markdown Exports & Settings Backup**: Exports multi-sheet localized Excel (`.xlsx`) workbooks and Markdown summaries for both Usage Statistics and Call Details directly to `~/Downloads` with an in-app reveal toast, plus portable JSON preference backup/import.
-- **Cross-Client Session Migration**: Built-in opt-in session migrator (`Preferences → Other`) moves or clones conversations across `Antigravity CLI` ↔ `Desktop App / IDE` and `Legacy IDE (.db)` with isolated UUID rewriting to prevent cross-client mirror collisions or double billing.
-- **Multi-Client Capsules & CLI `statusLine` Modes**: Integrates as a titlebar or composer capsule (with ring quota gauges and main-agent context lock) and auxiliary sidebar in Antigravity 2.0, a titlebar/composer capsule in Antigravity IDE, a single-line 24-bit ANSI `statusLine` in Antigravity CLI (`--style pill|bar|compact`, `--preset compact|balanced|full`, `--json`), and a standalone local web UI.
-- **No `app.asar` or OS Launcher Modification**: Titlebar/composer injection runs in memory over local CDP (`DevToolsActivePort`) when you manually launch Antigravity with `--remote-debugging-port=0`, without touching installation binaries, `app.asar`, OS shortcuts, registry entries, or `~/.antigravity-ide/argv.json`.
-- **Context Window Inspection & CLI Override**: Displays per-model context windows and 10-category token breakdowns across main agents, subagents, and CLI (`AGY_CLI_AUTO_COMPACT_OVERRIDE`), without routing traffic through any local CloudCode MITM proxy.
-- **Appearance, Offline Storage & Verified Updates**: Supports `zh-CN` / `en-US` / host language, borderless Modern UI, `sm / md / lg / xl` font scaling, 6 theme accents plus host matching, offline reading from CLI SQLite + WAL, `annotations/*.pbtxt`, `transcript.jsonl`, and `.deep_stats_cache.json`, explicit GitHub [`pricing-catalog.json`](pricing-catalog.json) sync, and SHA-256 verified manual release updates (`off` / `manual`).
-- **Obsidian Prism Optical UI & Host Enhancements**: Unifies the entire extension and Antigravity workbench under Obsidian Prism (`v1.0.8-beta.3`, GPL-3.0-only by `@RMvdesi`):
-  - **4 Optical Themes & 5 Accent Tones**: `Obsidian Dark`, `Warm Charcoal`, `Daylight Crystal`, and `Warm Alabaster`, paired with `Follow Host`, `Cobalt`, `Iris`, `Amber`, or `Mono` accents, 3 corner scales, custom code fonts & ligatures, 3 ambient/motion scene presets (`Full Optical`, `Deep Focus`, `Silent Eco`), spring physics, cursor-reactive Prism rim, 5-step ink streaming, 3-state `0fps` edge aura, toggleable WebGL2 ripple, and toggleable smooth caret.
-  - **Home-Screen Studio Dashboard & Quota Pace Forecast**: Embeds an Obsidian Prism Overview / Models / Quotas Studio panel directly onto the Antigravity home screen backed by Usage Monitor's unified backend (`prism-home-adapter.mjs`), plus linear 5-hour & weekly quota depletion pace badges (`Healthy` / `Tight` / `Low`) and an `Open Usage Monitor` quick action.
-  - **Workbench, Reasoning Slider & Optional Modules**: Adds the cut-crystal Orchestrator Reasoning Effort Slider & per-model effort memory, sticky code headers & manual fold (`>= 48` lines), Prompt Outline rail (`Alt+Up/Down` & Fold Steps), 24-variable cross-origin sidecar theme sync, Omni local streaming file viewer, plus strictly opt-in Custom Wallpapers Beta and Interactive Pixel Mascots (both off by default, injecting zero bytes when disabled).
+This repository is a security-hardened fork of [`yuhuan-dev/antigravity-usage-monitor`](https://github.com/yuhuan-dev/antigravity-usage-monitor). It keeps the full telemetry engine, sidebar webview, standalone web server, and overlay mount modes (`dual`, `composer`, `sidebar`) intact while disabling intrusive host mutations:
 
-> [!NOTE]
-> **Attribution & License**: Portions of the optical design system and host UI enhancements are ported and adapted from [`RMvdesi/obsidian-prism`](https://github.com/RMvdesi/obsidian-prism) under **GPL-3.0-only**. See [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete copyright and license attributions.
+| Area | Upstream Behavior | This Hardened Fork |
+| :--- | :--- | :--- |
+| **OS Shortcuts, Registry & `argv.json`** | Auto-provisioned `.lnk` / `.desktop` shortcuts, `HKCU\Run` & `HKCU\Software\Classes` registry entries, `~/.antigravity-ide/argv.json` writes, and `-Verb RunAs` / WMI UAC relaunches | Removed `windows-shortcut-provision.ps1` and disabled all automatic shortcut, registry, `argv.json`, and UAC relaunch mutations. Launch Antigravity manually with `--remote-debugging-port=0` when using overlay mount modes. |
+| **OAuth & Credential Vault** | Accessed Windows Credential Manager (`CredReadW`) / DPAPI vaults and scanned PE binaries for OAuth secrets | Removed `account-credentials.ps1`, credential vault access, and PE binary secret extraction. Multi-account credential switching is hard-disabled (`disabled_in_hardened_fork`). |
+| **Network & CloudCode Traffic** | Spawned a local CloudCode MITM proxy, queried Windows proxy registry keys, and invoked `SetCloudCodeURL` RPC redirection | Hard-disabled the local CloudCode MITM proxy, proxy registry lookups, and `SetCloudCodeURL` redirection. |
+| **Updates & Supply Chain** | Supported silent startup GitHub fetches, background `auto` updates, and unverified `codeload.github.com` branch-ZIP fallback | Removed silent startup fetches, `codeload` fallback, and background `auto` updates (`pluginUpdateMode` defaults to `off`). Manual release ZIP updates require a matching `.sha256` checksum and pass pure-Node PKZIP Zip Slip (`..` / absolute paths) and symlink checks. |
+| **CLI Configuration** | Installed / enabled CLI `statusLine` automatically | `enableCliStatusLine` defaults to `false`, so `~/.gemini/antigravity-cli/settings.json` is never modified unless you explicitly opt in. |
+
+> [!TIP]
+> **Safe Operating Modes**
+> - **Sidebar Only mode**: Runs inside Antigravity with zero launch flags and zero host mutations.
+> - **Standalone Web Server**: Run `node sidecars/panel/standalone.mjs --port 8787` (binds to `127.0.0.1` by default) and open `http://localhost:8787`.
+> - **Topbar / Dual / Composer Capsule & Obsidian Prism**: Close Antigravity and launch it manually with `--remote-debugging-port=0` so the local CDP bridge injects in memory without touching `app.asar`, OS shortcuts, or registry keys.
+
+---
+
+## Core Telemetry Features
+
+### Live Monitoring & Multi-Agent Tracking
+- **Customizable Metric Matrix**: Tracks output speed (`tok/s`), time-to-first-token (`TTFT`), session average speed, step & cumulative USD cost, cache hit rate, tightest remaining quota, and session tokens. Choose and reorder 4 active cards (out of 9 options) and drag-reorder overview sections.
+- **Main Agent, Subagents & Native Swarm**: Merges main agent, spawned subagents, and Native Swarm worker steps chronologically (or filters to a single agent), renders optional turn rails, and expands running tasks inline.
+
+### 10-Category Context Window Breakdown
+- Inspects the latest request token allocation across **assistant replies, tool results, user messages, subagent notifications, checkpoints, system prompts, system tools, MCP tools, skills, and user rules**.
+- Switch live between the main agent and spawned subagents, configure per-model context limits in **Preferences → Other → Model Context Settings**, or override CLI limits via `AGY_CLI_AUTO_COMPACT_OVERRIDE` (without any CloudCode MITM proxy).
+
+### Quota Pools, Lease Reservation & Burn-Rate
+- Tracks **5-hour and weekly quota pools**, reset countdowns, and cycle consumption across `Gemini`, `Gemini 4 Argon`, `Gemini 4 Carbon`, and `Claude & GPT` (plus Ultra `5x / 20x` tier badges).
+- Renders an in-flight **lease reservation segment**, provides an account-isolated per-model burn-rate & equivalent full-pool cost popover (`?`), and retains cached quota state with a stale notice during upstream hiccups.
+
+### Historical Analytics & Calendar Heatmap
+- Explore usage across **`Today`**, **`24h`**, **`7d`**, **`14d`**, **`30d`**, **`All`**, or custom date/time windows.
+- Breaks down **uncached input vs. cache-read savings**, **thinking vs. reply tokens**, **Model / Project (Workspace) / Session** rankings, client attribution (`Desktop App` / `IDE` / `CLI`), smooth hourly/daily trend curves (automatically switching to a GitHub-style daily calendar heatmap for spans `>90` days), and monthly stacked bars with pointer-following popovers.
+
+### Call Details & Diagnostics
+- Switch between **By Step** and **By Model** (featuring multi-model LOESS throughput & TTFT fit curves).
+- Sort any column (`2–14` configurable columns), inspect hover TTFT/duration stage tooltips, spot highlighted compaction steps with diagnostic tooltips, filter with live search + **9 anomaly/compaction/low-cache/slow-TTFT chips**, and customize token display with DSL patterns such as `context:in:cache`.
+
+### Exports, Backups & Cross-Client Migration
+- **One-Click Reports**: Exports localized multi-sheet Excel (`.xlsx`) workbooks and Markdown summaries for Usage Statistics and Call Details to `~/Downloads` with an in-app reveal toast, plus portable JSON preference export/import.
+- **Cross-Client Session Migrator**: Opt-in tool under **Preferences → Other** to move or clone conversations between `Antigravity CLI` ↔ `Desktop App / IDE` and `Legacy IDE (.db)` with isolated UUID rewriting to prevent mirror collisions or double billing.
+
+### SSH Remote & Headless Linux Sync
+- **Per-Endpoint Isolation**: Isolates trajectory caches, steps, and quota state per remote window (`endpointId`) across multiple SSH Remote sessions.
+- **Full Remote Home Studio Bridging**: Automatically fetches complete remote-host rollups from the Linux sidecar back to your local desktop Home Studio via a 3-tier bridge (anchored CDP sidecar target → main-window `postMessage` bridge into `sidecar-iframe` / `plugin://` frames → unanchored CDP fallback with a 15-minute endpoint cache), avoiding desktop-local subsets.
+
+---
+
+## Obsidian Prism Optical UI Suite
+
+Unifies the sidecar panel and Antigravity workbench under **Obsidian Prism** (`v1.0.8-beta.3`, `GPL-3.0-only` by [`@RMvdesi`](https://github.com/RMvdesi/obsidian-prism)):
+
+- **4 Optical Themes & 5 Accent Tones**: Switch between `Obsidian Dark`, `Warm Charcoal`, `Daylight Crystal`, and `Warm Alabaster`, paired with `Follow Host`, `Cobalt`, `Iris`, `Amber`, or `Mono` accents, 3 corner radii scales, custom code fonts & ligatures, and 3 ambient/motion scene presets (`Full Optical`, `Deep Focus`, `Silent Eco`).
+- **Motion, Optics & Zero-FPS Idle Discipline**: Hardware-accelerated damped springs, restrained Home → Conversation liftoff choreography, cursor-reactive Prism rim glow, 5-step ink streaming, 3-state `0fps` edge aura, toggleable WebGL2 ripple, and toggleable smooth caret — pausing continuous animations when hidden without freezing embedded view entrances.
+- **Home Studio Dashboard & Quota Pace**: Embeds an **Overview / Models / Quotas** Studio card on the Antigravity home screen backed by `prism-home-adapter.mjs`, displaying 5-hour & weekly depletion pace badges (`Healthy` / `Tight` / `Low`), remote-host status badges, and a quick `Open Usage Monitor` launcher.
+- **Workbench Controls & Reasoning Effort Slider**: Interactive titlebar/composer capsule (hover for live telemetry HUD, click for the 4-tab popover or sidebar toggle, plus Swarm launcher button, right-click to refresh), cut-crystal Orchestrator **Reasoning Effort Slider** with per-model memory, sticky code headers & manual folding (`>= 48` lines), **Prompt Outline** navigation rail (`Alt+Up` / `Alt+Down` & Fold Steps), 24-variable cross-origin sidecar theme sync, and Omni local file viewer.
+- **Zero-Byte Opt-In Modules**: **Custom Wallpapers Beta** and **Interactive Pixel Mascots** are off by default and emit `0` bytes into host channels unless enabled.
 
 ---
 
 ## Screenshots
 
-### IDE & CLI
-
 <table>
   <tr>
-    <td align="center">
-      <img src="assets/ide-preview.png" alt="Antigravity IDE Titlebar Capsule and Hover Overview" width="100%" />
-      <br />
-      <b>Antigravity IDE</b>
-      <br />
-      <sub>Titlebar capsule and hover popover showing step cost, context usage, and pool quotas</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="assets/cli-preview.png" alt="Antigravity CLI Native statusLine Capsule" width="100%" />
-      <br />
-      <b>Antigravity CLI (<code>agy</code>)</b>
-      <br />
-      <sub>Single-line 24-bit ANSI bottom <code>statusLine</code> with active count, TPS, TTFT, step cost, and color-coded quota/context pill gauges</sub>
-    </td>
-  </tr>
-</table>
-
-### Panel Tabs
-
-<table>
-  <tr>
-    <td align="center" width="33.3%">
+    <td align="center" width="50%">
       <img src="assets/context.png" alt="Live Overview and Quotas" />
       <br />
       <b>Live Overview</b>
       <br />
-      <sub>TPS, TTFT, 10-category context bar, quota pools with lease reservation, and live Swarm/subagent tasks</sub>
+      <sub>Live TPS, TTFT, 10-category context breakdown, 5h/weekly quota pools with reservation &amp; pace badges, and active tasks</sub>
     </td>
-    <td align="center" width="33.3%">
-      <img src="assets/analytics.png" alt="Usage Statistics" />
+    <td align="center" width="50%">
+      <img src="assets/analytics.png" alt="Usage Statistics and Heatmap" />
       <br />
       <b>Usage Statistics</b>
       <br />
-      <sub>Token totals, cache hit rate, smooth trend chart, and Model / Project / Session rankings</sub>
+      <sub>Token totals, cache-read savings, daily calendar heatmap, and Model / Project / Session breakdowns</sub>
     </td>
-    <td align="center" width="33.3%">
-      <img src="assets/subagents.png" alt="Call Details and Subagents" />
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/subagents.png" alt="Call Details (Steps)" />
       <br />
-      <b>Call Details</b>
+      <b>Call Details (Steps)</b>
       <br />
-      <sub>Sortable main, Swarm, and subagent step rows with turn rail, compaction highlight, tokens, and cost</sub>
+      <sub>Sortable per-step throughput, TTFT, <code>Ctx / Think / Reply</code> tokens, duration, cache hit rate, and estimated cost</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/settings.png" alt="Settings and Obsidian Prism Appearance" />
+      <br />
+      <b>Settings &amp; Obsidian Prism</b>
+      <br />
+      <sub>Language, accent color, Modern UI, Obsidian Prism optical themes, corner radius, and spring physics presets</sub>
     </td>
   </tr>
 </table>
@@ -133,34 +147,15 @@ This repository (`StickwoodJr/antigravity-usage-monitor`) is a security-hardened
 | **Antigravity 2.0 (Desktop)** | Titlebar / Composer (manual CDP flag) | Popover + Right Sidebar | Yes | Read-only catalog (CDP hook disabled by default) | No |
 | **Antigravity IDE** | Titlebar / Composer (manual CDP flag) | Capsule Popover | Yes | Read-only catalog (CDP hook disabled by default) | No |
 | **Antigravity CLI (`agy`)** | Opt-in Native ANSI `statusLine` | Standalone Web (`--port`) | Yes (`node:sqlite` + `.pbtxt`) | `AGY_CLI_AUTO_COMPACT_OVERRIDE` | No |
-| **SSH Remote / Headless Linux** | Per-Endpoint Capsule / ANSI `statusLine` | SSH Overlay / `--token` Web | Yes | Per-Endpoint Env | No |
-
-> [!NOTE]
-> Automatic shortcut, registry, and `~/.antigravity-ide/argv.json` patching and UAC relaunch are disabled in this hardened fork. Use **Sidebar Only** mode or the **Standalone Web Server** with zero extra flags, or manually launch **Antigravity Desktop / IDE** with `--remote-debugging-port=0` if you want the **Dual-mount** (titlebar) or **Composer** overlay capsule.
+| **SSH Remote / Headless Linux** | Per-Endpoint Capsule / ANSI `statusLine` | SSH Overlay + Home Sync / `--token` Web | Yes | Per-Endpoint Env | No |
 
 ---
 
-## Installation
+## Installation & Updating
 
-Keep the folder name as `usage-monitor`. **No `npm install` is needed.**
+Keep the plugin directory name as `usage-monitor`. **No `npm install` is required.**
 
-### Option 1: Release ZIP
-
-Download [`usage-monitor.zip`](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip) and extract it into `~/.gemini/config/plugins/` so the directory path is `~/.gemini/config/plugins/usage-monitor`.
-
-<details>
-<summary>Windows PowerShell command for ZIP installation</summary>
-
-```powershell
-$pluginsDir = "$env:USERPROFILE\.gemini\config\plugins"
-New-Item -ItemType Directory -Path $pluginsDir -Force | Out-Null
-Invoke-WebRequest -Uri "https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip" -OutFile "$env:TEMP\usage-monitor.zip"
-Expand-Archive -Path "$env:TEMP\usage-monitor.zip" -DestinationPath $pluginsDir -Force
-```
-
-</details>
-
-### Option 2: Git Clone
+### Option 1: Git Clone (Recommended)
 
 ```powershell
 # Windows (PowerShell)
@@ -172,42 +167,109 @@ git clone --filter=blob:none --single-branch https://github.com/StickwoodJr/anti
 git clone --filter=blob:none --single-branch https://github.com/StickwoodJr/antigravity-usage-monitor.git ~/.gemini/config/plugins/usage-monitor
 ```
 
-Or ask Antigravity directly:
+Or paste this directly into Antigravity:
 
 ```text
 Clone https://github.com/StickwoodJr/antigravity-usage-monitor with --filter=blob:none --single-branch to ~/.gemini/config/plugins/usage-monitor and enable the plugin
 ```
 
+### Option 2: Release ZIP
+
+Download [`usage-monitor.zip`](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip) and extract it into `~/.gemini/config/plugins/` so the resulting directory path is `~/.gemini/config/plugins/usage-monitor`.
+
+<details>
+<summary>Windows PowerShell command for Release ZIP installation</summary>
+
+```powershell
+$pluginsDir = "$env:USERPROFILE\.gemini\config\plugins"
+New-Item -ItemType Directory -Path $pluginsDir -Force | Out-Null
+Invoke-WebRequest -Uri "https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip" -OutFile "$env:TEMP\usage-monitor.zip"
+Expand-Archive -Path "$env:TEMP\usage-monitor.zip" -DestinationPath $pluginsDir -Force
+```
+
+</details>
+
+### Updating
+
+- **Windows (PowerShell)**:
+  ```powershell
+  git -C "$env:USERPROFILE\.gemini\config\plugins\usage-monitor" pull --ff-only origin main
+  ```
+- **macOS / Linux**:
+  ```bash
+  git -C ~/.gemini/config/plugins/usage-monitor pull --ff-only origin main
+  ```
+- **SSH Remote setups**: Update the plugin on **both** your local desktop host and the remote Linux host, then restart Antigravity (or toggle the plugin off/on under **Customizations → Installed**) so both the host Prism/bridge scripts and remote sidecar reload cleanly.
+- **In-Panel Manual Updates**: Update checks default to `Off`. Under **Preferences → General**, you can switch to `Manual` for SHA-256 + Zip Slip verified release ZIP checks. Settings and trajectory caches live outside the plugin code folder (`~/.gemini/antigravity/sidecar_data/usage-monitor/`), so updates preserve history.
+
 ---
 
 ## Usage
 
-1. Open **Customizations → Installed** in the left sidebar and enable `usage-monitor`.
-2. **Sidebar Mode (Zero Flags / Safest)**:
-   - Switch **Mount Mode** to **Sidebar Only** (or use the right auxiliary sidebar pane directly in **Dual-mount** mode) without passing any extra launch flags.
-3. **Antigravity 2.0 (Desktop) & Antigravity IDE (Topbar / Composer Capsule)**:
-   - Launch Antigravity manually with `--remote-debugging-port=0` to attach the titlebar or composer capsule (**hover** for summary, **click** for the 4-tab popover, **right-click** to refresh).
-   - Keep **Mount Mode** on **Dual-mount** (default) or **Composer**.
-4. **Antigravity CLI (`agy`)**:
-   - CLI `statusLine` is **disabled by default** (`enableCliStatusLine: false`) so `~/.gemini/antigravity-cli/settings.json` is never modified silently.
-   - Opt in explicitly via `/statusline` in `agy` or **Preferences → Structure → Mount & Capsule Bar**.
-5. **Standalone Web Server (Headless / Remote)**:
+### 1. Sidebar Mode (Zero Flags)
+1. Open **Customizations → Installed** in Antigravity and enable `usage-monitor`.
+2. Open the **Usage Monitor** pane in the right auxiliary sidebar (or switch **Mount Mode** to **Sidebar only**). Requires no launch flags.
+
+### 2. Antigravity 2.0 Desktop & IDE (Capsule Overlay + Obsidian Prism)
+1. Close Antigravity and launch it with `--remote-debugging-port=0` so `DevToolsActivePort` is exposed locally.
+2. Keep **Mount Mode** on **Dual-mount** (default) or **Composer**.
+3. Use the capsule: **hover** for live HUD, **click** for the 4-tab popover (or click the topbar capsule / Swarm button to open the sidebar / Swarm UI), and **right-click** to force-refresh.
+
+<details>
+<summary>Keyboard Shortcuts (Monitor Panel & Workbench)</summary>
+
+| Key | Scope | Action |
+| :--- | :--- | :--- |
+| `1` / `2` / `3` / `4` | Usage Monitor Panel | Switch between **Live**, **Usage**, **Steps**, and **Settings** tabs |
+| `R` | Usage Monitor Panel | Force refresh telemetry |
+| `/` | Usage Monitor Panel | Open and focus the conversation selector search |
+| `Alt + Up` / `Alt + Down` | Antigravity Workbench | Jump to previous / next user prompt turn via Prompt Outline |
+
+</details>
+
+### 3. Antigravity CLI (`agy`) `statusLine`
+CLI `statusLine` is **opt-in** (`enableCliStatusLine: false` by default). Enable it with `/statusline` inside `agy`, via **Preferences → Structure → Mount & Capsule Bar**, or from the terminal:
 
 ```bash
-# 1. Start on the host (listens on 127.0.0.1:8787 by default)
+# Install bottom ANSI statusLine into ~/.gemini/antigravity-cli/settings.json
+node ~/.gemini/config/plugins/usage-monitor/sidecars/panel/cli-statusline.mjs --install --preset balanced --style pill
+
+# One-shot JSON telemetry snapshot
+node ~/.gemini/config/plugins/usage-monitor/sidecars/panel/cli-statusline.mjs --json
+
+# Remove statusLine integration cleanly
+node ~/.gemini/config/plugins/usage-monitor/sidecars/panel/cli-statusline.mjs --uninstall
+```
+
+<details>
+<summary>Supported <code>cli-statusline.mjs</code> flags</summary>
+
+- `--preset compact|balanced|full` — Slot density preset
+- `--style pill|bar|compact` — 24-bit color pill gauges, transparent bar gauges, or compact text
+- `--slots <list|auto>` — Customize 1–6 slots (e.g. `tps,ttft,cache_hit,session_cost,quota_auto,context`)
+- `--multi` / `--no-multi` — Toggle active multi-session counter
+- `--anomaly` / `--no-anomaly` — Toggle latest step anomaly badge
+- `--lang zh-CN|en-US|auto`, `--no-color` — Language and monochrome ANSI output
+
+</details>
+
+### 4. Standalone Web Server (Headless / Remote)
+
+```bash
+# 1. Start on the host (binds to 127.0.0.1:8787 by default)
 node ~/.gemini/config/plugins/usage-monitor/sidecars/panel/standalone.mjs --port 8787
 
-# 2. Forward the port locally and open http://localhost:8787
+# 2. Forward the port over SSH and open http://localhost:8787
 ssh -L 8787:127.0.0.1:8787 user@your-server
 ```
 
 <details>
-<summary>Standalone CLI flags, background auto-start, and non-loopback token auth</summary>
+<summary>Standalone flags, background auto-start, and non-loopback token authentication</summary>
 
-- **Auto-start with `agy`**: Set `USAGE_MONITOR_STANDALONE_PORT=8787` or `"standalonePort": 8787` in `~/.gemini/antigravity-cli/sidecar_data/usage-monitor/panel/data/settings.json` to start the web UI together with the MCP sidecar supervisor.
-- **Non-loopback auth**: Binding to `0.0.0.0` or a LAN address requires `--token <secret>` (or `USAGE_MONITOR_STANDALONE_TOKEN`); starting on a non-loopback address without a token is rejected.
-- **Overrides**: Supports `--data-dir`, `--app-data-dir`, `--gemini-dir`, `--ls-addr`, and `--csrf-token`.
-- **Offline fallback**: When `agy` is not running, the backend reads `~/.gemini/antigravity-cli` (`conversation_summaries.db`, `conversations/*.db`, `annotations/*.pbtxt`, and `transcript.jsonl`) and switches to live RPC once `agy` starts.
+- **Non-loopback Auth**: Binding `--host 0.0.0.0` or any non-loopback address strictly requires `--token <secret>` (or `USAGE_MONITOR_STANDALONE_TOKEN`); starting exposed without a token is rejected.
+- **Auto-start with `agy`**: Set `USAGE_MONITOR_STANDALONE_PORT=8787` or `"standalonePort": 8787` in `~/.gemini/antigravity-cli/sidecar_data/usage-monitor/panel/data/settings.json`.
+- **Path & Server Overrides**: Supports `--data-dir`, `--app-data-dir`, `--gemini-dir`, `--ls-addr`, and `--csrf-token`.
+- **Offline CLI Fallback**: When `agy` is stopped, the standalone server reads `~/.gemini/antigravity-cli` (`conversation_summaries.db`, `conversations/*.db`, `annotations/*.pbtxt`, and `transcript.jsonl`) and seamlessly upgrades once the Language Server comes back online.
 
 </details>
 
@@ -216,65 +278,82 @@ ssh -L 8787:127.0.0.1:8787 user@your-server
 ## Configuration & Calculation Notes
 
 <details>
-<summary>UI options: mount mode, capsule slots, token formats, model IDs, and context limits</summary>
+<summary>UI customization: mount modes, popover sizing, capsule slots, token DSL, and model formats</summary>
 
-- **Mount Mode & Width**: Switch between **Dual-mount (Top Bar + Sidebar)**, **Composer**, and **Sidebar only**. Popover width defaults to **Auto Fit** (expands within window bounds for wide tables) or a fixed width (`440–1080 px`).
-- **Capsule Slots**: Choose 1–5 metric slots and reorder them (default: Output Speed, TTFT, Context Usage), plus an optional toggle for the active-session indicator.
-- **Call Details Table & Token Format**: Toggle agent badges, turn rail (off by default), and speed color grading (off by default). Choose `Ctx / Think / Reply`, `In / Out / Cache` (with per-item USD tooltips), or custom format strings like `context:new:cache` or `in:out:cache`.
-- **Model Name Format**: Choose **Compact short alias** (`argon-4-high`), **Full raw ID**, or **Trimmed raw ID** (strips `gemini-` / `claude-` / `gpt-` prefixes while keeping `·compact` suffixes intact). Orchestrator series IDs have a separate setting.
-- **Per-Model Context Limits**: Configure limits per model across thinking levels or follow host defaults under **Preferences → Other → Model Context Settings**. App/IDE applies saved rules at startup; CLI sets `AGY_CLI_AUTO_COMPACT_OVERRIDE`.
-
-</details>
-
-<details>
-<summary>Model identification, compaction inference, and cost estimation rules</summary>
-
-- **Model Resolution**: Read from each step's raw usage payload or matching generator metadata; explicit models are never overwritten. When an automatic compaction step omits the model field, it is inferred from adjacent steps in the same conversation (checking prior steps first, then following steps, preferring the same provider) for display and estimation, or shown as unknown compaction if none exist.
-- **Cost Calculation**: If a model or price entry cannot be resolved, step cost is shown as pending while tokens still count toward totals; session totals sum all resolved steps. USD numbers are estimated from public per-million-token API pricing in [`pricing-catalog.json`](pricing-catalog.json) for reference only and do **not** reflect subscription quota consumption.
-- **Cache & Speed Averages**: Upgrading re-checks cached entries against raw trajectory data while preserving token counts and valid timings. Compaction steps display request TPS in step tables but are excluded from session speed and TTFT averages.
+- **Mount Mode & Popover Width**: Switch between **Dual-mount (Top Bar + Sidebar)**, **Composer**, and **Sidebar only**. Popover width defaults to **Auto Fit** (expands cleanly within window bounds) or a fixed width (`440–1080 px`).
+- **Capsule Slots**: Pick 1–5 metric slots and drag-reorder (default: Output Speed, TTFT, Context Usage) plus an optional active-session indicator.
+- **Call Details Token DSL & Grading**: Toggle agent badges, turn rails (off by default), and speed color grading (off by default). Choose `Ctx / Think / Reply`, `In / Out / Cache` (with per-item USD tooltips), or custom DSL strings like `context:new:cache` or `in:out:cache`.
+- **Model Name Formatting**: Choose **Compact short alias** (`argon-4-high`), **Full raw ID**, or **Trimmed raw ID** (strips `gemini-` / `claude-` / `gpt-` prefixes while preserving `·compact` suffixes).
+- **Per-Model Context Limits**: Configure limits per model series or follow host defaults under **Preferences → Other → Model Context Settings**.
 
 </details>
 
 <details>
-<summary>Updating and data directory</summary>
+<summary>Model resolution, compaction inference, cost reference pricing, and data directories</summary>
 
-- **In-Panel Update**: Update checking defaults to `Off` (no silent startup GitHub fetch, and background `Auto` updates are disabled). You can switch to `Manual` under **Preferences → General** and trigger updates explicitly; ZIP updates require a matching `.sha256` checksum and pass Zip Slip / symlink validation.
-- **Manual Git Update**:
-  - Windows: `git -C "$env:USERPROFILE\.gemini\config\plugins\usage-monitor" pull --ff-only`
-  - macOS / Linux: `git -C ~/.gemini/config/plugins/usage-monitor pull --ff-only`
-  - Toggle the plugin off and back on in **Customizations → Installed**.
-- **Data Persistence**: Settings and parsed caches live in `~/.gemini/antigravity/sidecar_data/usage-monitor/` (or `sidecars/panel/.data/` in standalone mode), so updates keep existing history intact.
+- **Model Resolution**: Read directly from step usage payloads or matching generator metadata; explicit models are never overwritten. Automatic compaction steps missing a model field infer from adjacent steps in the same conversation (checking prior steps first, preferring same provider), or display as unknown compaction if none exist.
+- **USD Reference Pricing**: If a model or price entry is unresolved, step cost stays pending while tokens still roll into totals. Estimated USD figures use public per-million-token pricing in [`pricing-catalog.json`](pricing-catalog.json) for reference only and do **not** reflect subscription quota consumption.
+- **Speed & TTFT Averages**: Compaction steps show request TPS in step tables but are excluded from session speed and TTFT averages so averages reflect generation performance accurately.
+- **Data Persistence**: Settings and cached trajectory rollups are stored in `~/.gemini/antigravity/sidecar_data/usage-monitor/` (or `sidecars/panel/.data/` in standalone mode).
 
 </details>
 
 ---
 
-## Local Development
+## Architecture & Local Development
 
-All backend and frontend modules use pure Node.js ESM and a lightweight custom reactive component & incremental DOM patch engine (`defineComponent` + `domPatch`, with Shadow DOM isolation for host overlays) and **no external npm dependencies** (Node.js 22.5+ is recommended for built-in `node:sqlite`).
+Everything runs on pure **Node.js ESM** (Node.js `22.5+` recommended for built-in `node:sqlite`) and a custom zero-dependency reactive DOM engine (`defineComponent` + `domPatch` with Shadow DOM encapsulation for host overlays).
+
+```text
+.
+├── plugin.json                  # Antigravity plugin manifest
+├── mcp_config.json              # MCP server entrypoint configuration
+├── pricing-catalog.json         # Reference per-1M token pricing & context limits
+└── sidecars/panel/
+    ├── main.mjs                 # Sidecar worker supervisor + static UI HTTP server
+    ├── mcp-entry.mjs            # Stdio MCP entrypoint
+    ├── bridge-daemon.mjs        # Local CDP / loopback HTTP bridge daemon
+    ├── standalone.mjs           # Standalone Web UI server
+    ├── cli-statusline.mjs       # Antigravity CLI 24-bit ANSI statusLine renderer
+    ├── src/                     # Frontend SPA source (components, stores, styles, views)
+    ├── backend/                 # Scanners, SQLite/WAL readers, quota pools, CDP bridge, exporters
+    ├── prism/                   # Obsidian Prism optical UI, choreography, Home Studio, workbench
+    ├── shared/                  # Shared constants, formatting & settings normalization
+    ├── scripts/                 # Bundle compiler, dev harness, workbench dev, ZIP packer
+    └── test/                    # Node test runner unit & integration suite
+```
+
+### Commands
+
+Run inside `sidecars/panel/`:
 
 ```bash
 cd sidecars/panel
 
-# Rebuild app.js and styles.css after modifying src/
+# Rebuild app.js, styles.css, and cache-busted index.html after editing src/
 npm run build
 
-# Run unit and integration tests
+# Run full unit & integration test suite (node --test test/*.test.mjs)
 npm test
+
+# Start standalone web UI (binds 127.0.0.1:8787 by default)
+npm run standalone -- --port 8787
+
+# Local workbench dev server / interactive audit harness / ZIP packager
+npm run workbench
+npm run dev:audit
+npm run pack:release
 ```
 
-## Contributing & License
+If you modify files under `sidecars/panel/src/`, please rebuild via `npm run build` and ensure `npm test` passes before opening a PR.
 
-Issues and pull requests are welcome. If you modify files under `sidecars/panel/src/`, please rebuild via `npm run build` and make sure `npm test` passes.
+---
 
-Licensed under the [GNU General Public License v3.0](LICENSE).
+## Attribution & License
 
-## Star History
+This project is licensed under the **[GNU General Public License v3.0 (`GPL-3.0-only`)](LICENSE)**. See [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete copyright, copyleft, and upstream license notices.
 
-<a href="https://www.star-history.com/#StickwoodJr/antigravity-usage-monitor&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=StickwoodJr/antigravity-usage-monitor&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=StickwoodJr/antigravity-usage-monitor&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=StickwoodJr/antigravity-usage-monitor&type=Date" />
-  </picture>
-</a>
+- **Telemetry Engine**: Forked and security-hardened from [`yuhuan-dev/antigravity-usage-monitor`](https://github.com/yuhuan-dev/antigravity-usage-monitor).
+- **Obsidian Prism Optical UI Suite**: Ported and adapted from [`RMvdesi/obsidian-prism`](https://github.com/RMvdesi/obsidian-prism) (`Copyright (C) 2026 RMvdesi`, `GPL-3.0-only`).
+- **Absorbed MIT Components & Inspirations**: Preserves upstream MIT notices for `0DNANCY/agy-claude-style`, `LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider`, and `wp3171216237/dsh-TUI`, along with design credits documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Non-Affiliation Disclaimer**: This is an independent open-source project and is **not** affiliated with, endorsed by, or sponsored by Google LLC. "Antigravity" and "Google" are trademarks or product names of Google LLC used solely for descriptive compatibility.
