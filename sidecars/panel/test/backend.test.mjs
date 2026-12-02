@@ -3457,3 +3457,58 @@ test('CLI statusLine supports --style pill|bar|compact switching, flag persisten
   assert.equal(jsonSnap.quotas.pools[0].remaining5hPct, 40);
   assert.equal(jsonSnap.quotas.pools[0].remainingWeeklyPct, 80);
 });
+
+test('cli-statusline.mjs --install toggles enableCliStatusLine, --uninstall disables it, and --json works while disabled', () => {
+  const tempRoot = mkdtempSync(fileURLToPath(new URL('./.cli-statusline-optin-', import.meta.url)));
+  try {
+    const cliDir = join(tempRoot, 'antigravity-cli');
+    const dataDir = join(tempRoot, 'data');
+    mkdirSync(cliDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    const statusLineScript = fileURLToPath(new URL('../cli-statusline.mjs', import.meta.url));
+    const subEnv = {
+      ...process.env,
+      ANTIGRAVITY_GEMINI_DIR: tempRoot,
+      ANTIGRAVITY_APP_DATA_DIR: '',
+      USAGE_MONITOR_APP_DATA_DIR: '',
+      ANTIGRAVITY_EXECUTABLE_DATA_DIR: '',
+      USAGE_MONITOR_DATA_DIR: dataDir,
+      USAGE_MONITOR_ALLOW_TEST_CLI_SETTINGS: '1',
+    };
+
+    // Before enabling, --json still prints a valid JSON snapshot
+    const preJson = JSON.parse(
+      execFileSync(process.execPath, [statusLineScript, '--json'], {
+        env: subEnv,
+        input: JSON.stringify({ model: { display_name: 'Gemini 4 Neon' }, context_window: { used_percentage: 25 } }),
+        encoding: 'utf8',
+      }).trim()
+    );
+    assert.equal(preJson.model.displayName, 'Gemini 4 Neon');
+    assert.equal(preJson.context.usedPct, 25);
+
+    // --install enables enableCliStatusLine in plugin settings
+    const installRes = JSON.parse(
+      execFileSync(process.execPath, [statusLineScript, '--install', '--preset', 'compact'], {
+        env: subEnv,
+        encoding: 'utf8',
+      }).trim()
+    );
+    assert.equal(installRes.configured, true);
+    const afterInstall = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
+    assert.equal(afterInstall.enableCliStatusLine, true);
+
+    // --uninstall turns enableCliStatusLine back off
+    const uninstallRes = JSON.parse(
+      execFileSync(process.execPath, [statusLineScript, '--uninstall'], {
+        env: subEnv,
+        encoding: 'utf8',
+      }).trim()
+    );
+    assert.equal(uninstallRes.removed, true);
+    const afterUninstall = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
+    assert.equal(afterUninstall.enableCliStatusLine, false);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

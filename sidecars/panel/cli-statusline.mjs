@@ -47,10 +47,12 @@ import {
   CLI_STATUS_SNAPSHOT_FILE,
   CLI_STATUSLINE_PRESETS,
   DATA_DIR,
+  SETTINGS_FILE,
   TOPBAR_SLOT_KEYS,
   loadJson,
   loadSettings,
   normalizeCliStatusLineSlots,
+  normalizeFullSettings,
   resolveEffectiveCliStatusLineSlots,
   saveJson,
 } from './backend/config.mjs';
@@ -963,17 +965,29 @@ export async function runCliStatusLineMain(argv = process.argv.slice(2)) {
       extraFlags,
       preserveManagedFlags: !cliArgs.resetFlags && !extraFlags && cliArgs.slotsRaw !== 'auto',
     });
+    if (res?.configured || res?.alreadyConfigured) {
+      saveJson(
+        SETTINGS_FILE,
+        normalizeFullSettings({ ...loadSettings(), enableCliStatusLine: true })
+      );
+    }
     process.stdout.write(`${JSON.stringify(res)}\n`);
     return;
   }
   if (cliArgs.uninstall) {
     const res = ensureCliStatusLineConfigured({ enabled: false });
+    if (res?.removed || res?.alreadyRemoved) {
+      saveJson(
+        SETTINGS_FILE,
+        normalizeFullSettings({ ...loadSettings(), enableCliStatusLine: false })
+      );
+    }
     process.stdout.write(`${JSON.stringify(res)}\n`);
     return;
   }
 
   const settings = loadSettings();
-  if (settings?.enableCliStatusLine === false) {
+  if (!cliArgs.json && settings?.enableCliStatusLine === false) {
     return;
   }
 
