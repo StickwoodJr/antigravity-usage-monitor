@@ -6,7 +6,7 @@ A local telemetry plugin and UI mod for Google Antigravity (Desktop, IDE, and th
 
 Everything runs on plain Node.js ESM with zero external npm dependencies.
 
-![Antigravity 2.0 with Obsidian Prism Home Studio and the Usage Monitor sidebar](assets/preview.png)
+![Antigravity 2.0 with Obsidian Prism Home Studio and the Usage Monitor sidebar](assets/preview.gif)
 
 ## Why this fork exists
 
