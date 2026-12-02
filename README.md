@@ -1,6 +1,6 @@
 # Antigravity Usage & Speed Monitor
 
-[简体中文](README.zh-CN.md) · [Latest Release](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest) · [Download ZIP](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip)
+[Latest Release](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest) · [Download ZIP](https://github.com/StickwoodJr/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip)
 
 A local telemetry plugin and UI mod for Google Antigravity (Desktop, IDE, and the `agy` CLI). It tracks live token speed, time-to-first-token, context window breakdown, 5-hour/weekly quotas, and historical usage, and bundles an adapted port of the [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) theme and workbench UI.
 
