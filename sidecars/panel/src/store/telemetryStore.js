@@ -157,6 +157,10 @@ export const telemetryStore = createReactiveStore({
   efficiencyLoading: false,
   efficiencyError: '',
   efficiencyRangeKey: '',
+  efficiencyCompareData: null,
+  efficiencyCompareLoading: false,
+  efficiencyCompareError: '',
+  efficiencyCompareKey: '',
 });
 
 let pollTimer = null;
@@ -204,12 +208,15 @@ function makeConsumptionRangeCacheKey(range, customStartMs = 0, customEndMs = 0)
 }
 
 const efficiencyRangeCache = new Map();
+const efficiencyCompareCache = new Map();
 const inFlightEfficiencyRequests = new Map();
 const EFFICIENCY_CLIENT_TTL_MS = 20_000;
 let efficiencyReqSeq = 0;
+let efficiencyCompareReqSeq = 0;
 
 export function clearEfficiencyCache() {
   efficiencyRangeCache.clear();
+  efficiencyCompareCache.clear();
   inFlightEfficiencyRequests.clear();
 }
 
@@ -2153,6 +2160,46 @@ export async function fetchQuotaReservationLog() {
   }
 }
 
+async function fetchEfficiencyPayloadWithFallback(params, postPayload, isValidPayload) {
+  const queryStr = params.toString();
+  try {
+    const direct = await callSidecarApi(`/api/efficiency?${queryStr}`, {
+      method: 'GET',
+    });
+    if (isValidPayload(direct)) {
+      return direct;
+    }
+  } catch {
+    // Hot-reloaded worker under an older main.mjs process returns 404 for newly added routes;
+    // transparently fall back to /api/telemetry?scope=efficiency (already registered in main.mjs).
+  }
+
+  const telParams = new URLSearchParams(params);
+  telParams.set('scope', 'efficiency');
+  try {
+    const viaTel = await callSidecarApi(`/api/telemetry?${telParams.toString()}`, {
+      method: 'GET',
+    });
+    if (isValidPayload(viaTel)) {
+      return viaTel;
+    }
+  } catch {
+    // Fall through to POST /api/settings bridge fallback
+  }
+
+  const viaSettings = await callSidecarApi('/api/settings', {
+    method: 'POST',
+    body: {
+      __efficiencyAction: 'get',
+      payload: postPayload,
+    },
+  });
+  if (isValidPayload(viaSettings)) {
+    return viaSettings;
+  }
+  throw new Error('Efficiency endpoint unavailable (restart plugin to register /api/efficiency)');
+}
+
 /**
  * 懒加载拉取配额效率与策略对比数据（`GET /api/efficiency`）。
  * 仅在用户切换到 Efficiency 曲线或 Strategies 拆解子页时调用，零主轮询开销。
@@ -2220,58 +2267,18 @@ export async function fetchEfficiency({
   }
   if (force) params.set('force', '1');
 
-  const queryStr = params.toString();
   const isValidEfficiencyPayload = (p) =>
     Boolean(p && typeof p === 'object' && p.summary && Array.isArray(p.trend) && p.cohorts);
 
-  const requestViaFallback = async () => {
-    const telParams = new URLSearchParams(params);
-    telParams.set('scope', 'efficiency');
-    try {
-      const viaTel = await callSidecarApi(`/api/telemetry?${telParams.toString()}`, {
-        method: 'GET',
-      });
-      if (isValidEfficiencyPayload(viaTel)) {
-        return viaTel;
-      }
-    } catch {
-      // Fall through to POST /api/settings bridge fallback
-    }
-    const viaSettings = await callSidecarApi('/api/settings', {
-      method: 'POST',
-      body: {
-        __efficiencyAction: 'get',
-        payload: {
-          range: resolvedRange,
-          ...(resolvedRange === 'custom'
-            ? { customStartMs: resolvedStartMs, customEndMs: resolvedEndMs }
-            : {}),
-          ...(force ? { force: true } : {}),
-        },
-      },
-    });
-    if (isValidEfficiencyPayload(viaSettings)) {
-      return viaSettings;
-    }
-    throw new Error('Efficiency endpoint unavailable (restart plugin to register /api/efficiency)');
+  const postPayload = {
+    range: resolvedRange,
+    ...(resolvedRange === 'custom'
+      ? { customStartMs: resolvedStartMs, customEndMs: resolvedEndMs }
+      : {}),
+    ...(force ? { force: true } : {}),
   };
 
-  const runFetch = async () => {
-    try {
-      const direct = await callSidecarApi(`/api/efficiency?${queryStr}`, {
-        method: 'GET',
-      });
-      if (isValidEfficiencyPayload(direct)) {
-        return direct;
-      }
-    } catch {
-      // Hot-reloaded worker under an older main.mjs process returns 404 for newly added routes;
-      // transparently fall back to /api/telemetry?scope=efficiency (already registered in main.mjs).
-    }
-    return requestViaFallback();
-  };
-
-  const task = runFetch()
+  const task = fetchEfficiencyPayloadWithFallback(params, postPayload, isValidEfficiencyPayload)
     .then((payload) => {
       if (payload && typeof payload === 'object') {
         if (efficiencyRangeCache.size >= 12) {
@@ -2294,6 +2301,123 @@ export async function fetchEfficiency({
         telemetryStore.setState({
           efficiencyLoading: false,
           efficiencyError: String(err?.message || 'Failed to load efficiency'),
+        });
+      }
+      return null;
+    })
+    .finally(() => {
+      inFlightEfficiencyRequests.delete(cacheKey);
+    });
+
+  inFlightEfficiencyRequests.set(cacheKey, task);
+  return task;
+}
+
+/**
+ * 懒加载拉取指定对话集合的逐回合配额效率对比数据（`GET /api/efficiency?conversationIds=...`）。
+ */
+export async function fetchConversationEfficiency({
+  conversationIds = [],
+  force = false,
+} = {}) {
+  const seen = new Set();
+  const normIds = [];
+  const rawList = Array.isArray(conversationIds)
+    ? conversationIds
+    : String(conversationIds || '').split(',');
+  for (let i = 0; i < rawList.length; i += 1) {
+    const clean = String(rawList[i] || '').trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    normIds.push(clean);
+    if (normIds.length >= 12) break;
+  }
+
+  const st = telemetryStore.getState();
+  const usageRev = String(
+    st.telemetry?.usageRevision ?? st.telemetry?.consumption?.revision ?? ''
+  );
+  const compareKey = normIds.join(',');
+  const cacheKey = `cmp::${compareKey}::${usageRev}`;
+
+  const now = Date.now();
+  if (!force) {
+    const cached = efficiencyCompareCache.get(cacheKey);
+    if (cached && now - cached.ts < EFFICIENCY_CLIENT_TTL_MS) {
+      if (
+        st.efficiencyCompareData !== cached.data ||
+        st.efficiencyCompareKey !== compareKey ||
+        st.efficiencyCompareLoading
+      ) {
+        telemetryStore.setState({
+          efficiencyCompareData: cached.data,
+          efficiencyCompareLoading: false,
+          efficiencyCompareError: '',
+          efficiencyCompareKey: compareKey,
+        });
+      }
+      return cached.data;
+    }
+  }
+
+  if (inFlightEfficiencyRequests.has(cacheKey)) {
+    return inFlightEfficiencyRequests.get(cacheKey);
+  }
+
+  const seq = ++efficiencyCompareReqSeq;
+  telemetryStore.setState({
+    efficiencyCompareLoading: true,
+    efficiencyCompareError: '',
+    efficiencyCompareKey: compareKey,
+  });
+
+  const params = new URLSearchParams({
+    range: 'all',
+    includeCatalog: '1',
+  });
+  if (normIds.length > 0) {
+    params.set('conversationIds', compareKey);
+  }
+  if (force) params.set('force', '1');
+
+  const isValidComparePayload = (p) =>
+    Boolean(
+      p &&
+        typeof p === 'object' &&
+        p.summary &&
+        (normIds.length === 0 || Array.isArray(p.series))
+    );
+
+  const postPayload = {
+    range: 'all',
+    includeCatalog: true,
+    ...(normIds.length > 0 ? { conversationIds: normIds } : {}),
+    ...(force ? { force: true } : {}),
+  };
+
+  const task = fetchEfficiencyPayloadWithFallback(params, postPayload, isValidComparePayload)
+    .then((payload) => {
+      if (payload && typeof payload === 'object') {
+        if (efficiencyCompareCache.size >= 16) {
+          efficiencyCompareCache.delete(efficiencyCompareCache.keys().next().value);
+        }
+        efficiencyCompareCache.set(cacheKey, { ts: Date.now(), data: payload });
+      }
+      if (seq === efficiencyCompareReqSeq) {
+        telemetryStore.setState({
+          efficiencyCompareData: payload || null,
+          efficiencyCompareLoading: false,
+          efficiencyCompareError: '',
+          efficiencyCompareKey: compareKey,
+        });
+      }
+      return payload;
+    })
+    .catch((err) => {
+      if (seq === efficiencyCompareReqSeq) {
+        telemetryStore.setState({
+          efficiencyCompareLoading: false,
+          efficiencyCompareError: String(err?.message || 'Failed to load conversation efficiency'),
         });
       }
       return null;

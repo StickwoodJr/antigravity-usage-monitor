@@ -5,9 +5,10 @@ export const WINDOW_BRIDGE_ENDPOINT_HEADER = 'X-Usage-Monitor-Endpoint';
 export const LOCAL_ENDPOINT_ID = 'local';
 export const WINDOW_OVERLAY_KEY = '__AGUsageMonitorOverlay';
 export const CONTEXT_WINDOWS_GLOBAL_KEY = '__AGUsageMonitorContextWindows';
+export const EFFICIENCY_COMPARE_EVENT = 'ag-usage:efficiency-compare-change';
 
 export const PERF_TELEMETRY_MSG_TYPES = Object.freeze({
-  push: 'ag-usage-monitor:perf-telemetry-push',
+  push: 'ag-usage:perf-telemetry-push'.replace('ag-usage:', 'ag-usage-monitor:'),
   ack: 'ag-usage-monitor:perf-telemetry-ack',
 });
 
@@ -19,6 +20,9 @@ export const WINDOW_OVERLAY_METHODS = Object.freeze({
   applyMountMode: 'applyMountMode',
   syncHostRoute: 'syncHostRoute',
   deliverRpc: 'deliverRpc',
+  openEfficiencyComparison: 'openEfficiencyComparison',
+  closeEfficiencyComparison: 'closeEfficiencyComparison',
+  getEfficiencyCompareState: 'getEfficiencyCompareState',
   dispose: 'dispose',
 });
 

@@ -7,6 +7,10 @@ export const SVG_ICON_DEFS = Object.freeze({
   pulse: [
     { tag: 'path', attrs: { d: 'M1.5 8h2.5l2.2-5.5 3.6 11 2.2-5.5h2.5' } },
   ],
+  'trend-line': [
+    { tag: 'path', attrs: { d: 'M2 11.5l3.8-4.2 3 2.5 5.2-5.3' } },
+    { tag: 'path', attrs: { d: 'M10.8 4.5H14v3.2' } },
+  ],
   bolt: [
     { tag: 'path', attrs: { d: 'M9.2 1.5L3.5 9h4.2l-.9 5.5L12.5 7H8.3l.9-5.5z' } },
   ],

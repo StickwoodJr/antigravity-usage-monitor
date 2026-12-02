@@ -347,3 +347,205 @@ test('pinned-tabs manages pin/unpin/reorder, Option A behavior, in-place sidebar
   }
 });
 
+test('efficiency-compare-bridge: injects sidebar context menu action, renders dot markers, and drives virtual Usage efficiency tab', () => {
+  const { body, document } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+      node.click = () => {
+        node.dispatchEvent({
+          type: 'click',
+          button: 0,
+          target: node,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        });
+      };
+      node.cloneNode = () => node;
+    },
+  });
+
+  const EFF_BRIDGE_PATH = path.resolve(__dirname, '../prism/efficiency-compare-bridge.js');
+  const hostCol = document.createElement('div');
+  hostCol.setRect({ left: 260, right: 1000, top: 0, bottom: 800, width: 740, height: 800 });
+  const tbWrap = document.createElement('div');
+  const titlebar = document.createElement('div');
+  titlebar.className = 'flex w-full items-center @container/titlebar';
+  titlebar.setRect({ left: 260, right: 1000, top: 0, bottom: 40, width: 740, height: 40 });
+  tbWrap.appendChild(titlebar);
+  const convView = document.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', '11111111-1111-4111-8111-111111111111');
+  hostCol.appendChild(tbWrap);
+  hostCol.appendChild(convView);
+  body.appendChild(hostCol);
+
+  const sidebarSplit = document.createElement('div');
+  sidebarSplit.setAttribute('data-testid', 'sidebar-split');
+  const makeRow = (id, title) => {
+    const row = document.createElement('div');
+    row.setAttribute('data-testid', 'conversation-row-sidebar');
+    row.setAttribute('href', `/c/${id}`);
+    const lbl = document.createElement('span');
+    lbl.className = 'truncate';
+    lbl.textContent = title;
+    const trigger = document.createElement('button');
+    trigger.setAttribute('aria-haspopup', 'menu');
+    row.appendChild(lbl);
+    row.appendChild(trigger);
+    return { row, trigger };
+  };
+  const r1 = makeRow('11111111-1111-4111-8111-111111111111', 'Alpha Conversation');
+  const r2 = makeRow('22222222-2222-4222-8222-222222222222', 'Beta Conversation');
+  sidebarSplit.appendChild(r1.row);
+  sidebarSplit.appendChild(r2.row);
+  body.appendChild(sidebarSplit);
+
+  const localStorage = createStorageMock();
+  const winListeners = new Map();
+  const overlayCalls = [];
+  const mutObservers = [];
+  const locationObj = {
+    host: '127.0.0.1:45929',
+    pathname: '/c/11111111-1111-4111-8111-111111111111',
+    search: '',
+    href: 'https://127.0.0.1:45929/c/11111111-1111-4111-8111-111111111111',
+  };
+
+  class MockCustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  }
+  class MockKeyboardEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.key = init.key || '';
+    }
+  }
+  class TrackedObserver {
+    constructor(cb) {
+      this.cb = cb;
+      mutObservers.push(this);
+    }
+    observe() {}
+    disconnect() {}
+    emitAdded(node) {
+      this.cb([{ addedNodes: [node] }]);
+    }
+  }
+
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    history: { pushState() {} },
+    __AGUsageMonitorOverlay: {
+      openEfficiencyComparison(payload) {
+        overlayCalls.push({ fn: 'open', payload });
+      },
+      closeEfficiencyComparison(payload) {
+        overlayCalls.push({ fn: 'close', payload });
+      },
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
+    dispatchEvent(ev) {
+      for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+    },
+  };
+
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    CustomEvent: MockCustomEvent,
+    KeyboardEvent: MockKeyboardEvent,
+    MutationObserver: TrackedObserver,
+    PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(EFF_BRIDGE_PATH, 'utf8'), sandbox, { filename: 'efficiency-compare-bridge.js' });
+  vm.runInNewContext(fs.readFileSync(PINNED_TABS_PATH, 'utf8'), sandbox, { filename: 'pinned-tabs.js' });
+
+  const effApi = sandbox.__agPrismEfficiencyCompare;
+  const ptApi = sandbox.__agPrismPinnedTabs;
+  try {
+    effApi.sync();
+    ptApi.sync({ pinnedTabs: 'on' });
+
+    // Simulate clicking 3-dots trigger on row 2, then host opening context menu popup
+    windowObj.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      target: r2.trigger,
+    });
+    const menuPopup = document.createElement('div');
+    menuPopup.setAttribute('data-testid', 'context-menu-popup');
+    const renameItem = document.createElement('div');
+    renameItem.setAttribute('role', 'menuitem');
+    renameItem.textContent = 'Rename';
+    const archiveItem = document.createElement('div');
+    archiveItem.setAttribute('role', 'menuitem');
+    archiveItem.textContent = 'Archive';
+    menuPopup.appendChild(renameItem);
+    menuPopup.appendChild(archiveItem);
+    body.appendChild(menuPopup);
+    for (const obs of mutObservers) obs.emitAdded(menuPopup);
+
+    const injectedBtn = menuPopup.querySelector('.ag-eff-menu-item');
+    assert.ok(injectedBtn, 'Context menu must receive Usage efficiency item');
+    assert.equal(injectedBtn.getAttribute('data-ag-eff-cid'), '22222222-2222-4222-8222-222222222222');
+
+    // Click Usage efficiency -> adds row 2, marks sidebar dot, mounts virtual tab, opens overlay
+    injectedBtn.click();
+    ptApi.refresh();
+
+    assert.equal(effApi.getItems().length, 1);
+    assert.equal(effApi.getTabState().open, true);
+    assert.equal(effApi.getTabState().active, true);
+    assert.equal(overlayCalls[0].fn, 'open');
+    assert.ok(r2.row.querySelector('.ag-eff-compare-dot'), 'Row 2 must show compare color dot');
+
+    const bar = document.getElementById('ag-prism-pinned-tabs');
+    assert.equal(bar.getAttribute('data-empty'), '0');
+    const effTab = bar.querySelector('.ag-pt-tab[data-eff-tab="1"]');
+    assert.ok(effTab, 'Virtual Usage efficiency tab should render in #ag-prism-pinned-tabs');
+    assert.equal(effTab.getAttribute('data-active'), '1');
+    assert.equal(effTab.querySelector('.ag-pt-label').textContent, 'Usage efficiency');
+    assert.equal(effTab.querySelector('.ag-pt-eff-count').textContent, '(1)');
+
+    // Add row 1 as well -> tab count updates to (2)
+    effApi.addConversationAndOpen({ id: '11111111-1111-4111-8111-111111111111', title: 'Alpha Conversation' });
+    ptApi.refresh();
+    assert.equal(bar.querySelector('.ag-pt-tab[data-eff-tab="1"] .ag-pt-eff-count').textContent, '(2)');
+
+    // Clicking virtual tab close button closes overlay & collapses empty bar
+    bar.querySelector('.ag-pt-tab[data-eff-tab="1"] .ag-pt-close').click();
+    ptApi.refresh();
+    assert.equal(effApi.getTabState().open, false);
+    assert.equal(overlayCalls.at(-1).fn, 'close');
+    assert.equal(bar.getAttribute('data-empty'), '1');
+  } finally {
+    effApi.destroy();
+    ptApi.destroy();
+  }
+});

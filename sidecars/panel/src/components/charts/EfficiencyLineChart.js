@@ -21,7 +21,7 @@ import { getEffectiveLocale, t } from '../../i18n/index.js';
 
 let effChartUidCounter = 0;
 
-function buildEffSmoothSplinePath(points) {
+export function buildEffSmoothSplinePath(points) {
   if (!points || points.length === 0) return '';
   if (points.length === 1) {
     return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
@@ -50,7 +50,7 @@ function computeEffTickIndices(slots) {
   return Array.from(set).sort((a, b) => a - b);
 }
 
-function readEffSlotLensValue(slot, lens) {
+export function readEffSlotLensValue(slot, lens) {
   if (!slot || !(Number(slot.calls) > 0)) return null;
   if (lens === 'yield') {
     const v = Number(slot.turnsPer1Pct5h);
@@ -64,7 +64,7 @@ function readEffSlotLensValue(slot, lens) {
   return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null;
 }
 
-function resolveEffWasteCauseLabel(causeKey) {
+export function resolveEffWasteCauseLabel(causeKey) {
   const key = String(causeKey || '');
   const map = {
     cache_break_idle_ttl: 'eff.wasteCauseIdleTtl',
@@ -82,7 +82,7 @@ function resolveEffWasteCauseLabel(causeKey) {
   return map[key] ? t(map[key]) : key;
 }
 
-function resolveEffScoreToneClass(score) {
+export function resolveEffScoreToneClass(score) {
   if (score === null || score === undefined || !Number.isFinite(Number(score))) return '';
   const n = Number(score);
   if (n >= 65) return 'is-good';
@@ -90,7 +90,7 @@ function resolveEffScoreToneClass(score) {
   return 'is-low';
 }
 
-function formatEffQuotaBurnShort(slot) {
+export function formatEffQuotaBurnShort(slot) {
   const q = Number(slot?.quotaPct || 0);
   if (!(q > 0)) return '--';
   if (slot.quotaBasis === 'api_usd_est') {

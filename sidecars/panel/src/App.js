@@ -24,6 +24,7 @@ import { LiveOverviewView } from './views/LiveOverviewView.js';
 import { ConsumptionView } from './views/ConsumptionView.js';
 import { StepsDetailView } from './views/StepsDetailView.js';
 import { SettingsView } from './views/SettingsView.js';
+import { ConversationEfficiencyView } from './views/ConversationEfficiencyView.js';
 
 const APP_VIEW_SHORTCUT_MAP = Object.freeze({
   1: 'overview',
@@ -62,6 +63,11 @@ export const App = defineComponent({
     const consumptionView = ConsumptionView();
     const stepsView = StepsDetailView();
     const settingsView = SettingsView();
+    const convEfficiencyView = ConversationEfficiencyView({
+      showBackButton: true,
+      deferInitialFetch: uiStore.getState().activeView !== 'efficiency',
+      onBack: () => uiStore.setState({ activeView: 'consumption' }),
+    });
 
     const globalBridgeNotice = BridgeStatusNotice({
       dismissible: true,
@@ -98,6 +104,7 @@ export const App = defineComponent({
       consumption: consumptionView.el,
       steps: stepsView.el,
       settings: settingsView.el,
+      efficiency: convEfficiencyView.el,
     };
 
     const stageEl = h('div', { className: 'viewport-stage' }, [
@@ -105,6 +112,7 @@ export const App = defineComponent({
       consumptionView.el,
       stepsView.el,
       settingsView.el,
+      convEfficiencyView.el,
     ]);
 
     const toastMsgEl = h('span', { className: 'app-toast-msg' });
@@ -274,7 +282,7 @@ export const App = defineComponent({
     const unsubUi = uiStore.subscribe(
       (st) => st.activeView,
       (activeView) => {
-        topPillNav.setValue(activeView);
+        topPillNav.setValue(activeView === 'efficiency' ? 'consumption' : activeView);
         for (const [key, paneEl] of Object.entries(viewMap)) {
           patchAttr(paneEl, 'hidden', key !== activeView);
         }
@@ -288,6 +296,8 @@ export const App = defineComponent({
           stepsView.refs?.modelsScroll?.refresh();
         } else if (activeView === 'settings') {
           settingsView.refs?.viewScrollbar?.refresh();
+        } else if (activeView === 'efficiency') {
+          convEfficiencyView.refresh?.(false);
         }
         syncStepsBadge();
         syncGlobalBridgeBanner();
@@ -367,6 +377,7 @@ export const App = defineComponent({
       consumptionView.destroy();
       stepsView.destroy();
       settingsView.destroy();
+      convEfficiencyView.destroy();
     });
 
     return {

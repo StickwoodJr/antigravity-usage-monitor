@@ -1076,4 +1076,293 @@ test('ConsumptionView UI: Efficiency single-line chart, lens & basis pills, 4-se
   assert.equal(thinkingRows[0].querySelector('.cons-row-title-text').textContent, 'Medium');
 });
 
+test('computeQuotaEfficiency: conversationIds mode compares per-conversation turns with global baseline, subagent rollup, and catalog', () => {
+  const nowMs = Date.parse('2026-12-01T14:00:00Z');
+  const makeStep = (createdAtMs, overrides = {}) => ({
+    createdAtMs,
+    modelKey: 'claude-sonnet-5-5',
+    modelDisplayName: 'Claude Sonnet 5.5',
+    thinkingLevel: 'medium',
+    stepStatus: 'done',
+    inputTokens: 1200,
+    cacheReadTokens: 28000,
+    outputTokens: 600,
+    responseTokens: 600,
+    estimatedContextTokens: 32000,
+    maxContextBudgetTokens: 200000,
+    toolProfile: { total: 2, edit: 1, read: 1, exec: 0, delegate: 0, mcp: 0, failed: 0 },
+    isTurnStart: true,
+    isCleanTurnEnd: true,
+    efficiencyTelemetryVersion: 1,
+    ...overrides,
+  });
+
+  const convAlpha = {
+    cascadeId: '11111111-1111-4111-8111-111111111111',
+    rootConversationId: '11111111-1111-4111-8111-111111111111',
+    title: 'Alpha Refactor',
+    workspaceUri: 'file:///workspace/alpha',
+    steps: [
+      makeStep(nowMs - 3600_000),
+      makeStep(nowMs - 3540_000),
+      // 40-minute gap before turn 3
+      makeStep(nowMs - 1140_000),
+    ],
+  };
+
+  const convBeta = {
+    cascadeId: '22222222-2222-4222-8222-222222222222',
+    rootConversationId: '22222222-2222-4222-8222-222222222222',
+    title: 'Beta Orchestrator',
+    workspaceUri: 'file:///workspace/beta',
+    steps: [
+      makeStep(nowMs - 2400_000, { toolProfile: { total: 1, edit: 0, read: 0, exec: 0, delegate: 1, mcp: 0, failed: 0 } }),
+      makeStep(nowMs - 2340_000),
+    ],
+  };
+
+  const convBetaChild = {
+    cascadeId: '33333333-3333-4333-8333-333333333333',
+    rootConversationId: '22222222-2222-4222-8222-222222222222',
+    title: 'Beta Subagent',
+    workspaceUri: 'file:///workspace/beta',
+    steps: [
+      makeStep(nowMs - 2300_000),
+    ],
+  };
+
+  // Older conversation (> 10 days ago) should still retain turns when explicitly requested
+  const convOld = {
+    cascadeId: '44444444-4444-4444-8444-444444444444',
+    rootConversationId: '44444444-4444-4444-8444-444444444444',
+    title: 'Historic Bugfix',
+    workspaceUri: 'file:///workspace/legacy',
+    steps: [
+      makeStep(nowMs - 12 * 86400_000),
+      makeStep(nowMs - 12 * 86400_000 + 60_000),
+    ],
+  };
+
+  const conversations = [convAlpha, convBeta, convBetaChild, convOld];
+  const baselineGlobal = computeQuotaEfficiency({
+    conversations,
+    range: '30d',
+    nowMs,
+  });
+  const cmp = computeQuotaEfficiency({
+    conversations,
+    conversationIds: [convAlpha.cascadeId, convBeta.cascadeId, convOld.cascadeId],
+    includeCatalog: true,
+    nowMs,
+  });
+
+  assert.equal(cmp.range, 'conversations');
+  assert.equal(cmp.baselineMedianYield, baselineGlobal.baselineMedianYield);
+  assert.equal(cmp.series.length, 3);
+
+  const alphaSeries = cmp.series.find((s) => s.cascadeId === convAlpha.cascadeId);
+  const betaSeries = cmp.series.find((s) => s.cascadeId === convBeta.cascadeId);
+  const oldSeries = cmp.series.find((s) => s.cascadeId === convOld.cascadeId);
+
+  assert.equal(alphaSeries.title, 'Alpha Refactor');
+  assert.equal(alphaSeries.workspaceName, 'alpha');
+  assert.equal(alphaSeries.turns.length, 3);
+  assert.equal(alphaSeries.turns[0].turn, 1);
+  assert.ok(alphaSeries.turns[2].minuteOffset > alphaSeries.turns[1].minuteOffset + 25);
+
+  assert.equal(betaSeries.summary.calls, 3, 'subagent child calls must roll up under rootConversationId');
+  assert.equal(betaSeries.turns.length, 3);
+  assert.equal(oldSeries.turns.length, 2, 'historical requested conversation should keep its turns');
+
+  assert.ok(Array.isArray(cmp.availableConversations));
+  assert.ok(cmp.availableConversations.some((c) => c.cascadeId === convAlpha.cascadeId));
+  assert.ok(cmp.availableConversations.some((c) => c.cascadeId === convBeta.cascadeId));
+});
+
+test('api-actions: /api/efficiency isolates memoKey across conversationIds & includeCatalog', async () => {
+  const resOne = await dispatchBridgeApiRequest('/api/efficiency', 'GET', {
+    conversationIds: '11111111-1111-4111-8111-111111111111',
+    includeCatalog: '1',
+  });
+  assert.equal(resOne.status, 200);
+  const bodyOne = JSON.parse(resOne.body);
+  assert.equal(bodyOne.range, 'conversations');
+  assert.equal(bodyOne.series.length, 1);
+  assert.equal(bodyOne.series[0].cascadeId, '11111111-1111-4111-8111-111111111111');
+  assert.ok(Array.isArray(bodyOne.availableConversations));
+
+  const resTwo = await dispatchBridgeApiRequest('/api/efficiency', 'GET', {
+    conversationIds: '11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222',
+    includeCatalog: '1',
+  });
+  assert.equal(resTwo.status, 200);
+  const bodyTwo = JSON.parse(resTwo.body);
+  assert.equal(bodyTwo.series.length, 2);
+  assert.notEqual(resTwo.body, resOne.body, 'memoKey must isolate different conversationIds lists');
+
+  const resSettings = await dispatchBridgeApiRequest('/api/settings', 'POST', {
+    __efficiencyAction: 'get',
+    payload: {
+      conversationIds: ['11111111-1111-4111-8111-111111111111'],
+      includeCatalog: true,
+    },
+  });
+  assert.equal(resSettings.status, 200);
+  assert.equal(resSettings.body, resOne.body);
+});
+
+test('ConversationEfficiencyView + MultiEfficiencyChart UI: multi-series curves, lens/axis toggles, item toggles, and breakdown cards', async (t) => {
+  const { createMockDom } = await import('./mock-dom.mjs');
+  const { i18nStore, setI18nLanguage } = await import('../src/i18n/index.js');
+  const { telemetryStore } = await import('../src/store/telemetryStore.js');
+  const {
+    addEfficiencyCompareConversation,
+    clearEfficiencyCompareConversations,
+    setEfficiencyAlign,
+    setEfficiencyLens,
+    toggleEfficiencyCompareConversation,
+    uiStore,
+  } = await import('../src/store/uiStore.js');
+  const { ConversationEfficiencyView } = await import('../src/views/ConversationEfficiencyView.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLens = uiStore.getState().efficiencyLens;
+  const prevAlign = uiStore.getState().efficiencyAlign;
+  const prevLocale = i18nStore.getState().locale;
+  const { document } = createMockDom();
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 1024,
+    innerHeight: 768,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  setI18nLanguage('en-US');
+
+  let view = null;
+  let backCalls = 0;
+  t.after(() => {
+    view?.destroy?.();
+    clearEfficiencyCompareConversations();
+    setEfficiencyLens(prevLens);
+    setEfficiencyAlign(prevAlign);
+    telemetryStore.setState(
+      { efficiencyCompareData: null, efficiencyCompareLoading: false, efficiencyCompareError: '', efficiencyCompareKey: '' },
+      { sync: true }
+    );
+    setI18nLanguage(prevLocale);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  clearEfficiencyCompareConversations();
+  addEfficiencyCompareConversation({ id: 'conv-alpha', title: 'Alpha Chat', workspaceName: 'Repo A' });
+  addEfficiencyCompareConversation({ id: 'conv-beta', title: 'Beta Chat', workspaceName: 'Repo B' });
+  setEfficiencyLens('score');
+  setEfficiencyAlign('turn');
+
+  telemetryStore.setState(
+    {
+      efficiencyCompareKey: 'conv-alpha,conv-beta',
+      efficiencyCompareLoading: false,
+      efficiencyCompareError: '',
+      efficiencyCompareData: {
+        range: 'conversations',
+        baselineMedianYield: 2.2,
+        availableConversations: [
+          { cascadeId: 'conv-alpha', title: 'Alpha Chat', workspaceName: 'Repo A', score: 84, quotaPct: 1.8, calls: 6 },
+          { cascadeId: 'conv-beta', title: 'Beta Chat', workspaceName: 'Repo B', score: 62, quotaPct: 2.4, calls: 4 },
+          { cascadeId: 'conv-gamma', title: 'Gamma Chat', workspaceName: 'Repo C', score: 78, quotaPct: 1.1, calls: 3 },
+        ],
+        series: [
+          {
+            cascadeId: 'conv-alpha',
+            title: 'Alpha Chat',
+            workspaceName: 'Repo A',
+            summary: {
+              calls: 6,
+              turns: 3,
+              score: 84,
+              turnsPer1Pct5h: 3.1,
+              wastePct: 11.2,
+              cacheHitPct: 91.5,
+              avgContextTokens: 32000,
+              quotaPct: 1.8,
+              quotaBasis: '5h_observed',
+              subScores: { yield: 88, cache: 92, hygiene: 78, clean: 86 },
+              wasteBreakdown: { productivePct: 88.8, cachePct: 4.0, contextPct: 5.2, abortErrPct: 2.0 },
+            },
+            turns: [
+              { turn: 1, createdAtMs: 1_700_000_000_000, minuteOffset: 0, timeLabel: '10:00', calls: 2, score: 80, turnsPer1Pct5h: 2.9, wastePct: 12, cacheHitPct: 90, contextTokens: 28000, quotaPct: 0.5, subScores: { yield: 82, cache: 90, hygiene: 75, clean: 85 } },
+              { turn: 2, createdAtMs: 1_700_000_120_000, minuteOffset: 2, timeLabel: '10:02', calls: 2, score: 86, turnsPer1Pct5h: 3.2, wastePct: 10, cacheHitPct: 92, contextTokens: 31000, quotaPct: 0.6, subScores: { yield: 88, cache: 92, hygiene: 79, clean: 86 } },
+              { turn: 3, createdAtMs: 1_700_002_520_000, minuteOffset: 42, timeLabel: '10:42', calls: 2, score: 85, turnsPer1Pct5h: 3.1, wastePct: 11, cacheHitPct: 92, contextTokens: 36000, quotaPct: 0.7, subScores: { yield: 86, cache: 93, hygiene: 80, clean: 87 } },
+            ],
+          },
+          {
+            cascadeId: 'conv-beta',
+            title: 'Beta Chat',
+            workspaceName: 'Repo B',
+            summary: {
+              calls: 4,
+              turns: 2,
+              score: 62,
+              turnsPer1Pct5h: 1.8,
+              wastePct: 21.5,
+              cacheHitPct: 79.0,
+              avgContextTokens: 64000,
+              quotaPct: 2.4,
+              quotaBasis: '5h_observed',
+              subScores: { yield: 58, cache: 74, hygiene: 60, clean: 66 },
+              wasteBreakdown: { productivePct: 78.5, cachePct: 8.5, contextPct: 10.0, abortErrPct: 3.0 },
+            },
+            turns: [
+              { turn: 1, createdAtMs: 1_700_000_060_000, minuteOffset: 0, timeLabel: '10:01', calls: 2, score: 65, turnsPer1Pct5h: 1.9, wastePct: 20, cacheHitPct: 80, contextTokens: 58000, quotaPct: 1.1, subScores: { yield: 60, cache: 76, hygiene: 62, clean: 68 } },
+              { turn: 2, createdAtMs: 1_700_000_240_000, minuteOffset: 3, timeLabel: '10:04', calls: 2, score: 59, turnsPer1Pct5h: 1.7, wastePct: 23, cacheHitPct: 78, contextTokens: 70000, quotaPct: 1.3, subScores: { yield: 56, cache: 72, hygiene: 58, clean: 64 } },
+            ],
+          },
+        ],
+      },
+    },
+    { sync: true }
+  );
+
+  view = ConversationEfficiencyView({
+    showBackButton: true,
+    onBack: () => {
+      backCalls += 1;
+    },
+  });
+  document.body.appendChild(view.el);
+
+  // Two compared chips, two SVG series strokes, score baseline, and two breakdown cards
+  assert.equal(view.el.querySelectorAll('.eff-cmp-chip-row').length, 2);
+  assert.equal(view.el.querySelectorAll('.eff-multi-stroke').length, 2);
+  assert.equal(view.el.querySelectorAll('.eff-cmp-card').length, 2);
+  assert.ok(view.el.querySelector('.eff-baseline-line'), '30d median baseline renders in score lens');
+
+  // Switching to timeline axis splits Alpha across >25m idle gap with dashed bridge
+  setEfficiencyAlign('timeline');
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(view.el.querySelectorAll('[stroke-dasharray="4 4"]').length, 1);
+
+  // Switching lens to yield hides score baseline
+  setEfficiencyLens('yield');
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(view.el.querySelector('.eff-baseline-line'), null);
+
+  // Toggling off one conversation keeps chip visible but hides its curve and breakdown card
+  toggleEfficiencyCompareConversation('conv-beta', false);
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(view.el.querySelectorAll('.eff-cmp-chip-row').length, 2);
+  assert.equal(view.el.querySelectorAll('.eff-multi-stroke').length, 1);
+  assert.equal(view.el.querySelectorAll('.eff-cmp-card').length, 1);
+
+  // Clicking back invokes onBack callback
+  const backBtn = view.el.querySelector('.eff-cmp-back-btn');
+  assert.ok(backBtn && !backBtn.hasAttribute('hidden'));
+  backBtn.dispatchEvent({ type: 'click', stopPropagation: () => {} });
+  assert.equal(backCalls, 1);
+});
+
 

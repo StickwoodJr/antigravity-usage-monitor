@@ -1055,6 +1055,7 @@
     const tel = W.__agPrismTelemetry, eff = W.__agPrismEffortSlider, th = W.__agPrismThought, thUi = W.__agPrismThoughtSettingsUi;
     const omni = W.__agPrismOmni, meta = W.__agPrismOmniServerMeta || null, sb = W.__agPrismSidebar, sbMeta = W.__agPrismSidebarMeta || null;
     const pt = W.__agPrismPinnedTabs || GT.__agPrismPinnedTabs;
+    const effCompare = W.__agPrismEfficiencyCompare || GT.__agPrismEfficiencyCompare;
     const ctxMenu = W.__agPrismContextMenu || GT.__agPrismContextMenu, hiInst = W.__agPrismHostI18n;
     if (ctxMenu && !ownedCtxMenu) ownedCtxMenu = ctxMenu;
     const motionLv = getMotionLevel(), ctxEnabled = isContextMenuEnabled() && !destroyed, hiMode = getHostLocalizationMode(), curLang = getLang();
@@ -1076,6 +1077,7 @@
     run(() => th?.sync?.(cfg));
     run(() => (getOmniMode() === 'off' ? omni?.destroy?.() : omni?.sync?.(cfg, meta)));
     run(() => sb?.sync?.(cfg, sbMeta));
+    run(() => effCompare?.sync?.(cfg));
     run(() => (cfg.pinnedTabs === 'off' ? pt?.destroy?.() : pt?.sync?.(cfg)));
     run(() => ctxMenu?.sync?.({ enabled: ctxEnabled, lang: curLang, motionLevel: motionLv }));
     run(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
@@ -3216,7 +3218,7 @@
     destroy() {
       teardownCore();
       try { G.__agPerfProbe?.destroy?.(); } catch {}
-      for (const k of ['__agPrismTelemetry', '__agPrismEffortSlider', '__agPrismThought', '__agPrismOmni', '__agPrismSidebar', '__agPrismPinnedTabs', '__agPrismPeriodicPicker', '__agPrismHostI18n', '__agPrismWallpaper', '__agPrismSuggester']) try { (W[k] || GT[k])?.destroy?.(); } catch {}
+      for (const k of ['__agPrismTelemetry', '__agPrismEffortSlider', '__agPrismThought', '__agPrismOmni', '__agPrismSidebar', '__agPrismEfficiencyCompare', '__agPrismPinnedTabs', '__agPrismPeriodicPicker', '__agPrismHostI18n', '__agPrismWallpaper', '__agPrismSuggester']) try { (W[k] || GT[k])?.destroy?.(); } catch {}
       try { W.__agPrismInlineDiff?.unbindHooks?.(); } catch {}
       try { (ownedCtxMenu || W.__agPrismContextMenu || GT.__agPrismContextMenu)?.destroy?.(); } catch {}
       const sc = streamChoreoCtl;

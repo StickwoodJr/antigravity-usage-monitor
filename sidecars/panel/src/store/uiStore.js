@@ -37,6 +37,76 @@ function writeLocalUiPref(key, value) {
 const VALID_TREND_MODES = ['usage', 'efficiency'];
 const VALID_EFF_LENSES = ['score', 'yield', 'waste'];
 const VALID_STRATEGY_GROUPS = ['model', 'thinking', 'mode', 'hygiene', 'combo'];
+const VALID_EFF_ALIGNS = ['turn', 'timeline'];
+
+export const EFFICIENCY_COMPARE_STORAGE_KEY = 'ag-um:eff-compare.v1';
+export const EFFICIENCY_COMPARE_PALETTE = Object.freeze([
+  '#10b981',
+  '#3b82f6',
+  '#f59e0b',
+  '#a855f7',
+  '#f43f5e',
+  '#06b6d4',
+]);
+
+function normalizeCompareId(rawId) {
+  return String(rawId || '').trim().toLowerCase();
+}
+
+function pickNextCompareColor(existingItems) {
+  const used = new Set((existingItems || []).map((item) => item?.color).filter(Boolean));
+  for (let i = 0; i < EFFICIENCY_COMPARE_PALETTE.length; i += 1) {
+    if (!used.has(EFFICIENCY_COMPARE_PALETTE[i])) return EFFICIENCY_COMPARE_PALETTE[i];
+  }
+  return EFFICIENCY_COMPARE_PALETTE[(existingItems?.length || 0) % EFFICIENCY_COMPARE_PALETTE.length];
+}
+
+export function readEfficiencyCompareItems() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(EFFICIENCY_COMPARE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      const id = normalizeCompareId(item?.id || item?.cascadeId);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
+        workspaceName: String(item?.workspaceName || item?.project || '').trim(),
+        enabled: item?.enabled !== false,
+        color:
+          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+            ? item.color
+            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+      });
+      if (out.length >= 12) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeEfficiencyCompareItems(items) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        EFFICIENCY_COMPARE_STORAGE_KEY,
+        JSON.stringify({ v: 1, items })
+      );
+    }
+  } catch {
+    // 忽略沙盒或无痕模式下的 localStorage 写入失败
+  }
+}
+
+const initialCompareItems = readEfficiencyCompareItems();
 
 export const uiStore = createReactiveStore({
   activeView: 'overview',
@@ -48,7 +118,11 @@ export const uiStore = createReactiveStore({
   ctxInspectorAgentId: 'main', // 'main' | 'auto' | <subagent cascadeId>
   consumptionTrendMode: readLocalUiPref('ag_um_trend_mode', VALID_TREND_MODES, 'usage'),
   efficiencyLens: readLocalUiPref('ag_um_eff_lens', VALID_EFF_LENSES, 'score'),
+  efficiencyAlign: readLocalUiPref('ag_um_eff_align', VALID_EFF_ALIGNS, 'turn'),
   strategyGroupBy: readLocalUiPref('ag_um_strategy_group', VALID_STRATEGY_GROUPS, 'model'),
+  efficiencyCompareItems: initialCompareItems,
+  efficiencyTabOpen: initialCompareItems.length > 0,
+  efficiencyTabActive: false,
   toast: null, // { id, message, detail, actionLabel, onAction, tone, durationMs }
 });
 
@@ -64,10 +138,104 @@ export function setEfficiencyLens(lens) {
   uiStore.setState({ efficiencyLens: next });
 }
 
+export function setEfficiencyAlign(align) {
+  const next = VALID_EFF_ALIGNS.includes(align) ? align : 'turn';
+  writeLocalUiPref('ag_um_eff_align', next);
+  uiStore.setState({ efficiencyAlign: next });
+}
+
 export function setStrategyGroupBy(group) {
   const next = VALID_STRATEGY_GROUPS.includes(group) ? group : 'model';
   writeLocalUiPref('ag_um_strategy_group', next);
   uiStore.setState({ strategyGroupBy: next });
+}
+
+export function addEfficiencyCompareConversation(meta = {}, { activateTab = true } = {}) {
+  const id = normalizeCompareId(meta?.id || meta?.cascadeId);
+  if (!id) return uiStore.getState().efficiencyCompareItems;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextTitle = String(meta?.title || '').trim();
+  const nextWs = String(meta?.workspaceName || meta?.project || '').trim();
+  const existingIdx = cur.findIndex((item) => item.id === id);
+  let nextItems;
+  if (existingIdx >= 0) {
+    nextItems = cur.map((item, idx) =>
+      idx === existingIdx
+        ? {
+            ...item,
+            enabled: true,
+            title: nextTitle || item.title,
+            workspaceName: nextWs || item.workspaceName,
+          }
+        : item
+    );
+  } else {
+    nextItems = [
+      ...cur.slice(0, 11),
+      {
+        id,
+        title: nextTitle || `Conversation ${id.slice(0, 8)}`,
+        workspaceName: nextWs,
+        enabled: true,
+        color: pickNextCompareColor(cur),
+      },
+    ];
+  }
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({
+    efficiencyCompareItems: nextItems,
+    ...(activateTab ? { efficiencyTabOpen: true, efficiencyTabActive: true } : {}),
+  });
+  return nextItems;
+}
+
+export function toggleEfficiencyCompareConversation(rawId, enabled = null) {
+  const id = normalizeCompareId(rawId);
+  if (!id) return;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextItems = cur.map((item) =>
+    item.id === id
+      ? { ...item, enabled: enabled === null ? !item.enabled : Boolean(enabled) }
+      : item
+  );
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({ efficiencyCompareItems: nextItems });
+}
+
+export function removeEfficiencyCompareConversation(rawId) {
+  const id = normalizeCompareId(rawId);
+  if (!id) return;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextItems = cur.filter((item) => item.id !== id);
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({ efficiencyCompareItems: nextItems });
+}
+
+export function clearEfficiencyCompareConversations() {
+  writeEfficiencyCompareItems([]);
+  uiStore.setState({ efficiencyCompareItems: [] });
+}
+
+export function setEfficiencyTabState({ open = null, active = null } = {}) {
+  const patch = {};
+  if (open !== null) patch.efficiencyTabOpen = Boolean(open);
+  if (active !== null) patch.efficiencyTabActive = Boolean(active);
+  if (open === false) patch.efficiencyTabActive = false;
+  if (Object.keys(patch).length > 0) {
+    uiStore.setState(patch);
+  }
+}
+
+export function syncEfficiencyCompareFromStorage() {
+  const items = readEfficiencyCompareItems();
+  uiStore.setState({ efficiencyCompareItems: items });
+  return items;
 }
 
 let toastSeq = 0;

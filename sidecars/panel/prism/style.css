@@ -979,6 +979,28 @@ html[data-ag-cs-style][data-ag-cs-pinned-tabs="on"]{
   }
   & [data-testid="conversation-row-sidebar"]:hover .ag-pt-star-btn,& [data-testid="conversation-row-sidebar"]:focus-within .ag-pt-star-btn{opacity:.85;}
   &[data-ag-cs-sidebar-compact="on"] [data-testid="conversation-row-sidebar"] .ag-pt-star-btn{width:18px;height:18px;}
+  & .ag-pt-tab[data-eff-tab="1"]{flex:0 1 auto;min-width:140px;max-width:210px;}
+  & .ag-pt-eff-icon{display:inline-flex;align-items:center;justify-content:center;color:var(--success,#50A37B);flex-shrink:0;}
+  & .ag-pt-eff-count{font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted-foreground);flex-shrink:0;}
+  & .ag-pt-tab[data-eff-tab="1"][data-active="1"] .ag-pt-eff-count{color:var(--foreground);opacity:.82;}
+}
+/* Usage Efficiency Host Menu & Sidebar Dot */
+html[data-ag-cs-style]{
+  & .ag-eff-menu-sep{height:1px;margin:4px 6px;background:var(--border,rgba(255,255,255,.1));pointer-events:none;}
+  & .ag-eff-menu-item{
+    display:flex;align-items:center;gap:8px;padding:6px 10px;margin:1px 4px;border-radius:6px;
+    font-family:var(--font-sans);font-size:13px;line-height:18px;color:var(--foreground);cursor:pointer;user-select:none;
+    transition:background-color 120ms ease,color 120ms ease;
+    &:hover,&:focus-visible{background-color:color-mix(in srgb,var(--primary,#669DF6) 14%,transparent);outline:none;}
+    & svg{color:var(--success,#50A37B);flex-shrink:0;}
+  }
+  & .ag-eff-menu-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  & .ag-eff-menu-check{font-size:12px;font-weight:600;color:var(--success,#50A37B);flex-shrink:0;}
+  & [data-testid="conversation-row-sidebar"] .ag-eff-compare-dot{
+    width:7px;height:7px;border-radius:999px;flex-shrink:0;margin-left:4px;
+    border:1.5px solid var(--ag-eff-dot-color,#10b981);background-color:var(--ag-eff-dot-color,#10b981);
+    &[data-eff-state="off"]{background-color:transparent;}
+  }
 }
 html[data-ag-cs-style][data-ag-cs-pinned-tabs="on"][data-ag-cs-motion="off"]{
   & #ag-prism-pinned-tabs.ag-pt-bar,& .ag-pt-tab,& .ag-pt-close,& .ag-pt-pin-current,& .ag-pt-star-btn{transition:none !important;}

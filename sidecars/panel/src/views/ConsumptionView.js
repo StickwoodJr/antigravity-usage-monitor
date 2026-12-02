@@ -58,6 +58,7 @@ import {
   telemetryStore,
 } from '../store/telemetryStore.js';
 import {
+  addEfficiencyCompareConversation,
   getVisibleMonitorView,
   setConsumptionTrendMode,
   setEfficiencyLens,
@@ -509,9 +510,19 @@ export const ConsumptionView = defineComponent({
       hidden: true,
       text: '',
     });
+    const effCompareOpenBtn = h('button', {
+      type: 'button',
+      className: 'eff-controls-compare-btn',
+      text: t('eff.compareActionBtn'),
+      onClick: (e) => {
+        e?.stopPropagation?.();
+        uiStore.setState({ activeView: 'efficiency' });
+      },
+    });
     const effControlsBar = h('div', { className: 'eff-controls-bar', hidden: !initialIsEffMode }, [
       effLensSwitch.el,
       effBasisPill,
+      effCompareOpenBtn,
     ]);
 
     const trendChart = createTrendAreaChart({
@@ -1701,6 +1712,26 @@ export const ConsumptionView = defineComponent({
       const fallbackMetaEl = h('span', { className: 'cons-top-conv-meta', hidden: true });
       const callsLbl = h('span', { text: t('cons.footCalls') });
       const callsVal = h('strong', { className: 'text-mono' });
+      const effRowBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'cons-top-conv-eff-btn',
+          hidden: true,
+          onClick: (e) => {
+            e?.preventDefault?.();
+            e?.stopPropagation?.();
+            if (!rowState.cascadeId) return;
+            hideBreakdownPopover();
+            addEfficiencyCompareConversation(
+              { id: rowState.cascadeId, title: rowState.title || '' },
+              { activateTab: false }
+            );
+            uiStore.setState({ activeView: 'efficiency' });
+          },
+        },
+        [createSvgIcon('trend-line', { size: 12 })]
+      );
 
       const rowEl = h(
         'div',
@@ -1724,6 +1755,7 @@ export const ConsumptionView = defineComponent({
           h('div', { className: 'panel-header' }, [
             titleEl,
             h('span', { className: 'cons-row-metrics' }, [
+              effRowBtn,
               pctBadge,
               totalTokEl,
               costEl,
@@ -1748,6 +1780,7 @@ export const ConsumptionView = defineComponent({
           titleEl,
           titleTextEl,
           wsBadgeEl,
+          effRowBtn,
           pctBadge,
           totalTokEl,
           costEl,
@@ -1773,7 +1806,16 @@ export const ConsumptionView = defineComponent({
       refs.rowState.cascadeId = String(
         isWorkspaceRow ? item.latestCascadeId || '' : item.cascadeId || ''
       );
+      refs.rowState.title = title;
       refs.rowState.canJump = item.canJump !== false && Boolean(refs.rowState.cascadeId);
+      if (refs.effRowBtn) {
+        const showEffBtn = !isWorkspaceRow && Boolean(refs.rowState.cascadeId);
+        patchAttr(refs.effRowBtn, 'hidden', !showEffBtn);
+        if (showEffBtn) {
+          patchAttr(refs.effRowBtn, 'aria-label', t('eff.compareOpenRowAria', { title }));
+          patchAttr(refs.effRowBtn, 'title', t('eff.compareOpenRowAria', { title }));
+        }
+      }
       patchClasses(refs.rowEl, {
         'is-jumpable': refs.rowState.canJump,
         'cons-workspace-row': isWorkspaceRow,

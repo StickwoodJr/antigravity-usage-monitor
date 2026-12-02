@@ -13,6 +13,8 @@
 
   const STORAGE_KEY = 'ag-prism:pinned-tabs.v1';
   const BAR_ID = 'ag-prism-pinned-tabs';
+  const EFF_TAB_ID = '__usage-efficiency__';
+  const COMPARE_EVENT = 'ag-usage:efficiency-compare-change';
   const MAX_TABS = 24;
   const UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
   const PATH_UUID_RE = /\/c\/([0-9a-f-]{36})/i;
@@ -447,6 +449,22 @@
       svg.appendChild(p);
       return svg;
     }
+    if (kind === 'trend') {
+      svg.setAttribute('width', '13');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.5');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      const p1 = D.createElementNS(SVG_NS, 'path');
+      p1.setAttribute('d', 'M2 11.5l3.8-4.2 3 2.5 5.2-5.3');
+      const p2 = D.createElementNS(SVG_NS, 'path');
+      p2.setAttribute('d', 'M10.8 4.5H14v3.2');
+      svg.appendChild(p1);
+      svg.appendChild(p2);
+      return svg;
+    }
     svg.setAttribute('width', kind === 'star-sm' ? '12' : '13');
     svg.setAttribute('height', kind === 'star-sm' ? '12' : '13');
     svg.setAttribute('fill', kind === 'star-filled' ? 'currentColor' : 'none');
@@ -476,9 +494,12 @@
     }
   };
 
+  const getEffCompareBridge = () => G.__agPrismEfficiencyCompare || winOf().__agPrismEfficiencyCompare || null;
+
   const navigateToConversation = (id) => {
     const cid = String(id || '').trim();
     if (!cid) return false;
+    getEffCompareBridge()?.deactivateTab?.();
     unreadDoneSet.delete(cid);
 
     const D = docOf();
@@ -657,8 +678,9 @@
 
   const createTabElement = (tab, index, tabsCount, activeId, statusMap, bar) => {
     const D = docOf();
+    const isEffTab = tab.kind === 'efficiency' || tab.id === EFF_TAB_ID;
     const isActive = Boolean(activeId && tab.id === activeId);
-    const status = statusMap.get(tab.id) || 'idle';
+    const status = isEffTab ? 'done' : statusMap.get(tab.id) || 'idle';
     const statusText = STATUS_LABELS[status] || STATUS_LABELS.idle;
 
     const el = D.createElement('div');
@@ -669,32 +691,59 @@
     el.setAttribute('data-ag-owned', '1');
     el.setAttribute('data-tab-id', tab.id);
     el.setAttribute('data-active', isActive ? '1' : '0');
-    el.setAttribute('draggable', 'true');
-    el.setAttribute(
-      'title',
-      `${tab.project ? `${tab.project} / ` : ''}${tab.title} — ${statusText}`
-    );
+    if (isEffTab) {
+      el.setAttribute('data-eff-tab', '1');
+      el.setAttribute('draggable', 'false');
+      el.setAttribute('title', 'Usage efficiency — Compare conversation quota efficiency');
+    } else {
+      el.setAttribute('draggable', 'true');
+      el.setAttribute(
+        'title',
+        `${tab.project ? `${tab.project} / ` : ''}${tab.title} — ${statusText}`
+      );
+    }
 
-    const dot = D.createElement('span');
-    dot.className = 'ag-pt-dot';
-    dot.setAttribute('data-status', status);
-    dot.setAttribute('aria-hidden', 'true');
-    el.appendChild(dot);
+    if (isEffTab) {
+      const iconWrap = D.createElement('span');
+      iconWrap.className = 'ag-pt-eff-icon';
+      iconWrap.setAttribute('aria-hidden', 'true');
+      const trSvg = makeSvgIcon('trend');
+      if (trSvg) iconWrap.appendChild(trSvg);
+      el.appendChild(iconWrap);
+    } else {
+      const dot = D.createElement('span');
+      dot.className = 'ag-pt-dot';
+      dot.setAttribute('data-status', status);
+      dot.setAttribute('aria-hidden', 'true');
+      el.appendChild(dot);
+    }
 
     const label = D.createElement('span');
     label.className = 'ag-pt-label';
     label.textContent = tab.title;
     el.appendChild(label);
 
+    if (isEffTab && Number(tab.totalCount || 0) > 0) {
+      const countBadge = D.createElement('span');
+      countBadge.className = 'ag-pt-eff-count';
+      countBadge.textContent = `(${Number(tab.activeCount ?? tab.totalCount)})`;
+      el.appendChild(countBadge);
+    }
+
     const closeBtn = D.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'ag-pt-close';
     closeBtn.setAttribute('data-ag-owned', '1');
-    closeBtn.setAttribute('aria-label', `Unpin ${tab.title}`);
-    closeBtn.setAttribute('title', 'Unpin tab');
+    closeBtn.setAttribute('aria-label', isEffTab ? 'Close Usage efficiency tab' : `Unpin ${tab.title}`);
+    closeBtn.setAttribute('title', isEffTab ? 'Close tab' : 'Unpin tab');
     const closeSvg = makeSvgIcon('close');
     if (closeSvg) closeBtn.appendChild(closeSvg);
     else closeBtn.textContent = '×';
+
+    const closeThisTab = () => {
+      if (isEffTab) getEffCompareBridge()?.closeTab?.();
+      else unpinTab(tab.id);
+    };
 
     closeBtn.addEventListener('mousedown', (ev) => {
       ev.stopPropagation();
@@ -702,7 +751,7 @@
     closeBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      unpinTab(tab.id);
+      closeThisTab();
     });
     el.appendChild(closeBtn);
 
@@ -713,18 +762,20 @@
       if (ev.button === 1) {
         ev.preventDefault();
         ev.stopPropagation();
-        unpinTab(tab.id);
+        closeThisTab();
       }
     });
     el.addEventListener('click', (ev) => {
       if (ev.button !== 0) return;
       if (ev.target && ev.target.closest?.('.ag-pt-close')) return;
-      navigateToConversation(tab.id);
+      if (isEffTab) getEffCompareBridge()?.activateTab?.();
+      else navigateToConversation(tab.id);
     });
     el.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
-        navigateToConversation(tab.id);
+        if (isEffTab) getEffCompareBridge()?.activateTab?.();
+        else navigateToConversation(tab.id);
       } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
         const tabsNow = bar.querySelectorAll('.ag-pt-tab');
         if (!tabsNow.length) return;
@@ -734,50 +785,52 @@
       }
     });
 
-    el.addEventListener('dragstart', (ev) => {
-      dragFromId = tab.id;
-      el.setAttribute('data-dragging', '1');
-      if (ev.dataTransfer) {
-        try {
-          ev.dataTransfer.effectAllowed = 'move';
-          ev.dataTransfer.setData('text/plain', tab.id);
-        } catch {}
-      }
-    });
-    el.addEventListener('dragover', (ev) => {
-      if (!dragFromId || dragFromId === tab.id) return;
-      ev.preventDefault();
-      if (ev.dataTransfer) {
-        try { ev.dataTransfer.dropEffect = 'move'; } catch {}
-      }
-      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-      const side = rect && ev.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
-      clearDragMarks(bar);
-      el.setAttribute('data-drag-over', side);
-    });
-    el.addEventListener('dragleave', () => {
-      el.removeAttribute('data-drag-over');
-    });
-    el.addEventListener('drop', (ev) => {
-      ev.preventDefault();
-      const side = el.getAttribute('data-drag-over') || 'before';
-      clearDragMarks(bar);
-      const fromId = dragFromId;
-      dragFromId = '';
-      if (!fromId || fromId === tab.id) return;
-      const cur = readTabs();
-      const fromIdx = cur.findIndex((t) => t.id === fromId);
-      const targetIdx = cur.findIndex((t) => t.id === tab.id);
-      if (fromIdx < 0 || targetIdx < 0) return;
-      let toIdx = side === 'after' ? targetIdx + 1 : targetIdx;
-      if (fromIdx < toIdx) toIdx -= 1;
-      reorderTab(fromIdx, toIdx);
-    });
-    el.addEventListener('dragend', () => {
-      dragFromId = '';
-      el.removeAttribute('data-dragging');
-      clearDragMarks(bar);
-    });
+    if (!isEffTab) {
+      el.addEventListener('dragstart', (ev) => {
+        dragFromId = tab.id;
+        el.setAttribute('data-dragging', '1');
+        if (ev.dataTransfer) {
+          try {
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', tab.id);
+          } catch {}
+        }
+      });
+      el.addEventListener('dragover', (ev) => {
+        if (!dragFromId || dragFromId === tab.id) return;
+        ev.preventDefault();
+        if (ev.dataTransfer) {
+          try { ev.dataTransfer.dropEffect = 'move'; } catch {}
+        }
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        const side = rect && ev.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
+        clearDragMarks(bar);
+        el.setAttribute('data-drag-over', side);
+      });
+      el.addEventListener('dragleave', () => {
+        el.removeAttribute('data-drag-over');
+      });
+      el.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        const side = el.getAttribute('data-drag-over') || 'before';
+        clearDragMarks(bar);
+        const fromId = dragFromId;
+        dragFromId = '';
+        if (!fromId || fromId === tab.id) return;
+        const cur = readTabs();
+        const fromIdx = cur.findIndex((t) => t.id === fromId);
+        const targetIdx = cur.findIndex((t) => t.id === tab.id);
+        if (fromIdx < 0 || targetIdx < 0) return;
+        let toIdx = side === 'after' ? targetIdx + 1 : targetIdx;
+        if (fromIdx < toIdx) toIdx -= 1;
+        reorderTab(fromIdx, toIdx);
+      });
+      el.addEventListener('dragend', () => {
+        dragFromId = '';
+        el.removeAttribute('data-dragging');
+        clearDragMarks(bar);
+      });
+    }
 
     return el;
   };
@@ -891,7 +944,23 @@
     const { bar, tb } = ensureBarMounted();
     if (!bar) return;
 
-    const isEmpty = tabs.length === 0;
+    const effState = getEffCompareBridge()?.getTabState?.() || { open: false, active: false, activeCount: 0, totalCount: 0 };
+    const displayTabs = effState.open
+      ? [
+          ...tabs,
+          {
+            id: EFF_TAB_ID,
+            kind: 'efficiency',
+            title: 'Usage efficiency',
+            project: '',
+            activeCount: effState.activeCount,
+            totalCount: effState.totalCount,
+          },
+        ]
+      : tabs;
+    const effectiveActiveId = effState.open && effState.active ? EFF_TAB_ID : activeId;
+
+    const isEmpty = displayTabs.length === 0;
     bar.setAttribute('data-empty', isEmpty ? '1' : '0');
 
     if (D && typeof D.querySelectorAll === 'function') {
@@ -919,21 +988,24 @@
     updateLeftControlsInset(bar);
 
     const statusMap = computeTabStatuses(tabs, activeId);
-    const activeTabIndex = tabs.findIndex((t) => t.id === activeId);
+    const activeTabIndex = displayTabs.findIndex((t) => t.id === effectiveActiveId);
 
     while (track.firstChild) track.removeChild(track.firstChild);
-    for (let i = 0; i < tabs.length; i += 1) {
-      track.appendChild(createTabElement(tabs[i], i, tabs.length, activeId, statusMap, bar));
+    for (let i = 0; i < displayTabs.length; i += 1) {
+      track.appendChild(createTabElement(displayTabs[i], i, displayTabs.length, effectiveActiveId, statusMap, bar));
     }
 
-    if (activeTabIndex >= 0 && lastActiveId !== activeId) {
+    if (activeTabIndex >= 0 && lastActiveId !== effectiveActiveId) {
       const activeNode = track.children[activeTabIndex];
       try { activeNode?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
     }
-    lastActiveId = activeId;
+    lastActiveId = effectiveActiveId;
 
     while (actions.firstChild) actions.removeChild(actions.firstChild);
-    const showPinCurrent = Boolean(activeId) && !tabs.some((t) => t.id === activeId);
+    const showPinCurrent =
+      Boolean(activeId) &&
+      !(effState.open && effState.active) &&
+      !tabs.some((t) => t.id === activeId);
     if (showPinCurrent) {
       const pinBtn = D.createElement('button');
       pinBtn.type = 'button';
@@ -1024,6 +1096,11 @@
     scheduleRender(true);
   };
 
+  const onCompareEvent = () => {
+    if (!enabled || destroyed) return;
+    renderNow();
+  };
+
   const onDocClick = (ev) => {
     if (!enabled || destroyed) return;
     const t = ev?.target;
@@ -1103,6 +1180,7 @@
       W.addEventListener('keydown', onKeyDown, true);
       W.addEventListener('storage', onStorage);
       W.addEventListener('popstate', onRouteEvent);
+      W.addEventListener(COMPARE_EVENT, onCompareEvent);
       W.addEventListener('resize', onResize, { passive: true });
       D.addEventListener?.('click', onDocClick, true);
     }
@@ -1111,7 +1189,8 @@
       statusTimer = setInterval(() => {
         if (!enabled || destroyed || D.hidden) return;
         const tabs = readTabs();
-        if (!tabs.length && String(locOf()?.href || '') === lastUrl) return;
+        const effOpen = Boolean(getEffCompareBridge()?.getTabState?.()?.open);
+        if (!tabs.length && !effOpen && String(locOf()?.href || '') === lastUrl) return;
         renderNow();
       }, 2000);
     }
@@ -1148,6 +1227,7 @@
       W.removeEventListener('keydown', onKeyDown, true);
       W.removeEventListener('storage', onStorage);
       W.removeEventListener('popstate', onRouteEvent);
+      W.removeEventListener(COMPARE_EVENT, onCompareEvent);
       W.removeEventListener('resize', onResize);
       D?.removeEventListener?.('click', onDocClick, true);
       listenersBound = false;

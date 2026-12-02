@@ -36,6 +36,7 @@ const CHANNEL1_JS_PARTS = Object.freeze([
   'stream-choreography.js',
   'prism-rim-canvas.js',
   'host-workbench-enhancer.js',
+  'efficiency-compare-bridge.js',
   'pinned-tabs.js',
   'ui-runtime.js',
 ]);

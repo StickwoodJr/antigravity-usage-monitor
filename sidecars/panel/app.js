@@ -790,6 +790,7 @@ function mapSettingsToPrismRuntimeConfig(settings) {
     sidebar: sidebarRestyle ? 'on' : 'off',
     sidebarCompact: normalizePrismBoolFalse(s.prismSidebarCompact),
     sidebarNavFold: normalizePrismOnOff(s.prismSidebarNavFold, 'off'),
+    pinnedTabs: normalizePrismOnOff(s.prismPinnedTabs, 'on'),
     placeholderStyle: normalizeEnumValue(s.prismPlaceholderStyle, ['studio', 'host'], 'studio'),
     promptStyle: normalizeEnumValue(s.prismPlaceholderStyle, ['studio', 'host'], 'studio'),
     logoInk: normalizeEnumValue(s.prismLogoInk, ['accent', 'mono', 'native'], 'accent'),
@@ -852,6 +853,7 @@ function mapPrismPatchToSettingsPatch(prismPatch) {
   }
   if ('sidebarCompact' in prismPatch) out.prismSidebarCompact = normalizePrismBoolFalse(prismPatch.sidebarCompact);
   if ('sidebarNavFold' in prismPatch) out.prismSidebarNavFold = normalizePrismOnOff(prismPatch.sidebarNavFold, 'off');
+  if ('pinnedTabs' in prismPatch) out.prismPinnedTabs = normalizePrismOnOff(prismPatch.pinnedTabs, 'on');
   if ('placeholderStyle' in prismPatch || 'promptStyle' in prismPatch) {
     const raw = 'placeholderStyle' in prismPatch ? prismPatch.placeholderStyle : prismPatch.promptStyle;
     out.prismPlaceholderStyle = normalizeEnumValue(raw, ['studio', 'host'], 'studio');
@@ -1164,7 +1166,7 @@ return { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyC
 })();
 
 // --- shared/window-bridge-protocol.mjs ---
-const { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge } = (() => {
+const { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, EFFICIENCY_COMPARE_EVENT, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge } = (() => {
 const WINDOW_BRIDGE_KEY = '__AGUsageMonitorBridge';
 const WINDOW_BRIDGE_ROUTE_KEY = 'hostRouteCascadeId';
 const WINDOW_BRIDGE_ENDPOINT_KEY = 'endpointId';
@@ -1172,9 +1174,10 @@ const WINDOW_BRIDGE_ENDPOINT_HEADER = 'X-Usage-Monitor-Endpoint';
 const LOCAL_ENDPOINT_ID = 'local';
 const WINDOW_OVERLAY_KEY = '__AGUsageMonitorOverlay';
 const CONTEXT_WINDOWS_GLOBAL_KEY = '__AGUsageMonitorContextWindows';
+const EFFICIENCY_COMPARE_EVENT = 'ag-usage:efficiency-compare-change';
 
 const PERF_TELEMETRY_MSG_TYPES = Object.freeze({
-  push: 'ag-usage-monitor:perf-telemetry-push',
+  push: 'ag-usage:perf-telemetry-push'.replace('ag-usage:', 'ag-usage-monitor:'),
   ack: 'ag-usage-monitor:perf-telemetry-ack',
 });
 
@@ -1186,6 +1189,9 @@ const WINDOW_OVERLAY_METHODS = Object.freeze({
   applyMountMode: 'applyMountMode',
   syncHostRoute: 'syncHostRoute',
   deliverRpc: 'deliverRpc',
+  openEfficiencyComparison: 'openEfficiencyComparison',
+  closeEfficiencyComparison: 'closeEfficiencyComparison',
+  getEfficiencyCompareState: 'getEfficiencyCompareState',
   dispose: 'dispose',
 });
 
@@ -1259,7 +1265,7 @@ const BRIDGE_API_PATHS = Object.freeze(BRIDGE_API_ROUTE_DEFS.map((r) => r.path))
 function readInjectedWindowBridge() {
   return typeof window === 'undefined' ? undefined : window[WINDOW_BRIDGE_KEY];
 }
-return { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge };
+return { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, EFFICIENCY_COMPARE_EVENT, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge };
 })();
 
 // --- src/icons/svgRegistry.js ---
@@ -1272,6 +1278,10 @@ const { SVG_ICON_DEFS } = (() => {
 const SVG_ICON_DEFS = Object.freeze({
   pulse: [
     { tag: 'path', attrs: { d: 'M1.5 8h2.5l2.2-5.5 3.6 11 2.2-5.5h2.5' } },
+  ],
+  'trend-line': [
+    { tag: 'path', attrs: { d: 'M2 11.5l3.8-4.2 3 2.5 5.2-5.3' } },
+    { tag: 'path', attrs: { d: 'M10.8 4.5H14v3.2' } },
   ],
   bolt: [
     { tag: 'path', attrs: { d: 'M9.2 1.5L3.5 9h4.2l-.9 5.5L12.5 7H8.3l.9-5.5z' } },
@@ -1933,6 +1943,37 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'eff.stratPerTurnUsd': '{cost} / turn',
   'eff.stratFootMeta': '{turns} turns · Cache {cache}% · Avg Ctx {ctx} · Err {err}%',
   'eff.stratFootMetaNoCtx': '{turns} turns · Cache {cache}% · Err {err}%',
+  'eff.compareTabTitle': 'Usage efficiency',
+  'eff.compareSubtitle':
+    'Per-conversation efficiency across 5h quota turns, calibrated against your 30-day rolling baseline',
+  'eff.compareSubtitleShort': 'Compare 5h quota turns across conversations',
+  'eff.compareAxisAria': 'Select X-axis alignment',
+  'eff.compareAlignTurn': 'By turn',
+  'eff.compareAlignTimeline': 'Timeline',
+  'eff.compareStripLabel': 'Compared ({active} of {total} active)',
+  'eff.compareAddPlaceholder': 'Add conversation...',
+  'eff.compareClearAll': 'Clear all',
+  'eff.compareBackToChat': 'Back to chat',
+  'eff.compareEmptyTitle': 'No conversations selected for efficiency comparison',
+  'eff.compareEmptyDesc':
+    'Open the three-dots menu on any conversation in the left sidebar and click Usage efficiency, or pick a conversation from Add conversation above.',
+  'eff.compareAllHiddenTitle': 'All selected conversations are toggled off',
+  'eff.compareAllHiddenDesc': 'Turn on one or more conversation switches above to plot them on the graph.',
+  'eff.compareToggleAria': 'Toggle {title}',
+  'eff.compareRemoveAria': 'Remove {title} from comparison',
+  'eff.compareBreakdownTitle': 'Breakdown by conversation',
+  'eff.compareMetaTurnsQuota': '{turns} turns · {pct}% 5h',
+  'eff.compareMetricStrategy': 'Dominant strategy',
+  'eff.compareMetricBurn': '5h quota burn',
+  'eff.compareMetricAvgCtx': 'Avg context',
+  'eff.compareMetricCacheHit': 'Cache hit rate',
+  'eff.compareMetricTopWaste': 'Primary waste driver',
+  'eff.compareNoWaste': 'None detected',
+  'eff.compareTurnTooltipLabel': 'Turn {turn} · {time} (+{min}m)',
+  'eff.compareWasteEvent': 'Waste event: {cause}',
+  'eff.compareBaseline': '30d median · 50',
+  'eff.compareOpenRowAria': 'Compare {title} in Usage efficiency',
+  'eff.compareActionBtn': 'Efficiency',
   'cons.workspaceUnbound': 'Unbound Workspace',
   'cons.workspaceSessions': '{count} sessions',
   'cons.workspaceJumpTip': 'Click to inspect latest session in this project',
@@ -2975,6 +3016,37 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'eff.stratPerTurnUsd': '{cost} / turn',
   'eff.stratFootMeta': '{turns} turns · Cache {cache}% · Avg Ctx {ctx} · Err {err}%',
   'eff.stratFootMetaNoCtx': '{turns} turns · Cache {cache}% · Err {err}%',
+  'eff.compareTabTitle': 'Usage efficiency',
+  'eff.compareSubtitle':
+    'Per-conversation efficiency across 5h quota turns, calibrated against your 30-day rolling baseline',
+  'eff.compareSubtitleShort': 'Compare 5h quota turns across conversations',
+  'eff.compareAxisAria': 'Select X-axis alignment',
+  'eff.compareAlignTurn': 'By turn',
+  'eff.compareAlignTimeline': 'Timeline',
+  'eff.compareStripLabel': 'Compared ({active} of {total} active)',
+  'eff.compareAddPlaceholder': 'Add conversation...',
+  'eff.compareClearAll': 'Clear all',
+  'eff.compareBackToChat': 'Back to chat',
+  'eff.compareEmptyTitle': 'No conversations selected for efficiency comparison',
+  'eff.compareEmptyDesc':
+    'Open the three-dots menu on any conversation in the left sidebar and click Usage efficiency, or pick a conversation from Add conversation above.',
+  'eff.compareAllHiddenTitle': 'All selected conversations are toggled off',
+  'eff.compareAllHiddenDesc': 'Turn on one or more conversation switches above to plot them on the graph.',
+  'eff.compareToggleAria': 'Toggle {title}',
+  'eff.compareRemoveAria': 'Remove {title} from comparison',
+  'eff.compareBreakdownTitle': 'Breakdown by conversation',
+  'eff.compareMetaTurnsQuota': '{turns} turns · {pct}% 5h',
+  'eff.compareMetricStrategy': 'Dominant strategy',
+  'eff.compareMetricBurn': '5h quota burn',
+  'eff.compareMetricAvgCtx': 'Avg context',
+  'eff.compareMetricCacheHit': 'Cache hit rate',
+  'eff.compareMetricTopWaste': 'Primary waste driver',
+  'eff.compareNoWaste': 'None detected',
+  'eff.compareTurnTooltipLabel': 'Turn {turn} · {time} (+{min}m)',
+  'eff.compareWasteEvent': 'Waste event: {cause}',
+  'eff.compareBaseline': '30d median · 50',
+  'eff.compareOpenRowAria': 'Compare {title} in Usage efficiency',
+  'eff.compareActionBtn': 'Efficiency',
   'cons.workspaceUnbound': 'Unbound Workspace',
   'cons.workspaceSessions': '{count} sessions',
   'cons.workspaceJumpTip': 'Click to inspect latest session in this project',
@@ -9677,7 +9749,7 @@ return { abortSidecarApiKey, getWindowBridgeConfig, isWindowOverlayMode, deliver
 })();
 
 // --- src/store/uiStore.js ---
-const { getViewTabs, uiStore, setConsumptionTrendMode, setEfficiencyLens, setStrategyGroupBy, showUiToast, dismissUiToast, getVisibleMonitorView } = (() => {
+const { getViewTabs, EFFICIENCY_COMPARE_STORAGE_KEY, EFFICIENCY_COMPARE_PALETTE, readEfficiencyCompareItems, uiStore, setConsumptionTrendMode, setEfficiencyLens, setEfficiencyAlign, setStrategyGroupBy, addEfficiencyCompareConversation, toggleEfficiencyCompareConversation, removeEfficiencyCompareConversation, clearEfficiencyCompareConversations, setEfficiencyTabState, syncEfficiencyCompareFromStorage, showUiToast, dismissUiToast, getVisibleMonitorView } = (() => {
 /**
  * @fileoverview UI navigation and view state store.
  */
@@ -9715,6 +9787,76 @@ function writeLocalUiPref(key, value) {
 const VALID_TREND_MODES = ['usage', 'efficiency'];
 const VALID_EFF_LENSES = ['score', 'yield', 'waste'];
 const VALID_STRATEGY_GROUPS = ['model', 'thinking', 'mode', 'hygiene', 'combo'];
+const VALID_EFF_ALIGNS = ['turn', 'timeline'];
+
+const EFFICIENCY_COMPARE_STORAGE_KEY = 'ag-um:eff-compare.v1';
+const EFFICIENCY_COMPARE_PALETTE = Object.freeze([
+  '#10b981',
+  '#3b82f6',
+  '#f59e0b',
+  '#a855f7',
+  '#f43f5e',
+  '#06b6d4',
+]);
+
+function normalizeCompareId(rawId) {
+  return String(rawId || '').trim().toLowerCase();
+}
+
+function pickNextCompareColor(existingItems) {
+  const used = new Set((existingItems || []).map((item) => item?.color).filter(Boolean));
+  for (let i = 0; i < EFFICIENCY_COMPARE_PALETTE.length; i += 1) {
+    if (!used.has(EFFICIENCY_COMPARE_PALETTE[i])) return EFFICIENCY_COMPARE_PALETTE[i];
+  }
+  return EFFICIENCY_COMPARE_PALETTE[(existingItems?.length || 0) % EFFICIENCY_COMPARE_PALETTE.length];
+}
+
+function readEfficiencyCompareItems() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(EFFICIENCY_COMPARE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      const id = normalizeCompareId(item?.id || item?.cascadeId);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
+        workspaceName: String(item?.workspaceName || item?.project || '').trim(),
+        enabled: item?.enabled !== false,
+        color:
+          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+            ? item.color
+            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+      });
+      if (out.length >= 12) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeEfficiencyCompareItems(items) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        EFFICIENCY_COMPARE_STORAGE_KEY,
+        JSON.stringify({ v: 1, items })
+      );
+    }
+  } catch {
+    // 忽略沙盒或无痕模式下的 localStorage 写入失败
+  }
+}
+
+const initialCompareItems = readEfficiencyCompareItems();
 
 const uiStore = createReactiveStore({
   activeView: 'overview',
@@ -9726,7 +9868,11 @@ const uiStore = createReactiveStore({
   ctxInspectorAgentId: 'main', // 'main' | 'auto' | <subagent cascadeId>
   consumptionTrendMode: readLocalUiPref('ag_um_trend_mode', VALID_TREND_MODES, 'usage'),
   efficiencyLens: readLocalUiPref('ag_um_eff_lens', VALID_EFF_LENSES, 'score'),
+  efficiencyAlign: readLocalUiPref('ag_um_eff_align', VALID_EFF_ALIGNS, 'turn'),
   strategyGroupBy: readLocalUiPref('ag_um_strategy_group', VALID_STRATEGY_GROUPS, 'model'),
+  efficiencyCompareItems: initialCompareItems,
+  efficiencyTabOpen: initialCompareItems.length > 0,
+  efficiencyTabActive: false,
   toast: null, // { id, message, detail, actionLabel, onAction, tone, durationMs }
 });
 
@@ -9742,10 +9888,104 @@ function setEfficiencyLens(lens) {
   uiStore.setState({ efficiencyLens: next });
 }
 
+function setEfficiencyAlign(align) {
+  const next = VALID_EFF_ALIGNS.includes(align) ? align : 'turn';
+  writeLocalUiPref('ag_um_eff_align', next);
+  uiStore.setState({ efficiencyAlign: next });
+}
+
 function setStrategyGroupBy(group) {
   const next = VALID_STRATEGY_GROUPS.includes(group) ? group : 'model';
   writeLocalUiPref('ag_um_strategy_group', next);
   uiStore.setState({ strategyGroupBy: next });
+}
+
+function addEfficiencyCompareConversation(meta = {}, { activateTab = true } = {}) {
+  const id = normalizeCompareId(meta?.id || meta?.cascadeId);
+  if (!id) return uiStore.getState().efficiencyCompareItems;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextTitle = String(meta?.title || '').trim();
+  const nextWs = String(meta?.workspaceName || meta?.project || '').trim();
+  const existingIdx = cur.findIndex((item) => item.id === id);
+  let nextItems;
+  if (existingIdx >= 0) {
+    nextItems = cur.map((item, idx) =>
+      idx === existingIdx
+        ? {
+            ...item,
+            enabled: true,
+            title: nextTitle || item.title,
+            workspaceName: nextWs || item.workspaceName,
+          }
+        : item
+    );
+  } else {
+    nextItems = [
+      ...cur.slice(0, 11),
+      {
+        id,
+        title: nextTitle || `Conversation ${id.slice(0, 8)}`,
+        workspaceName: nextWs,
+        enabled: true,
+        color: pickNextCompareColor(cur),
+      },
+    ];
+  }
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({
+    efficiencyCompareItems: nextItems,
+    ...(activateTab ? { efficiencyTabOpen: true, efficiencyTabActive: true } : {}),
+  });
+  return nextItems;
+}
+
+function toggleEfficiencyCompareConversation(rawId, enabled = null) {
+  const id = normalizeCompareId(rawId);
+  if (!id) return;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextItems = cur.map((item) =>
+    item.id === id
+      ? { ...item, enabled: enabled === null ? !item.enabled : Boolean(enabled) }
+      : item
+  );
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({ efficiencyCompareItems: nextItems });
+}
+
+function removeEfficiencyCompareConversation(rawId) {
+  const id = normalizeCompareId(rawId);
+  if (!id) return;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextItems = cur.filter((item) => item.id !== id);
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({ efficiencyCompareItems: nextItems });
+}
+
+function clearEfficiencyCompareConversations() {
+  writeEfficiencyCompareItems([]);
+  uiStore.setState({ efficiencyCompareItems: [] });
+}
+
+function setEfficiencyTabState({ open = null, active = null } = {}) {
+  const patch = {};
+  if (open !== null) patch.efficiencyTabOpen = Boolean(open);
+  if (active !== null) patch.efficiencyTabActive = Boolean(active);
+  if (open === false) patch.efficiencyTabActive = false;
+  if (Object.keys(patch).length > 0) {
+    uiStore.setState(patch);
+  }
+}
+
+function syncEfficiencyCompareFromStorage() {
+  const items = readEfficiencyCompareItems();
+  uiStore.setState({ efficiencyCompareItems: items });
+  return items;
 }
 
 let toastSeq = 0;
@@ -9783,7 +10023,7 @@ function dismissUiToast(toastId = 0) {
 function getVisibleMonitorView(state = uiStore.getState()) {
   return state.monitorVisible ? state.activeView : null;
 }
-return { getViewTabs, uiStore, setConsumptionTrendMode, setEfficiencyLens, setStrategyGroupBy, showUiToast, dismissUiToast, getVisibleMonitorView };
+return { getViewTabs, EFFICIENCY_COMPARE_STORAGE_KEY, EFFICIENCY_COMPARE_PALETTE, readEfficiencyCompareItems, uiStore, setConsumptionTrendMode, setEfficiencyLens, setEfficiencyAlign, setStrategyGroupBy, addEfficiencyCompareConversation, toggleEfficiencyCompareConversation, removeEfficiencyCompareConversation, clearEfficiencyCompareConversations, setEfficiencyTabState, syncEfficiencyCompareFromStorage, showUiToast, dismissUiToast, getVisibleMonitorView };
 })();
 
 // --- src/core/fileExportClient.js ---
@@ -10059,7 +10299,7 @@ return { revealExportedFile, exportTextFileWithFeedback, exportBinaryFileWithFee
 })();
 
 // --- src/store/telemetryStore.js ---
-const { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform } = (() => {
+const { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, fetchConversationEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform } = (() => {
 /**
  * @fileoverview Reactive telemetry store with async non-overlapping poll scheduler
  * and granular slice updates.
@@ -10155,6 +10395,10 @@ const telemetryStore = createReactiveStore({
   efficiencyLoading: false,
   efficiencyError: '',
   efficiencyRangeKey: '',
+  efficiencyCompareData: null,
+  efficiencyCompareLoading: false,
+  efficiencyCompareError: '',
+  efficiencyCompareKey: '',
 });
 
 let pollTimer = null;
@@ -10202,12 +10446,15 @@ function makeConsumptionRangeCacheKey(range, customStartMs = 0, customEndMs = 0)
 }
 
 const efficiencyRangeCache = new Map();
+const efficiencyCompareCache = new Map();
 const inFlightEfficiencyRequests = new Map();
 const EFFICIENCY_CLIENT_TTL_MS = 20_000;
 let efficiencyReqSeq = 0;
+let efficiencyCompareReqSeq = 0;
 
 function clearEfficiencyCache() {
   efficiencyRangeCache.clear();
+  efficiencyCompareCache.clear();
   inFlightEfficiencyRequests.clear();
 }
 
@@ -12151,6 +12398,46 @@ async function fetchQuotaReservationLog() {
   }
 }
 
+async function fetchEfficiencyPayloadWithFallback(params, postPayload, isValidPayload) {
+  const queryStr = params.toString();
+  try {
+    const direct = await callSidecarApi(`/api/efficiency?${queryStr}`, {
+      method: 'GET',
+    });
+    if (isValidPayload(direct)) {
+      return direct;
+    }
+  } catch {
+    // Hot-reloaded worker under an older main.mjs process returns 404 for newly added routes;
+    // transparently fall back to /api/telemetry?scope=efficiency (already registered in main.mjs).
+  }
+
+  const telParams = new URLSearchParams(params);
+  telParams.set('scope', 'efficiency');
+  try {
+    const viaTel = await callSidecarApi(`/api/telemetry?${telParams.toString()}`, {
+      method: 'GET',
+    });
+    if (isValidPayload(viaTel)) {
+      return viaTel;
+    }
+  } catch {
+    // Fall through to POST /api/settings bridge fallback
+  }
+
+  const viaSettings = await callSidecarApi('/api/settings', {
+    method: 'POST',
+    body: {
+      __efficiencyAction: 'get',
+      payload: postPayload,
+    },
+  });
+  if (isValidPayload(viaSettings)) {
+    return viaSettings;
+  }
+  throw new Error('Efficiency endpoint unavailable (restart plugin to register /api/efficiency)');
+}
+
 /**
  * 懒加载拉取配额效率与策略对比数据（`GET /api/efficiency`）。
  * 仅在用户切换到 Efficiency 曲线或 Strategies 拆解子页时调用，零主轮询开销。
@@ -12218,58 +12505,18 @@ async function fetchEfficiency({
   }
   if (force) params.set('force', '1');
 
-  const queryStr = params.toString();
   const isValidEfficiencyPayload = (p) =>
     Boolean(p && typeof p === 'object' && p.summary && Array.isArray(p.trend) && p.cohorts);
 
-  const requestViaFallback = async () => {
-    const telParams = new URLSearchParams(params);
-    telParams.set('scope', 'efficiency');
-    try {
-      const viaTel = await callSidecarApi(`/api/telemetry?${telParams.toString()}`, {
-        method: 'GET',
-      });
-      if (isValidEfficiencyPayload(viaTel)) {
-        return viaTel;
-      }
-    } catch {
-      // Fall through to POST /api/settings bridge fallback
-    }
-    const viaSettings = await callSidecarApi('/api/settings', {
-      method: 'POST',
-      body: {
-        __efficiencyAction: 'get',
-        payload: {
-          range: resolvedRange,
-          ...(resolvedRange === 'custom'
-            ? { customStartMs: resolvedStartMs, customEndMs: resolvedEndMs }
-            : {}),
-          ...(force ? { force: true } : {}),
-        },
-      },
-    });
-    if (isValidEfficiencyPayload(viaSettings)) {
-      return viaSettings;
-    }
-    throw new Error('Efficiency endpoint unavailable (restart plugin to register /api/efficiency)');
+  const postPayload = {
+    range: resolvedRange,
+    ...(resolvedRange === 'custom'
+      ? { customStartMs: resolvedStartMs, customEndMs: resolvedEndMs }
+      : {}),
+    ...(force ? { force: true } : {}),
   };
 
-  const runFetch = async () => {
-    try {
-      const direct = await callSidecarApi(`/api/efficiency?${queryStr}`, {
-        method: 'GET',
-      });
-      if (isValidEfficiencyPayload(direct)) {
-        return direct;
-      }
-    } catch {
-      // Hot-reloaded worker under an older main.mjs process returns 404 for newly added routes;
-      // transparently fall back to /api/telemetry?scope=efficiency (already registered in main.mjs).
-    }
-    return requestViaFallback();
-  };
-
-  const task = runFetch()
+  const task = fetchEfficiencyPayloadWithFallback(params, postPayload, isValidEfficiencyPayload)
     .then((payload) => {
       if (payload && typeof payload === 'object') {
         if (efficiencyRangeCache.size >= 12) {
@@ -12292,6 +12539,123 @@ async function fetchEfficiency({
         telemetryStore.setState({
           efficiencyLoading: false,
           efficiencyError: String(err?.message || 'Failed to load efficiency'),
+        });
+      }
+      return null;
+    })
+    .finally(() => {
+      inFlightEfficiencyRequests.delete(cacheKey);
+    });
+
+  inFlightEfficiencyRequests.set(cacheKey, task);
+  return task;
+}
+
+/**
+ * 懒加载拉取指定对话集合的逐回合配额效率对比数据（`GET /api/efficiency?conversationIds=...`）。
+ */
+async function fetchConversationEfficiency({
+  conversationIds = [],
+  force = false,
+} = {}) {
+  const seen = new Set();
+  const normIds = [];
+  const rawList = Array.isArray(conversationIds)
+    ? conversationIds
+    : String(conversationIds || '').split(',');
+  for (let i = 0; i < rawList.length; i += 1) {
+    const clean = String(rawList[i] || '').trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    normIds.push(clean);
+    if (normIds.length >= 12) break;
+  }
+
+  const st = telemetryStore.getState();
+  const usageRev = String(
+    st.telemetry?.usageRevision ?? st.telemetry?.consumption?.revision ?? ''
+  );
+  const compareKey = normIds.join(',');
+  const cacheKey = `cmp::${compareKey}::${usageRev}`;
+
+  const now = Date.now();
+  if (!force) {
+    const cached = efficiencyCompareCache.get(cacheKey);
+    if (cached && now - cached.ts < EFFICIENCY_CLIENT_TTL_MS) {
+      if (
+        st.efficiencyCompareData !== cached.data ||
+        st.efficiencyCompareKey !== compareKey ||
+        st.efficiencyCompareLoading
+      ) {
+        telemetryStore.setState({
+          efficiencyCompareData: cached.data,
+          efficiencyCompareLoading: false,
+          efficiencyCompareError: '',
+          efficiencyCompareKey: compareKey,
+        });
+      }
+      return cached.data;
+    }
+  }
+
+  if (inFlightEfficiencyRequests.has(cacheKey)) {
+    return inFlightEfficiencyRequests.get(cacheKey);
+  }
+
+  const seq = ++efficiencyCompareReqSeq;
+  telemetryStore.setState({
+    efficiencyCompareLoading: true,
+    efficiencyCompareError: '',
+    efficiencyCompareKey: compareKey,
+  });
+
+  const params = new URLSearchParams({
+    range: 'all',
+    includeCatalog: '1',
+  });
+  if (normIds.length > 0) {
+    params.set('conversationIds', compareKey);
+  }
+  if (force) params.set('force', '1');
+
+  const isValidComparePayload = (p) =>
+    Boolean(
+      p &&
+        typeof p === 'object' &&
+        p.summary &&
+        (normIds.length === 0 || Array.isArray(p.series))
+    );
+
+  const postPayload = {
+    range: 'all',
+    includeCatalog: true,
+    ...(normIds.length > 0 ? { conversationIds: normIds } : {}),
+    ...(force ? { force: true } : {}),
+  };
+
+  const task = fetchEfficiencyPayloadWithFallback(params, postPayload, isValidComparePayload)
+    .then((payload) => {
+      if (payload && typeof payload === 'object') {
+        if (efficiencyCompareCache.size >= 16) {
+          efficiencyCompareCache.delete(efficiencyCompareCache.keys().next().value);
+        }
+        efficiencyCompareCache.set(cacheKey, { ts: Date.now(), data: payload });
+      }
+      if (seq === efficiencyCompareReqSeq) {
+        telemetryStore.setState({
+          efficiencyCompareData: payload || null,
+          efficiencyCompareLoading: false,
+          efficiencyCompareError: '',
+          efficiencyCompareKey: compareKey,
+        });
+      }
+      return payload;
+    })
+    .catch((err) => {
+      if (seq === efficiencyCompareReqSeq) {
+        telemetryStore.setState({
+          efficiencyCompareLoading: false,
+          efficiencyCompareError: String(err?.message || 'Failed to load conversation efficiency'),
         });
       }
       return null;
@@ -12580,7 +12944,7 @@ function isMacHostPlatform(telemetry) {
   }
   return false;
 }
-return { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform };
+return { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, fetchConversationEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform };
 })();
 
 // --- src/components/ui/TopLongPillNav.js ---
@@ -16107,7 +16471,7 @@ return { HEATMAP_DAYS_THRESHOLD, createTrendAreaChart };
 })();
 
 // --- src/components/charts/EfficiencyLineChart.js ---
-const { createEfficiencyLineChart } = (() => {
+const { buildEffSmoothSplinePath, readEffSlotLensValue, resolveEffWasteCauseLabel, resolveEffScoreToneClass, formatEffQuotaBurnShort, createEfficiencyLineChart } = (() => {
 /**
  * @fileoverview 单线配额效率趋势图组件 (EfficiencyLineChart).
  *
@@ -16816,7 +17180,617 @@ function createEfficiencyLineChart({ onSelectSlot = null } = {}) {
 
   return { el: chartWrap, update, destroy };
 }
-return { createEfficiencyLineChart };
+return { buildEffSmoothSplinePath, readEffSlotLensValue, resolveEffWasteCauseLabel, resolveEffScoreToneClass, formatEffQuotaBurnShort, createEfficiencyLineChart };
+})();
+
+// --- src/components/charts/MultiEfficiencyChart.js ---
+const { createMultiEfficiencyChart } = (() => {
+/**
+ * @fileoverview 多对话配额效率对比折线图组件 (MultiEfficiencyChart).
+ *
+ * 在同一 SVG 坐标系内叠加渲染 1–12 条对话的逐回合配额效率曲线：
+ * - 支持 `score` (0–100)、`yield` (turns / 1% 5h)、`waste` (浪费占比 %) 3 种镜头；
+ * - 支持 `turn` (按 Turn 1..N 对齐) 与 `timeline` (按相对分钟偏移对齐，>25m 闲置使用虚线桥接) 2 种 X 轴；
+ * - 支持多序列悬停联动十字准星与单条曲线 solo 高亮。
+ */
+
+
+let multiEffChartUid = 0;
+
+function formatMultiLensValue(val, lens) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '--';
+  const n = Number(val);
+  if (lens === 'yield') return n >= 10 ? n.toFixed(1) : n.toFixed(2);
+  if (lens === 'waste') return `${n.toFixed(1)}%`;
+  return String(Math.round(n));
+}
+
+function formatShortContext(tokens) {
+  const n = Number(tokens || 0);
+  if (!(n > 0)) return '--';
+  if (n >= 1000) return `${Math.round(n / 1000)}K`;
+  return formatTokensPrecise(n);
+}
+
+/**
+ * 构建多对话配额效率对比图实例。
+ */
+function createMultiEfficiencyChart() {
+  const DEFAULT_VIEW_W = 680;
+  const VIEW_H = 264;
+  const PAD_TOP = 18;
+  const PAD_RIGHT = 18;
+  const PAD_BOTTOM = 30;
+  const PAD_LEFT = 42;
+
+  multiEffChartUid += 1;
+  const uid = `ag-meff-${multiEffChartUid}`;
+
+  let viewW = DEFAULT_VIEW_W;
+  let lastState = null;
+  let hoveredSeriesId = '';
+  let activeXAnchor = null;
+
+  const svgEl = document.createElementNS(SVG_NS, 'svg');
+  patchAttr(svgEl, 'class', 'eff-line-svg eff-multi-svg');
+  patchAttr(svgEl, 'viewBox', `0 0 ${viewW} ${VIEW_H}`);
+  patchAttr(svgEl, 'preserveAspectRatio', 'xMidYMid meet');
+
+  const defsEl = document.createElementNS(SVG_NS, 'defs');
+  const gridGroup = document.createElementNS(SVG_NS, 'g');
+  const seriesRootGroup = document.createElementNS(SVG_NS, 'g');
+  const axisGroup = document.createElementNS(SVG_NS, 'g');
+  const cursorLine = document.createElementNS(SVG_NS, 'line');
+  patchAttr(cursorLine, 'class', 'eff-cursor-line');
+  patchAttr(cursorLine, 'visibility', 'hidden');
+  const dotsOverlayGroup = document.createElementNS(SVG_NS, 'g');
+  const hitRect = document.createElementNS(SVG_NS, 'rect');
+  patchAttr(hitRect, 'fill', 'transparent');
+  patchAttr(hitRect, 'class', 'eff-multi-hit');
+
+  svgEl.appendChild(defsEl);
+  svgEl.appendChild(gridGroup);
+  svgEl.appendChild(seriesRootGroup);
+  svgEl.appendChild(axisGroup);
+  svgEl.appendChild(cursorLine);
+  svgEl.appendChild(dotsOverlayGroup);
+  svgEl.appendChild(hitRect);
+
+  const tooltipHeaderEl = h('div', { className: 'eff-multi-tip-head text-mono' });
+  const tooltipListEl = h('div', { className: 'eff-multi-tip-list' });
+  const tooltipEl = h('div', { className: 'eff-tooltip eff-multi-tooltip', hidden: true }, [
+    tooltipHeaderEl,
+    tooltipListEl,
+  ]);
+
+  const stageEl = h('div', { className: 'eff-line-stage eff-multi-stage' }, [
+    svgEl,
+    tooltipEl,
+  ]);
+
+  const seriesGroupsMap = new Map();
+  let plotState = null;
+
+  function applyHoverEmphasis() {
+    for (const [cid, groupEl] of seriesGroupsMap.entries()) {
+      const isDimmed = Boolean(hoveredSeriesId) && cid !== hoveredSeriesId;
+      const isSolo = Boolean(hoveredSeriesId) && cid === hoveredSeriesId;
+      patchClasses(groupEl, { 'is-dimmed': isDimmed, 'is-solo': isSolo });
+    }
+  }
+
+  function clearChildren(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function hideHover() {
+    activeXAnchor = null;
+    patchAttr(cursorLine, 'visibility', 'hidden');
+    clearChildren(dotsOverlayGroup);
+    patchAttr(tooltipEl, 'hidden', true);
+  }
+
+  function renderAtPlotX(relSvgX, clientX = null) {
+    if (!plotState || plotState.plottedSeries.length === 0) {
+      hideHover();
+      return;
+    }
+
+    // Snap X to nearest point across plotted curves
+    let bestPt = null;
+    let bestDist = Infinity;
+    for (let sIdx = 0; sIdx < plotState.plottedSeries.length; sIdx += 1) {
+      const ps = plotState.plottedSeries[sIdx];
+      for (let pIdx = 0; pIdx < ps.points.length; pIdx += 1) {
+        const pt = ps.points[pIdx];
+        const dist = Math.abs(pt.x - relSvgX);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPt = pt;
+        }
+      }
+    }
+    if (!bestPt) {
+      hideHover();
+      return;
+    }
+
+    const snapX = bestPt.x;
+    activeXAnchor = snapX;
+
+    patchAttr(cursorLine, 'x1', snapX.toFixed(1));
+    patchAttr(cursorLine, 'x2', snapX.toFixed(1));
+    patchAttr(cursorLine, 'y1', String(PAD_TOP));
+    patchAttr(cursorLine, 'y2', String(VIEW_H - PAD_BOTTOM));
+    patchAttr(cursorLine, 'visibility', 'visible');
+
+    clearChildren(dotsOverlayGroup);
+    clearChildren(tooltipListEl);
+
+    const align = plotState.align;
+    const lens = plotState.lens;
+    const matchedRows = [];
+
+    for (let sIdx = 0; sIdx < plotState.plottedSeries.length; sIdx += 1) {
+      const ps = plotState.plottedSeries[sIdx];
+      let nearest = null;
+      let minDx = Infinity;
+      for (let pIdx = 0; pIdx < ps.points.length; pIdx += 1) {
+        const pt = ps.points[pIdx];
+        const dx = Math.abs(pt.x - snapX);
+        if (dx < minDx) {
+          minDx = dx;
+          nearest = pt;
+        }
+      }
+      if (!nearest || (align === 'turn' && minDx > plotState.plotW * 0.14)) {
+        continue;
+      }
+
+      const ring = document.createElementNS(SVG_NS, 'circle');
+      patchAttr(ring, 'cx', nearest.x.toFixed(1));
+      patchAttr(ring, 'cy', nearest.y.toFixed(1));
+      patchAttr(ring, 'r', '5.5');
+      patchAttr(ring, 'fill', ps.color);
+      patchAttr(ring, 'fill-opacity', '0.24');
+      dotsOverlayGroup.appendChild(ring);
+
+      const dot = document.createElementNS(SVG_NS, 'circle');
+      patchAttr(dot, 'cx', nearest.x.toFixed(1));
+      patchAttr(dot, 'cy', nearest.y.toFixed(1));
+      patchAttr(dot, 'r', '3.5');
+      patchAttr(dot, 'fill', ps.color);
+      patchAttr(dot, 'stroke', '#0f131a');
+      patchAttr(dot, 'stroke-width', '1.5');
+      dotsOverlayGroup.appendChild(dot);
+
+      matchedRows.push({ ps, pt: nearest });
+    }
+
+    if (matchedRows.length === 0) {
+      hideHover();
+      return;
+    }
+
+    const lead = matchedRows[0].pt.raw;
+    const headText =
+      align === 'timeline'
+        ? t('eff.compareTurnTooltipLabel', {
+            turn: lead.turn,
+            time: lead.timeLabel || '--',
+            min: lead.minuteOffset ?? 0,
+          })
+        : `Turn ${lead.turn} · ${lead.timeLabel || `+${lead.minuteOffset ?? 0}m`}`;
+    patchText(tooltipHeaderEl, headText);
+
+    for (let i = 0; i < matchedRows.length; i += 1) {
+      const { ps, pt } = matchedRows[i];
+      const raw = pt.raw;
+      const wasteLabel = raw.topWasteCause?.key
+        ? resolveEffWasteCauseLabel(raw.topWasteCause.key)
+        : '';
+
+      const row = h('div', { className: 'eff-multi-tip-item' }, [
+        h('div', { className: 'eff-multi-tip-main' }, [
+          h('span', {
+            className: 'eff-multi-tip-swatch',
+            style: `background:${ps.color};`,
+          }),
+          h('span', { className: 'eff-multi-tip-name', text: ps.title }),
+          h('strong', {
+            className: 'eff-multi-tip-val text-mono',
+            style: `color:${ps.color};`,
+            text: formatMultiLensValue(pt.value, lens),
+          }),
+        ]),
+        h('div', {
+          className: 'eff-multi-tip-sub text-mono',
+          text: `${t('eff.ctxShort')} ${formatShortContext(raw.contextTokens)} · ${t('eff.cacheShort')} ${Math.round(Number(raw.cacheHitPct || 0))}% · ${formatEffQuotaBurnShort(raw)}`,
+        }),
+        ...(wasteLabel
+          ? [
+              h('div', {
+                className: 'eff-multi-tip-waste',
+                text: t('eff.compareWasteEvent', { cause: wasteLabel }),
+              }),
+            ]
+          : []),
+      ]);
+      tooltipListEl.appendChild(row);
+    }
+
+    patchAttr(tooltipEl, 'hidden', false);
+
+    // Clamp horizontally within stage
+    const stageRect = stageEl.getBoundingClientRect ? stageEl.getBoundingClientRect() : null;
+    if (stageRect && stageRect.width > 0) {
+      const ratio = snapX / Math.max(1, viewW);
+      let px = ratio * stageRect.width + 14;
+      const tipW = Math.min(268, stageRect.width * 0.6);
+      if (px + tipW > stageRect.width - 8) {
+        px = Math.max(8, ratio * stageRect.width - tipW - 14);
+      }
+      tooltipEl.style.left = `${Math.round(px)}px`;
+      tooltipEl.style.top = '10px';
+    } else if (clientX !== null) {
+      tooltipEl.style.left = '16px';
+      tooltipEl.style.top = '10px';
+    }
+  }
+
+  function redraw() {
+    if (!lastState || typeof document === 'undefined') return;
+    const {
+      seriesList = [],
+      enabledItems = [],
+      lens = 'score',
+      align = 'turn',
+    } = lastState;
+
+    const plotW = Math.max(220, viewW - PAD_LEFT - PAD_RIGHT);
+    const plotH = Math.max(110, VIEW_H - PAD_TOP - PAD_BOTTOM);
+
+    patchAttr(svgEl, 'viewBox', `0 0 ${viewW} ${VIEW_H}`);
+    patchAttr(hitRect, 'x', String(PAD_LEFT));
+    patchAttr(hitRect, 'y', String(PAD_TOP));
+    patchAttr(hitRect, 'width', String(plotW));
+    patchAttr(hitRect, 'height', String(plotH));
+
+    clearChildren(defsEl);
+    clearChildren(gridGroup);
+    clearChildren(seriesRootGroup);
+    clearChildren(axisGroup);
+    seriesGroupsMap.clear();
+    hideHover();
+
+    const seriesById = new Map();
+    for (let i = 0; i < seriesList.length; i += 1) {
+      const s = seriesList[i];
+      if (s?.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
+    }
+
+    const activeSeries = [];
+    for (let i = 0; i < enabledItems.length; i += 1) {
+      const item = enabledItems[i];
+      if (!item?.enabled) continue;
+      const match = seriesById.get(String(item.id || '').toLowerCase());
+      if (!match || !Array.isArray(match.turns) || match.turns.length === 0) continue;
+      activeSeries.push({
+        id: item.id,
+        title: item.title || match.title || item.id,
+        color: item.color || '#10b981',
+        turns: match.turns,
+      });
+    }
+
+    // Determine domain
+    let yMin = 0;
+    let yMax = 100;
+    if (lens === 'yield') {
+      let maxY = 1.5;
+      for (const s of activeSeries) {
+        for (const tr of s.turns) {
+          const val = readEffSlotLensValue(tr, 'yield');
+          if (val !== null && val > maxY) maxY = val;
+        }
+      }
+      yMax = Math.ceil(maxY * 1.18 * 10) / 10;
+    } else if (lens === 'waste') {
+      let maxW = 24;
+      for (const s of activeSeries) {
+        for (const tr of s.turns) {
+          const val = readEffSlotLensValue(tr, 'waste');
+          if (val !== null && val > maxW) maxW = val;
+        }
+      }
+      yMax = Math.min(100, Math.ceil(maxW * 1.25));
+    }
+
+    let xMax = 1;
+    if (align === 'timeline') {
+      for (const s of activeSeries) {
+        const lastMin = Number(s.turns[s.turns.length - 1]?.minuteOffset || 0);
+        if (lastMin > xMax) xMax = lastMin;
+      }
+    } else {
+      for (const s of activeSeries) {
+        if (s.turns.length > xMax) xMax = s.turns.length;
+      }
+    }
+
+    const toY = (val) => {
+      const norm = (val - yMin) / Math.max(1e-6, yMax - yMin);
+      return PAD_TOP + plotH - Math.max(0, Math.min(1, norm)) * plotH;
+    };
+
+    const toX = (turnObj) => {
+      if (align === 'timeline') {
+        const m = Math.max(0, Number(turnObj.minuteOffset || 0));
+        return PAD_LEFT + (m / Math.max(1, xMax)) * plotW;
+      }
+      const denom = Math.max(1, xMax - 1);
+      const tIdx = Math.max(0, Number(turnObj.turn || 1) - 1);
+      return xMax <= 1 ? PAD_LEFT + plotW * 0.5 : PAD_LEFT + (tIdx / denom) * plotW;
+    };
+
+    // Gridlines + Y labels
+    const yTicks =
+      lens === 'score'
+        ? [0, 25, 50, 75, 100]
+        : [0, yMax * 0.25, yMax * 0.5, yMax * 0.75, yMax];
+
+    for (let i = 0; i < yTicks.length; i += 1) {
+      const val = yTicks[i];
+      const py = toY(val);
+      const line = document.createElementNS(SVG_NS, 'line');
+      patchAttr(line, 'x1', String(PAD_LEFT));
+      patchAttr(line, 'x2', String(PAD_LEFT + plotW));
+      patchAttr(line, 'y1', py.toFixed(1));
+      patchAttr(line, 'y2', py.toFixed(1));
+      patchAttr(line, 'class', i === 0 ? 'eff-axis-base' : 'eff-grid-line');
+      gridGroup.appendChild(line);
+
+      const lbl = document.createElementNS(SVG_NS, 'text');
+      patchAttr(lbl, 'x', String(PAD_LEFT - 7));
+      patchAttr(lbl, 'y', (py + 3.5).toFixed(1));
+      patchAttr(lbl, 'text-anchor', 'end');
+      patchAttr(lbl, 'class', 'eff-axis-label');
+      lbl.textContent =
+        lens === 'yield'
+          ? Number(val).toFixed(1)
+          : lens === 'waste'
+            ? `${Math.round(val)}%`
+            : String(Math.round(val));
+      axisGroup.appendChild(lbl);
+    }
+
+    // 30d median baseline in score lens
+    if (lens === 'score') {
+      const medY = toY(50);
+      const medLine = document.createElementNS(SVG_NS, 'line');
+      patchAttr(medLine, 'x1', String(PAD_LEFT));
+      patchAttr(medLine, 'x2', String(PAD_LEFT + plotW));
+      patchAttr(medLine, 'y1', medY.toFixed(1));
+      patchAttr(medLine, 'y2', medY.toFixed(1));
+      patchAttr(medLine, 'class', 'eff-baseline-line');
+      gridGroup.appendChild(medLine);
+
+      const medTxt = document.createElementNS(SVG_NS, 'text');
+      patchAttr(medTxt, 'x', String(PAD_LEFT + plotW - 4));
+      patchAttr(medTxt, 'y', (medY - 5).toFixed(1));
+      patchAttr(medTxt, 'text-anchor', 'end');
+      patchAttr(medTxt, 'class', 'eff-baseline-label');
+      medTxt.textContent = t('eff.compareBaseline');
+      axisGroup.appendChild(medTxt);
+    }
+
+    // X axis labels
+    const xSteps = Math.min(6, Math.max(2, align === 'timeline' ? 6 : xMax));
+    for (let i = 0; i < xSteps; i += 1) {
+      const ratio = xSteps === 1 ? 0 : i / (xSteps - 1);
+      const px = PAD_LEFT + ratio * plotW;
+      const lbl = document.createElementNS(SVG_NS, 'text');
+      patchAttr(lbl, 'x', px.toFixed(1));
+      patchAttr(lbl, 'y', String(VIEW_H - 8));
+      patchAttr(lbl, 'text-anchor', i === 0 ? 'start' : i === xSteps - 1 ? 'end' : 'middle');
+      patchAttr(lbl, 'class', 'eff-axis-label');
+      if (align === 'timeline') {
+        lbl.textContent = `+${Math.round(ratio * xMax)}m`;
+      } else {
+        const turnNum = xMax <= 1 ? 1 : Math.round(1 + ratio * (xMax - 1));
+        lbl.textContent = `T${turnNum}`;
+      }
+      axisGroup.appendChild(lbl);
+    }
+
+    const areaMaxOpacity = activeSeries.length <= 1 ? '0.2' : '0.06';
+    const plottedSeries = [];
+
+    for (let sIdx = 0; sIdx < activeSeries.length; sIdx += 1) {
+      const s = activeSeries[sIdx];
+      const gradId = `${uid}-grad-${sIdx}`;
+      const grad = document.createElementNS(SVG_NS, 'linearGradient');
+      patchAttr(grad, 'id', gradId);
+      patchAttr(grad, 'x1', '0');
+      patchAttr(grad, 'y1', '0');
+      patchAttr(grad, 'x2', '0');
+      patchAttr(grad, 'y2', '1');
+      const stop1 = document.createElementNS(SVG_NS, 'stop');
+      patchAttr(stop1, 'offset', '0%');
+      patchAttr(stop1, 'stop-color', s.color);
+      patchAttr(stop1, 'stop-opacity', areaMaxOpacity);
+      const stop2 = document.createElementNS(SVG_NS, 'stop');
+      patchAttr(stop2, 'offset', '100%');
+      patchAttr(stop2, 'stop-color', s.color);
+      patchAttr(stop2, 'stop-opacity', '0');
+      grad.appendChild(stop1);
+      grad.appendChild(stop2);
+      defsEl.appendChild(grad);
+
+      const gEl = document.createElementNS(SVG_NS, 'g');
+      patchAttr(gEl, 'class', 'series-group eff-multi-series');
+      patchAttr(gEl, 'data-cascade-id', s.id);
+
+      const pts = [];
+      for (let i = 0; i < s.turns.length; i += 1) {
+        const raw = s.turns[i];
+        const val = readEffSlotLensValue(raw, lens);
+        if (val === null) continue;
+        pts.push({
+          x: toX(raw),
+          y: toY(val),
+          value: val,
+          raw,
+        });
+      }
+
+      if (pts.length > 0) {
+        // Split contiguous runs across >25m idle gaps when timeline-aligned
+        const runs = [];
+        let currentRun = [pts[0]];
+        for (let i = 1; i < pts.length; i += 1) {
+          const prevMin = Number(pts[i - 1].raw.minuteOffset || 0);
+          const curMin = Number(pts[i].raw.minuteOffset || 0);
+          if (align === 'timeline' && curMin - prevMin > 25) {
+            runs.push(currentRun);
+            currentRun = [pts[i]];
+          } else {
+            currentRun.push(pts[i]);
+          }
+        }
+        runs.push(currentRun);
+
+        // Area under full continuous polyline for soft tint
+        const fullSpline = buildEffSmoothSplinePath(pts);
+        if (pts.length >= 2) {
+          const areaPath = document.createElementNS(SVG_NS, 'path');
+          const bottomY = (PAD_TOP + plotH).toFixed(1);
+          patchAttr(
+            areaPath,
+            'd',
+            `${fullSpline} L ${pts[pts.length - 1].x.toFixed(1)} ${bottomY} L ${pts[0].x.toFixed(1)} ${bottomY} Z`
+          );
+          patchAttr(areaPath, 'fill', `url(#${gradId})`);
+          gEl.appendChild(areaPath);
+        }
+
+        // Bridges across idle gaps
+        for (let r = 0; r < runs.length - 1; r += 1) {
+          const a = runs[r][runs[r].length - 1];
+          const b = runs[r + 1][0];
+          const bridge = document.createElementNS(SVG_NS, 'line');
+          patchAttr(bridge, 'x1', a.x.toFixed(1));
+          patchAttr(bridge, 'y1', a.y.toFixed(1));
+          patchAttr(bridge, 'x2', b.x.toFixed(1));
+          patchAttr(bridge, 'y2', b.y.toFixed(1));
+          patchAttr(bridge, 'stroke', s.color);
+          patchAttr(bridge, 'stroke-opacity', '0.4');
+          patchAttr(bridge, 'stroke-width', '1.5');
+          patchAttr(bridge, 'stroke-dasharray', '4 4');
+          gEl.appendChild(bridge);
+        }
+
+        // Active strokes
+        for (let r = 0; r < runs.length; r += 1) {
+          const runPts = runs[r];
+          if (runPts.length >= 2) {
+            const pathEl = document.createElementNS(SVG_NS, 'path');
+            patchAttr(pathEl, 'd', buildEffSmoothSplinePath(runPts));
+            patchAttr(pathEl, 'fill', 'none');
+            patchAttr(pathEl, 'stroke', s.color);
+            patchAttr(pathEl, 'stroke-width', '2.1');
+            patchAttr(pathEl, 'stroke-linecap', 'round');
+            patchAttr(pathEl, 'stroke-linejoin', 'round');
+            patchAttr(pathEl, 'class', 'eff-multi-stroke');
+            gEl.appendChild(pathEl);
+          }
+        }
+
+        // Subtle vertex markers
+        for (let p = 0; p < pts.length; p += 1) {
+          const pt = pts[p];
+          const isTerminal = p === pts.length - 1;
+          const dot = document.createElementNS(SVG_NS, 'circle');
+          patchAttr(dot, 'cx', pt.x.toFixed(1));
+          patchAttr(dot, 'cy', pt.y.toFixed(1));
+          patchAttr(dot, 'r', isTerminal ? '3.2' : '2.1');
+          patchAttr(dot, 'fill', isTerminal ? s.color : '#10141c');
+          patchAttr(dot, 'stroke', s.color);
+          patchAttr(dot, 'stroke-width', '1.5');
+          gEl.appendChild(dot);
+        }
+
+        plottedSeries.push({
+          id: s.id,
+          title: s.title,
+          color: s.color,
+          points: pts,
+        });
+      }
+
+      seriesRootGroup.appendChild(gEl);
+      seriesGroupsMap.set(s.id, gEl);
+    }
+
+    plotState = {
+      plottedSeries,
+      lens,
+      align,
+      plotW,
+      plotH,
+    };
+
+    applyHoverEmphasis();
+  }
+
+  function handlePointerMove(e) {
+    if (!plotState || plotState.plottedSeries.length === 0) return;
+    const rect = svgEl.getBoundingClientRect ? svgEl.getBoundingClientRect() : null;
+    if (!rect || !(rect.width > 0)) return;
+    const relX = ((e.clientX - rect.left) / rect.width) * viewW;
+    renderAtPlotX(relX, e.clientX);
+  }
+
+  hitRect.addEventListener('mousemove', handlePointerMove);
+  hitRect.addEventListener('mouseleave', hideHover);
+
+  let resizeObs = null;
+  if (typeof window !== 'undefined' && typeof window.ResizeObserver === 'function') {
+    resizeObs = new window.ResizeObserver((entries) => {
+      const w = entries?.[0]?.contentRect?.width;
+      if (w && w > 240) {
+        const rounded = Math.round(w);
+        if (Math.abs(rounded - viewW) >= 8) {
+          viewW = rounded;
+          redraw();
+        }
+      }
+    });
+    resizeObs.observe(stageEl);
+  }
+
+  return {
+    el: stageEl,
+    update(nextState) {
+      lastState = nextState || {};
+      hoveredSeriesId = String(lastState.hoveredId || '').trim().toLowerCase();
+      redraw();
+    },
+    setHoveredId(rawId) {
+      hoveredSeriesId = String(rawId || '').trim().toLowerCase();
+      applyHoverEmphasis();
+    },
+    destroy() {
+      hitRect.removeEventListener('mousemove', handlePointerMove);
+      hitRect.removeEventListener('mouseleave', hideHover);
+      resizeObs?.disconnect?.();
+      resizeObs = null;
+    },
+  };
+}
+return { createMultiEfficiencyChart };
 })();
 
 // --- src/components/charts/SessionStepCharts.js ---
@@ -32901,9 +33875,19 @@ const ConsumptionView = defineComponent({
       hidden: true,
       text: '',
     });
+    const effCompareOpenBtn = h('button', {
+      type: 'button',
+      className: 'eff-controls-compare-btn',
+      text: t('eff.compareActionBtn'),
+      onClick: (e) => {
+        e?.stopPropagation?.();
+        uiStore.setState({ activeView: 'efficiency' });
+      },
+    });
     const effControlsBar = h('div', { className: 'eff-controls-bar', hidden: !initialIsEffMode }, [
       effLensSwitch.el,
       effBasisPill,
+      effCompareOpenBtn,
     ]);
 
     const trendChart = createTrendAreaChart({
@@ -34093,6 +35077,26 @@ const ConsumptionView = defineComponent({
       const fallbackMetaEl = h('span', { className: 'cons-top-conv-meta', hidden: true });
       const callsLbl = h('span', { text: t('cons.footCalls') });
       const callsVal = h('strong', { className: 'text-mono' });
+      const effRowBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'cons-top-conv-eff-btn',
+          hidden: true,
+          onClick: (e) => {
+            e?.preventDefault?.();
+            e?.stopPropagation?.();
+            if (!rowState.cascadeId) return;
+            hideBreakdownPopover();
+            addEfficiencyCompareConversation(
+              { id: rowState.cascadeId, title: rowState.title || '' },
+              { activateTab: false }
+            );
+            uiStore.setState({ activeView: 'efficiency' });
+          },
+        },
+        [createSvgIcon('trend-line', { size: 12 })]
+      );
 
       const rowEl = h(
         'div',
@@ -34116,6 +35120,7 @@ const ConsumptionView = defineComponent({
           h('div', { className: 'panel-header' }, [
             titleEl,
             h('span', { className: 'cons-row-metrics' }, [
+              effRowBtn,
               pctBadge,
               totalTokEl,
               costEl,
@@ -34140,6 +35145,7 @@ const ConsumptionView = defineComponent({
           titleEl,
           titleTextEl,
           wsBadgeEl,
+          effRowBtn,
           pctBadge,
           totalTokEl,
           costEl,
@@ -34165,7 +35171,16 @@ const ConsumptionView = defineComponent({
       refs.rowState.cascadeId = String(
         isWorkspaceRow ? item.latestCascadeId || '' : item.cascadeId || ''
       );
+      refs.rowState.title = title;
       refs.rowState.canJump = item.canJump !== false && Boolean(refs.rowState.cascadeId);
+      if (refs.effRowBtn) {
+        const showEffBtn = !isWorkspaceRow && Boolean(refs.rowState.cascadeId);
+        patchAttr(refs.effRowBtn, 'hidden', !showEffBtn);
+        if (showEffBtn) {
+          patchAttr(refs.effRowBtn, 'aria-label', t('eff.compareOpenRowAria', { title }));
+          patchAttr(refs.effRowBtn, 'title', t('eff.compareOpenRowAria', { title }));
+        }
+      }
       patchClasses(refs.rowEl, {
         'is-jumpable': refs.rowState.canJump,
         'cons-workspace-row': isWorkspaceRow,
@@ -35263,6 +36278,637 @@ const ConsumptionView = defineComponent({
   },
 });
 return { ConsumptionView };
+})();
+
+// --- src/views/ConversationEfficiencyView.js ---
+const { ConversationEfficiencyView } = (() => {
+/**
+ * @fileoverview Per-Conversation Usage Efficiency Comparison View (ConversationEfficiencyView).
+ *
+ * 对比多条对话在 5h 配额维度上的逐回合效率走势与浪费归因：
+ * 1. Header：标题、说明，Metric Lens (Score / Turns per 1% 5h / Waste %) 与 X-Axis (By turn / Timeline) 切换器；
+ * 2. Compared Strip：对话切换开关、系列色点、当前镜头摘要、`Add conversation...` 下拉器与 `Clear all`；
+ * 3. MultiEfficiencyChart：多曲线三次贝塞尔对比画布与联动提示浮层；
+ * 4. Breakdown by conversation：每条活跃对话的 4 维子分、4 段浪费构成条与关键事实。
+ */
+
+
+function formatSummaryMetricByLens(summary, lens) {
+  if (!summary || !(Number(summary.calls) > 0)) return '--';
+  if (lens === 'yield') {
+    const v = Number(summary.turnsPer1Pct5h);
+    return Number.isFinite(v) ? (v >= 10 ? v.toFixed(1) : v.toFixed(2)) : '--';
+  }
+  if (lens === 'waste') {
+    const v = Number(summary.wastePct);
+    return Number.isFinite(v) ? `${v.toFixed(1)}%` : '--';
+  }
+  const v = Number(summary.score);
+  return Number.isFinite(v) ? String(Math.round(v)) : '--';
+}
+
+function resolveLensTone(summary, lens) {
+  if (!summary || !(Number(summary.calls) > 0)) return '';
+  if (lens === 'waste') {
+    const w = Number(summary.wastePct || 0);
+    if (w <= 10) return 'is-good';
+    if (w <= 22) return 'is-mid';
+    return 'is-low';
+  }
+  return resolveEffScoreToneClass(summary.score);
+}
+
+function createToggleChipRow({ onHoverChange }) {
+  const switchInput = h('input', {
+    type: 'checkbox',
+    role: 'switch',
+    className: 'eff-cmp-switch-input',
+  });
+  const switchTrack = h('span', { className: 'eff-cmp-switch-track' }, [
+    h('span', { className: 'eff-cmp-switch-thumb' }),
+  ]);
+  const dotEl = h('span', { className: 'eff-cmp-dot' });
+  const titleEl = h('span', { className: 'eff-cmp-chip-title' });
+  const wsEl = h('span', { className: 'eff-cmp-chip-ws', hidden: true });
+  const metricEl = h('strong', { className: 'eff-cmp-chip-val text-mono' });
+  const metaEl = h('span', { className: 'eff-cmp-chip-meta text-mono' });
+  const removeBtn = h('button', {
+    type: 'button',
+    className: 'eff-cmp-remove-btn',
+    text: '×',
+  });
+
+  const rowState = { id: '' };
+
+  switchInput.addEventListener('change', (e) => {
+    e.stopPropagation();
+    if (!rowState.id) return;
+    toggleEfficiencyCompareConversation(rowState.id, Boolean(switchInput.checked));
+  });
+
+  removeBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!rowState.id) return;
+    onHoverChange?.('');
+    removeEfficiencyCompareConversation(rowState.id);
+  });
+
+  const switchLbl = h('label', { className: 'eff-cmp-toggle-label' }, [
+    switchInput,
+    switchTrack,
+    dotEl,
+    h('span', { className: 'eff-cmp-chip-text' }, [titleEl, wsEl]),
+  ]);
+
+  const rowEl = h(
+    'div',
+    {
+      className: 'eff-cmp-chip-row',
+      onMouseenter: () => {
+        if (rowState.id) onHoverChange?.(rowState.id);
+      },
+      onMouseleave: () => {
+        onHoverChange?.('');
+      },
+    },
+    [
+      switchLbl,
+      h('div', { className: 'eff-cmp-chip-stats' }, [metricEl, metaEl, removeBtn]),
+    ]
+  );
+
+  return {
+    el: rowEl,
+    update(item, seriesObj, lens) {
+      rowState.id = item.id;
+      const summary = seriesObj?.summary || null;
+      const resolvedTitle = seriesObj?.title || item.title || item.id;
+      const resolvedWs = seriesObj?.workspaceName || item.workspaceName || '';
+
+      patchClasses(rowEl, { 'is-off': !item.enabled });
+      patchStyleVar(rowEl, '--series-color', item.color || '#10b981');
+      switchInput.checked = Boolean(item.enabled);
+      patchAttr(switchInput, 'aria-label', t('eff.compareToggleAria', { title: resolvedTitle }));
+      patchAttr(removeBtn, 'aria-label', t('eff.compareRemoveAria', { title: resolvedTitle }));
+      patchText(titleEl, resolvedTitle);
+      patchText(wsEl, resolvedWs);
+      patchAttr(wsEl, 'hidden', !resolvedWs);
+
+      patchText(metricEl, formatSummaryMetricByLens(summary, lens));
+      patchClasses(metricEl, {
+        'is-good': resolveLensTone(summary, lens) === 'is-good',
+        'is-mid': resolveLensTone(summary, lens) === 'is-mid',
+        'is-low': resolveLensTone(summary, lens) === 'is-low',
+      });
+
+      const turnsCount = Number(summary?.turnCount || summary?.turns || 0);
+      const qPct = Number(summary?.quotaPct || 0);
+      const pctText = qPct > 0 ? (qPct < 0.1 ? qPct.toFixed(2) : qPct.toFixed(1)) : '0.0';
+      patchText(
+        metaEl,
+        summary
+          ? t('eff.compareMetaTurnsQuota', { turns: turnsCount, pct: pctText })
+          : '--'
+      );
+    },
+  };
+}
+
+function createSubScoreRow(labelKey) {
+  const lblEl = h('span', { className: 'eff-cmp-sub-lbl', text: t(labelKey) });
+  const fillEl = h('span', { className: 'eff-cmp-sub-fill' });
+  const valEl = h('span', { className: 'eff-cmp-sub-val text-mono', text: '--' });
+  const rowEl = h('div', { className: 'eff-cmp-sub-row' }, [
+    lblEl,
+    h('div', { className: 'eff-cmp-sub-track' }, [fillEl]),
+    valEl,
+  ]);
+  return {
+    el: rowEl,
+    update(scoreVal, labelKeyNext) {
+      if (labelKeyNext) patchText(lblEl, t(labelKeyNext));
+      const n = Number(scoreVal);
+      const hasVal = scoreVal !== null && scoreVal !== undefined && Number.isFinite(n);
+      const clamped = hasVal ? Math.max(0, Math.min(100, Math.round(n))) : 0;
+      patchStyleVar(fillEl, '--sub-pct', `${clamped}%`);
+      patchText(valEl, hasVal ? String(clamped) : '--');
+    },
+  };
+}
+
+function createBreakdownCard() {
+  const dotEl = h('span', { className: 'eff-cmp-dot' });
+  const titleEl = h('h4', { className: 'eff-cmp-card-title' });
+  const wsEl = h('span', { className: 'eff-cmp-chip-ws', hidden: true });
+  const headlineEl = h('strong', { className: 'eff-cmp-card-score text-mono' });
+
+  const subYield = createSubScoreRow('eff.subYield');
+  const subCache = createSubScoreRow('eff.subCache');
+  const subHygiene = createSubScoreRow('eff.subHygiene');
+  const subClean = createSubScoreRow('eff.subClean');
+
+  const segProd = h('span', { className: 'eff-waste-seg is-prod' });
+  const segCache = h('span', { className: 'eff-waste-seg is-cache' });
+  const segCtx = h('span', { className: 'eff-waste-seg is-context' });
+  const segAbort = h('span', { className: 'eff-waste-seg is-abort' });
+  const legProdText = h('span');
+  const legCacheText = h('span');
+  const legCtxText = h('span');
+  const legAbortText = h('span');
+
+  const kvStrategyKey = h('span', { className: 'eff-cmp-kv-k', text: t('eff.compareMetricStrategy') });
+  const kvStrategyVal = h('span', { className: 'eff-cmp-kv-v' });
+  const kvBurnKey = h('span', { className: 'eff-cmp-kv-k', text: t('eff.compareMetricBurn') });
+  const kvBurnVal = h('span', { className: 'eff-cmp-kv-v text-mono' });
+  const kvCtxKey = h('span', { className: 'eff-cmp-kv-k', text: t('eff.compareMetricAvgCtx') });
+  const kvCtxVal = h('span', { className: 'eff-cmp-kv-v text-mono' });
+  const kvCacheKey = h('span', { className: 'eff-cmp-kv-k', text: t('eff.compareMetricCacheHit') });
+  const kvCacheVal = h('span', { className: 'eff-cmp-kv-v text-mono' });
+  const kvWasteKey = h('span', { className: 'eff-cmp-kv-k', text: t('eff.compareMetricTopWaste') });
+  const kvWasteVal = h('span', { className: 'eff-cmp-kv-v' });
+
+  const cardEl = h('article', { className: 'card eff-cmp-card' }, [
+    h('div', { className: 'eff-cmp-card-head' }, [
+      h('div', { className: 'eff-cmp-card-id' }, [
+        dotEl,
+        h('div', { className: 'eff-cmp-card-titles' }, [titleEl, wsEl]),
+      ]),
+      headlineEl,
+    ]),
+    h('div', { className: 'eff-cmp-sub-grid' }, [
+      subYield.el,
+      subCache.el,
+      subHygiene.el,
+      subClean.el,
+    ]),
+    h('div', { className: 'eff-waste-bar eff-cmp-waste-wrap' }, [
+      h('div', { className: 'eff-waste-track' }, [segProd, segCache, segCtx, segAbort]),
+      h('div', { className: 'eff-waste-legend' }, [
+        h('span', { className: 'eff-waste-leg-item' }, [
+          h('span', { className: 'dot-swatch eff-dot-prod' }),
+          legProdText,
+        ]),
+        h('span', { className: 'eff-waste-leg-item' }, [
+          h('span', { className: 'dot-swatch eff-dot-cache' }),
+          legCacheText,
+        ]),
+        h('span', { className: 'eff-waste-leg-item' }, [
+          h('span', { className: 'dot-swatch eff-dot-context' }),
+          legCtxText,
+        ]),
+        h('span', { className: 'eff-waste-leg-item' }, [
+          h('span', { className: 'dot-swatch eff-dot-abort' }),
+          legAbortText,
+        ]),
+      ]),
+    ]),
+    h('div', { className: 'eff-cmp-kv-list' }, [
+      h('div', { className: 'eff-cmp-kv-row' }, [kvStrategyKey, kvStrategyVal]),
+      h('div', { className: 'eff-cmp-kv-row' }, [kvBurnKey, kvBurnVal]),
+      h('div', { className: 'eff-cmp-kv-row' }, [kvCtxKey, kvCtxVal]),
+      h('div', { className: 'eff-cmp-kv-row' }, [kvCacheKey, kvCacheVal]),
+      h('div', { className: 'eff-cmp-kv-row' }, [kvWasteKey, kvWasteVal]),
+    ]),
+  ]);
+
+  return {
+    el: cardEl,
+    update(item, seriesObj, lens) {
+      const s = seriesObj?.summary || {};
+      const title = seriesObj?.title || item.title || item.id;
+      const ws = seriesObj?.workspaceName || item.workspaceName || '';
+      patchStyleVar(cardEl, '--series-color', item.color || '#10b981');
+      patchText(titleEl, title);
+      patchText(wsEl, ws);
+      patchAttr(wsEl, 'hidden', !ws);
+
+      const tone = resolveLensTone(s, lens);
+      patchText(headlineEl, formatSummaryMetricByLens(s, lens));
+      patchClasses(headlineEl, {
+        'is-good': tone === 'is-good',
+        'is-mid': tone === 'is-mid',
+        'is-low': tone === 'is-low',
+      });
+
+      const subs = s.subScores || {};
+      subYield.update(subs.yield, 'eff.subYield');
+      subCache.update(subs.cache, 'eff.subCache');
+      subHygiene.update(subs.hygiene, 'eff.subHygiene');
+      subClean.update(subs.clean, 'eff.subClean');
+
+      const wb = s.wasteBreakdown || { productivePct: 100, cachePct: 0, contextPct: 0, abortErrPct: 0 };
+      patchStyleVar(segProd, '--seg-w', `${Number(wb.productivePct || 0)}%`);
+      patchStyleVar(segCache, '--seg-w', `${Number(wb.cachePct || 0)}%`);
+      patchStyleVar(segCtx, '--seg-w', `${Number(wb.contextPct || 0)}%`);
+      patchStyleVar(segAbort, '--seg-w', `${Number(wb.abortErrPct || 0)}%`);
+      patchText(legProdText, t('eff.wasteBarProd', { pct: Math.round(Number(wb.productivePct || 0)) }));
+      patchText(legCacheText, t('eff.wasteBarCache', { pct: Math.round(Number(wb.cachePct || 0)) }));
+      patchText(legCtxText, t('eff.wasteBarContext', { pct: Math.round(Number(wb.contextPct || 0)) }));
+      patchText(legAbortText, t('eff.wasteBarAbort', { pct: Math.round(Number(wb.abortErrPct || 0)) }));
+
+      patchText(kvStrategyKey, t('eff.compareMetricStrategy'));
+      patchText(kvBurnKey, t('eff.compareMetricBurn'));
+      patchText(kvCtxKey, t('eff.compareMetricAvgCtx'));
+      patchText(kvCacheKey, t('eff.compareMetricCacheHit'));
+      patchText(kvWasteKey, t('eff.compareMetricTopWaste'));
+
+      patchText(kvStrategyVal, s.dominantStrategy?.label || '--');
+      const burnStr =
+        s.quotaBasis === 'api_usd_est'
+          ? formatUsd(s.costUsd || s.quotaPct || 0)
+          : formatEffQuotaBurnShort(s);
+      const turnsCount = Number(s.turnCount || s.turns || 0);
+      patchText(kvBurnVal, `${burnStr} (${t('eff.turnsCount', { turns: turnsCount })})`);
+      patchText(
+        kvCtxVal,
+        Number(s.avgContextTokens) > 0 ? formatTokensPrecise(s.avgContextTokens) : '--'
+      );
+      patchText(
+        kvCacheVal,
+        Number(s.calls) > 0 ? `${Math.round(Number(s.cacheHitPct || 0))}%` : '--'
+      );
+      const wasteCauseText = s.topWasteCause?.key
+        ? `${resolveEffWasteCauseLabel(s.topWasteCause.key)} (${s.topWasteCause.pct}%)`
+        : t('eff.compareNoWaste');
+      patchText(kvWasteVal, wasteCauseText);
+      patchClasses(kvWasteVal, { 'is-warn': Boolean(s.topWasteCause?.key) });
+    },
+  };
+}
+
+const ConversationEfficiencyView = defineComponent({
+  name: 'ConversationEfficiencyView',
+  setup({ getProps, onCleanup }) {
+    const titleEl = h('h2', { className: 'eff-cmp-title', text: t('eff.compareTabTitle') });
+    const subtitleEl = h('p', { className: 'eff-cmp-subtitle', text: t('eff.compareSubtitle') });
+
+    const lensControl = SegmentedControl({
+      ariaLabel: t('eff.lensAria'),
+      modelValue: uiStore.getState().efficiencyLens || 'score',
+      options: [
+        { value: 'score', label: t('eff.lensScore') },
+        { value: 'yield', label: t('eff.lensYield') },
+        { value: 'waste', label: t('eff.lensWaste') },
+      ],
+      onUpdateModelValue: (val) => setEfficiencyLens(val),
+    });
+
+    const alignControl = SegmentedControl({
+      ariaLabel: t('eff.compareAxisAria'),
+      modelValue: uiStore.getState().efficiencyAlign || 'turn',
+      options: [
+        { value: 'turn', label: t('eff.compareAlignTurn') },
+        { value: 'timeline', label: t('eff.compareAlignTimeline') },
+      ],
+      onUpdateModelValue: (val) => setEfficiencyAlign(val),
+    });
+
+    const backBtn = h('button', {
+      type: 'button',
+      className: 'eff-cmp-back-btn',
+      text: t('eff.compareBackToChat'),
+      hidden: !getProps()?.showBackButton,
+      onClick: () => {
+        getProps()?.onBack?.();
+      },
+    });
+
+    const stripCountEl = h('span', { className: 'eff-cmp-strip-count text-mono' });
+    const addSelectEl = h('select', {
+      className: 'eff-cmp-add-select',
+      'aria-label': t('eff.compareAddPlaceholder'),
+    });
+    const clearBtnEl = h('button', {
+      type: 'button',
+      className: 'eff-cmp-clear-btn',
+      text: t('eff.compareClearAll'),
+      onClick: () => clearEfficiencyCompareConversations(),
+    });
+    const stripListEl = h('div', { className: 'eff-cmp-chip-list' });
+
+    const multiChart = createMultiEfficiencyChart();
+    const emptyTitleEl = h('div', { className: 'eff-cmp-empty-title' });
+    const emptyDescEl = h('p', { className: 'eff-cmp-empty-desc' });
+    const emptyStateEl = h('div', { className: 'eff-cmp-empty-state', hidden: true }, [
+      emptyTitleEl,
+      emptyDescEl,
+    ]);
+    const loadingEl = h('div', {
+      className: 'eff-cmp-loading text-mono',
+      text: t('eff.loading'),
+      hidden: true,
+    });
+    const errorEl = h('div', { className: 'eff-cmp-error', hidden: true });
+
+    const breakdownHeadingEl = h('h3', {
+      className: 'eff-cmp-section-title',
+      text: t('eff.compareBreakdownTitle'),
+    });
+    const breakdownGridEl = h('div', { className: 'eff-cmp-cards-grid' });
+    const breakdownSectionEl = h('section', { className: 'eff-cmp-breakdown-section', hidden: true }, [
+      breakdownHeadingEl,
+      breakdownGridEl,
+    ]);
+
+    let hoveredId = '';
+    let lastRequestedIdsKey = '';
+    let lastCatalogSig = '';
+
+    const rootEl = h('section', { className: 'view-panel eff-cmp-view' }, [
+      h('header', { className: 'eff-cmp-header' }, [
+        h('div', { className: 'eff-cmp-header-text' }, [
+          h('div', { className: 'eff-cmp-title-row' }, [titleEl, backBtn]),
+          subtitleEl,
+        ]),
+        h('div', { className: 'eff-cmp-controls' }, [
+          lensControl.el,
+          alignControl.el,
+        ]),
+      ]),
+      h('section', { className: 'card eff-cmp-strip-card' }, [
+        h('div', { className: 'eff-cmp-strip-top' }, [
+          stripCountEl,
+          h('div', { className: 'eff-cmp-strip-actions' }, [addSelectEl, clearBtnEl]),
+        ]),
+        stripListEl,
+      ]),
+      h('section', { className: 'card eff-cmp-chart-card' }, [
+        loadingEl,
+        errorEl,
+        emptyStateEl,
+        multiChart.el,
+      ]),
+      breakdownSectionEl,
+    ]);
+
+    addSelectEl.addEventListener('change', () => {
+      const selectedCid = String(addSelectEl.value || '').trim().toLowerCase();
+      if (!selectedCid) return;
+      const catalog = telemetryStore.getState().efficiencyCompareData?.availableConversations || [];
+      const meta = catalog.find((c) => String(c.cascadeId || '').toLowerCase() === selectedCid);
+      addEfficiencyCompareConversation(
+        {
+          id: selectedCid,
+          title: meta?.title || '',
+          workspaceName: meta?.workspaceName || '',
+        },
+        { activateTab: false }
+      );
+      addSelectEl.value = '';
+    });
+
+    function syncCatalogSelect(catalog, compareItems) {
+      const existingSet = new Set(compareItems.map((i) => i.id));
+      const sig = `${catalog.map((c) => c.cascadeId).join(',')}::${compareItems.map((i) => i.id).join(',')}`;
+      if (sig === lastCatalogSig) return;
+      lastCatalogSig = sig;
+
+      while (addSelectEl.firstChild) {
+        addSelectEl.removeChild(addSelectEl.firstChild);
+      }
+      const placeholderOpt = h('option', { value: '', text: t('eff.compareAddPlaceholder') });
+      addSelectEl.appendChild(placeholderOpt);
+      for (let i = 0; i < catalog.length; i += 1) {
+        const entry = catalog[i];
+        const cid = String(entry.cascadeId || '').toLowerCase();
+        if (!cid) continue;
+        const label = entry.workspaceName
+          ? `${entry.title} (${entry.workspaceName})`
+          : entry.title;
+        const opt = h('option', {
+          value: cid,
+          text: existingSet.has(cid) ? `✓ ${label}` : label,
+          disabled: existingSet.has(cid),
+        });
+        addSelectEl.appendChild(opt);
+      }
+    }
+
+    function refreshComparisonDataIfNeeded(force = false) {
+      const compareItems = uiStore.getState().efficiencyCompareItems || [];
+      const ids = compareItems.map((i) => i.id);
+      const idsKey = ids.join(',');
+      const telSt = telemetryStore.getState();
+      if (
+        !force &&
+        telSt.efficiencyCompareData &&
+        !telSt.efficiencyCompareError &&
+        (idsKey === lastRequestedIdsKey || telSt.efficiencyCompareKey === idsKey)
+      ) {
+        lastRequestedIdsKey = idsKey;
+        return;
+      }
+      lastRequestedIdsKey = idsKey;
+      fetchConversationEfficiency({ conversationIds: ids, force });
+    }
+
+    function syncAll() {
+      const uiSt = uiStore.getState();
+      const telSt = telemetryStore.getState();
+      const props = getProps() || {};
+      const compareItems = Array.isArray(uiSt.efficiencyCompareItems) ? uiSt.efficiencyCompareItems : [];
+      const lens = uiSt.efficiencyLens || 'score';
+      const align = uiSt.efficiencyAlign || 'turn';
+      const data = telSt.efficiencyCompareData || null;
+      const seriesList = Array.isArray(data?.series) ? data.series : [];
+      const catalog = Array.isArray(data?.availableConversations) ? data.availableConversations : [];
+
+      patchAttr(backBtn, 'hidden', !props.showBackButton);
+      patchText(titleEl, t('eff.compareTabTitle'));
+      patchText(subtitleEl, t('eff.compareSubtitle'));
+      patchText(clearBtnEl, t('eff.compareClearAll'));
+      patchText(breakdownHeadingEl, t('eff.compareBreakdownTitle'));
+
+      lensControl.setProps({
+        ariaLabel: t('eff.lensAria'),
+        modelValue: lens,
+        options: [
+          { value: 'score', label: t('eff.lensScore') },
+          { value: 'yield', label: t('eff.lensYield') },
+          { value: 'waste', label: t('eff.lensWaste') },
+        ],
+      });
+      alignControl.setProps({
+        ariaLabel: t('eff.compareAxisAria'),
+        modelValue: align,
+        options: [
+          { value: 'turn', label: t('eff.compareAlignTurn') },
+          { value: 'timeline', label: t('eff.compareAlignTimeline') },
+        ],
+      });
+
+      const activeCount = compareItems.filter((i) => i.enabled).length;
+      patchText(
+        stripCountEl,
+        t('eff.compareStripLabel', { active: activeCount, total: compareItems.length })
+      );
+      patchAttr(clearBtnEl, 'hidden', compareItems.length === 0);
+      syncCatalogSelect(catalog, compareItems);
+
+      const seriesById = new Map();
+      for (let i = 0; i < seriesList.length; i += 1) {
+        const s = seriesList[i];
+        if (s?.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
+      }
+
+      const locale = i18nStore.getState().locale;
+      patchKeyedList(stripListEl, compareItems, {
+        keyFn: (item) => item.id,
+        sigFn: (item) => {
+          const s = seriesById.get(item.id);
+          const sum = s?.summary || null;
+          return `${item.enabled ? 1 : 0}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}`;
+        },
+        createRow: () => {
+          const row = createToggleChipRow({
+            onHoverChange: (nextHover) => {
+              hoveredId = nextHover || '';
+              multiChart.setHoveredId(hoveredId);
+            },
+          });
+          return { el: row.el, refs: row };
+        },
+        updateRow: (row, item) => {
+          row.update(item, seriesById.get(item.id) || null, lens);
+        },
+      });
+
+      const showEmptyNone = compareItems.length === 0;
+      const showEmptyHidden = !showEmptyNone && activeCount === 0;
+      const showLoading = Boolean(telSt.efficiencyCompareLoading) && activeCount > 0 && seriesList.length === 0;
+      const showError = Boolean(telSt.efficiencyCompareError) && activeCount > 0 && seriesList.length === 0;
+
+      patchAttr(loadingEl, 'hidden', !showLoading);
+      patchAttr(errorEl, 'hidden', !showError);
+      if (showError) patchText(errorEl, telSt.efficiencyCompareError);
+
+      patchAttr(emptyStateEl, 'hidden', !(showEmptyNone || showEmptyHidden) || showLoading || showError);
+      if (showEmptyNone) {
+        patchText(emptyTitleEl, t('eff.compareEmptyTitle'));
+        patchText(emptyDescEl, t('eff.compareEmptyDesc'));
+      } else if (showEmptyHidden) {
+        patchText(emptyTitleEl, t('eff.compareAllHiddenTitle'));
+        patchText(emptyDescEl, t('eff.compareAllHiddenDesc'));
+      }
+
+      const hideChart = showEmptyNone || showEmptyHidden || showLoading || showError;
+      patchAttr(multiChart.el, 'hidden', hideChart);
+      if (!hideChart) {
+        multiChart.update({
+          seriesList,
+          enabledItems: compareItems,
+          lens,
+          align,
+          hoveredId,
+        });
+      }
+
+      const enabledItemsWithData = compareItems.filter(
+        (item) => item.enabled && seriesById.has(item.id)
+      );
+      patchAttr(breakdownSectionEl, 'hidden', enabledItemsWithData.length === 0);
+      patchKeyedList(breakdownGridEl, enabledItemsWithData, {
+        keyFn: (item) => item.id,
+        sigFn: (item) => {
+          const s = seriesById.get(item.id);
+          const sum = s?.summary || null;
+          return `${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}`;
+        },
+        createRow: () => {
+          const card = createBreakdownCard();
+          return { el: card.el, refs: card };
+        },
+        updateRow: (card, item) => {
+          card.update(item, seriesById.get(item.id) || null, lens);
+        },
+      });
+    }
+
+    const unsubUi = uiStore.subscribe(
+      (s) => [s.efficiencyCompareItems, s.efficiencyLens, s.efficiencyAlign, s.efficiencyTabActive],
+      () => {
+        refreshComparisonDataIfNeeded(false);
+        syncAll();
+      },
+      { immediate: false }
+    );
+    const unsubTel = telemetryStore.subscribe(
+      (s) => [s.efficiencyCompareData, s.efficiencyCompareLoading, s.efficiencyCompareError],
+      () => syncAll(),
+      { immediate: false }
+    );
+    const unsubLocale = i18nStore.subscribe(
+      (s) => s.locale,
+      () => {
+        lastCatalogSig = '';
+        syncAll();
+      },
+      { immediate: false }
+    );
+
+    if (!getProps()?.deferInitialFetch) {
+      refreshComparisonDataIfNeeded(false);
+    }
+    syncAll();
+
+    onCleanup(() => {
+      unsubUi();
+      unsubTel();
+      unsubLocale();
+      multiChart.destroy();
+    });
+
+    const refresh = (force = false) => refreshComparisonDataIfNeeded(force);
+    return {
+      el: rootEl,
+      refs: { refresh },
+      methods: { refresh },
+      onPropsChange: syncAll,
+    };
+  },
+});
+return { ConversationEfficiencyView };
 })();
 
 // --- src/views/StepsDetailView.js ---
@@ -37295,6 +38941,11 @@ const App = defineComponent({
     const consumptionView = ConsumptionView();
     const stepsView = StepsDetailView();
     const settingsView = SettingsView();
+    const convEfficiencyView = ConversationEfficiencyView({
+      showBackButton: true,
+      deferInitialFetch: uiStore.getState().activeView !== 'efficiency',
+      onBack: () => uiStore.setState({ activeView: 'consumption' }),
+    });
 
     const globalBridgeNotice = BridgeStatusNotice({
       dismissible: true,
@@ -37331,6 +38982,7 @@ const App = defineComponent({
       consumption: consumptionView.el,
       steps: stepsView.el,
       settings: settingsView.el,
+      efficiency: convEfficiencyView.el,
     };
 
     const stageEl = h('div', { className: 'viewport-stage' }, [
@@ -37338,6 +38990,7 @@ const App = defineComponent({
       consumptionView.el,
       stepsView.el,
       settingsView.el,
+      convEfficiencyView.el,
     ]);
 
     const toastMsgEl = h('span', { className: 'app-toast-msg' });
@@ -37507,7 +39160,7 @@ const App = defineComponent({
     const unsubUi = uiStore.subscribe(
       (st) => st.activeView,
       (activeView) => {
-        topPillNav.setValue(activeView);
+        topPillNav.setValue(activeView === 'efficiency' ? 'consumption' : activeView);
         for (const [key, paneEl] of Object.entries(viewMap)) {
           patchAttr(paneEl, 'hidden', key !== activeView);
         }
@@ -37521,6 +39174,8 @@ const App = defineComponent({
           stepsView.refs?.modelsScroll?.refresh();
         } else if (activeView === 'settings') {
           settingsView.refs?.viewScrollbar?.refresh();
+        } else if (activeView === 'efficiency') {
+          convEfficiencyView.refresh?.(false);
         }
         syncStepsBadge();
         syncGlobalBridgeBanner();
@@ -37600,6 +39255,7 @@ const App = defineComponent({
       consumptionView.destroy();
       stepsView.destroy();
       settingsView.destroy();
+      convEfficiencyView.destroy();
     });
 
     return {
@@ -39866,6 +41522,17 @@ function mountWindowOverlay() {
   // 完整四标签悬浮容器（首次打开主弹窗时按需懒挂载 App，彻底消除宿主窗口冷启动开销）
   uiStore.setState({ monitorVisible: false });
   let appInstance = null;
+  const efficiencyStageEl = h(
+    'div',
+    {
+      className: 'wm-efficiency-stage',
+      role: 'region',
+      'aria-label': t('eff.compareTitle'),
+      hidden: true,
+    },
+    []
+  );
+
   const popoverEl = h(
     'div',
     {
@@ -39909,7 +41576,7 @@ function mountWindowOverlay() {
     for (const entry of turnSummaryHosts.values()) {
       applyAppearanceToRoot(entry.host, settings, { includeFontScale: true, colorScheme });
     }
-    for (const el of [popoverEl, hoverTipEl, multiPanelEl]) {
+    for (const el of [popoverEl, hoverTipEl, multiPanelEl, efficiencyStageEl]) {
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
         el.setAttribute?.('data-font-scale', scaleKey);
       }
@@ -39926,6 +41593,7 @@ function mountWindowOverlay() {
     }
   }
 
+  portalShadow.appendChild(efficiencyStageEl);
   portalShadow.appendChild(multiPanelEl);
   portalShadow.appendChild(hoverTipEl);
   portalShadow.appendChild(popoverEl);
@@ -41059,6 +42727,85 @@ function mountWindowOverlay() {
     }
   }
 
+  let efficiencyStageOpen = false;
+  let efficiencyViewInstance = null;
+  let effApplyingExternalSync = false;
+
+  function positionEfficiencyStage() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const ptBar = document.getElementById?.('ag-prism-pinned-tabs') || null;
+    const titlebar = document.querySelector?.('[class*="@container/titlebar"]') || null;
+    const convView = document.querySelector?.('[data-testid="conversation-view"]') || null;
+    const ptRect = ptBar?.getBoundingClientRect?.();
+    const tbRect = titlebar?.getBoundingClientRect?.();
+    const mainEl =
+      (ptRect && ptRect.width > 200 ? ptBar.parentElement : null) ||
+      (tbRect && tbRect.width > 200 ? titlebar.parentElement?.parentElement || titlebar : null) ||
+      convView;
+    const mainRect = mainEl?.getBoundingClientRect?.();
+    let left = mainRect && mainRect.width > 200 ? Math.round(mainRect.left) : 0;
+    const right = mainRect && mainRect.width > 200 ? Math.round(mainRect.right) : vw;
+    if (left < 40) {
+      const sampleRow = document.querySelector?.('[data-testid="conversation-row-sidebar"]');
+      const rowRect = sampleRow?.getBoundingClientRect?.();
+      if (rowRect && rowRect.width > 80 && rowRect.right < vw * 0.55) {
+        left = Math.max(left, Math.round(rowRect.right + 8));
+      }
+    }
+    const barBottom = Math.max(
+      ptRect && ptRect.height > 0 ? ptRect.bottom : 0,
+      tbRect && tbRect.height > 0 ? tbRect.bottom : 0
+    );
+    const top = Math.max(0, Math.min(vh - 180, Math.round(barBottom || 40)));
+    const width = Math.max(280, Math.min(vw - left, right - left));
+    const height = Math.max(220, vh - top);
+    efficiencyStageEl.style.left = `${left}px`;
+    efficiencyStageEl.style.top = `${top}px`;
+    efficiencyStageEl.style.width = `${width}px`;
+    efficiencyStageEl.style.height = `${height}px`;
+  }
+
+  function ensureEfficiencyViewMounted() {
+    if (efficiencyViewInstance || disposed) return efficiencyViewInstance;
+    efficiencyViewInstance = ConversationEfficiencyView({
+      showBackButton: true,
+      onBack: () => setEfficiencyStageOpen(false, { keepTab: true }),
+    });
+    if (efficiencyViewInstance?.el) {
+      efficiencyStageEl.appendChild(efficiencyViewInstance.el);
+    }
+    return efficiencyViewInstance;
+  }
+
+  function setEfficiencyStageOpen(
+    nextOpen,
+    { keepTab = true, skipUiSync = false, instant = false } = {}
+  ) {
+    if (disposed) return;
+    const targetOpen = Boolean(nextOpen);
+    efficiencyStageOpen = targetOpen;
+    if (targetOpen) {
+      ensureEfficiencyViewMounted();
+      positionEfficiencyStage();
+    }
+    patchClasses(efficiencyStageEl, { 'is-instant': Boolean(instant && targetOpen) });
+    patchAttr(efficiencyStageEl, 'hidden', !targetOpen);
+    if (!skipUiSync) {
+      setEfficiencyTabState({
+        open: targetOpen ? true : Boolean(keepTab),
+        active: targetOpen,
+      });
+    }
+    if (targetOpen) {
+      efficiencyViewInstance?.refresh?.(false);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => positionEfficiencyStage());
+      }
+    }
+  }
+
   function setMultiOpen(nextOpen, { pinned = false, instant = false } = {}) {
     const targetOpen = Boolean(nextOpen);
     if (targetOpen && multiLeaveTimer) {
@@ -41423,6 +43170,7 @@ function mountWindowOverlay() {
       patchAttr(topbarUpdateBtn, 'aria-label', t('capsule.ariaUpdateTitle'));
       patchAttr(topbarUpdateBtn, 'title', t('capsule.ariaUpdateTitle'));
       patchAttr(multiPanelEl, 'aria-label', t('multi.ariaDialog'));
+      patchAttr(efficiencyStageEl, 'aria-label', t('eff.compareTitle'));
       patchAttr(popoverEl, 'aria-label', t('capsule.ariaMonitor'));
       patchText(multiPinBadge, t('multi.pinned'));
       patchText(multiEmptyTextEl, t('multi.empty'));
@@ -41474,9 +43222,14 @@ function mountWindowOverlay() {
     if (e.key === 'Escape' && !e.defaultPrevented) {
       if (popoverOpen) {
         setPopoverOpen(false);
+        return;
       }
       if (multiOpen) {
         setMultiOpen(false);
+        return;
+      }
+      if (efficiencyStageOpen) {
+        setEfficiencyStageOpen(false, { keepTab: true });
       }
     }
   };
@@ -41491,7 +43244,65 @@ function mountWindowOverlay() {
       setMultiOpen(false);
     }
   };
-  const onWindowResize = () => updateResponsiveLayout();
+  const onWindowResize = () => {
+    updateResponsiveLayout();
+    if (efficiencyStageOpen) positionEfficiencyStage();
+  };
+
+  const onEfficiencyCompareEvent = (ev) => {
+    if (disposed) return;
+    const detail = ev?.detail || {};
+    if (detail.source === 'overlay') return;
+    effApplyingExternalSync = true;
+    try {
+      syncEfficiencyCompareFromStorage();
+      const nextOpen =
+        typeof detail.tabOpen === 'boolean'
+          ? detail.tabOpen
+          : uiStore.getState().efficiencyTabOpen;
+      const nextActive =
+        typeof detail.tabActive === 'boolean'
+          ? detail.tabActive
+          : uiStore.getState().efficiencyTabActive;
+      setEfficiencyTabState({ open: nextOpen, active: nextActive });
+      setEfficiencyStageOpen(Boolean(nextOpen && nextActive), {
+        keepTab: Boolean(nextOpen),
+        skipUiSync: true,
+      });
+    } finally {
+      effApplyingExternalSync = false;
+    }
+  };
+
+  const unsubEfficiencyStage = uiStore.subscribe(
+    (s) => [s.efficiencyCompareItems, s.efficiencyTabOpen, s.efficiencyTabActive],
+    (state) => {
+      if (disposed || effApplyingExternalSync) return;
+      const shouldBeOpen = Boolean(state.efficiencyTabOpen && state.efficiencyTabActive);
+      if (shouldBeOpen !== efficiencyStageOpen) {
+        setEfficiencyStageOpen(shouldBeOpen, {
+          keepTab: Boolean(state.efficiencyTabOpen),
+          skipUiSync: true,
+        });
+      }
+      try {
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(
+            new CustomEvent(EFFICIENCY_COMPARE_EVENT, {
+              detail: {
+                source: 'overlay',
+                items: state.efficiencyCompareItems,
+                tabOpen: state.efficiencyTabOpen,
+                tabActive: state.efficiencyTabActive,
+              },
+            })
+          );
+        }
+        window?.__agPrismPinnedTabs?.refresh?.();
+      } catch {}
+    },
+    { immediate: false }
+  );
   const onPopState = () => syncHostRouteIfChanged();
   const onOpenMonitorRequest = () => {
     if (disposed) return;
@@ -41753,6 +43564,20 @@ function mountWindowOverlay() {
   window.addEventListener?.('resize', onWindowResize);
   window.addEventListener?.('popstate', onPopState);
   window.addEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
+  window.addEventListener?.(EFFICIENCY_COMPARE_EVENT, onEfficiencyCompareEvent);
+  try {
+    const bridgeTab = window?.__agPrismEfficiencyCompare?.getTabState?.();
+    if (bridgeTab?.open && bridgeTab?.active) {
+      effApplyingExternalSync = true;
+      try {
+        syncEfficiencyCompareFromStorage();
+        setEfficiencyTabState({ open: true, active: true });
+        setEfficiencyStageOpen(true, { skipUiSync: true, instant: true });
+      } finally {
+        effApplyingExternalSync = false;
+      }
+    }
+  } catch {}
   if (typeof navigator !== 'undefined') {
     navigator.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
   }
@@ -41779,6 +43604,7 @@ function mountWindowOverlay() {
       }
     }
     syncChatTurnSummaries();
+    if (efficiencyStageOpen) positionEfficiencyStage();
   }, 1200);
 
   ensureCapsuleDocked();
@@ -41870,6 +43696,41 @@ function mountWindowOverlay() {
     [WINDOW_OVERLAY_METHODS.deliverRpc](responses) {
       if (disposed) return 0;
       return deliverCdpBridgeResponses(responses);
+    },
+    [WINDOW_OVERLAY_METHODS.openEfficiencyComparison](payload = {}) {
+      if (disposed) return false;
+      effApplyingExternalSync = true;
+      try {
+        syncEfficiencyCompareFromStorage();
+        setEfficiencyTabState({ open: true, active: true });
+        setEfficiencyStageOpen(true, {
+          skipUiSync: true,
+          instant: Boolean(payload?.instant),
+        });
+      } finally {
+        effApplyingExternalSync = false;
+      }
+      return true;
+    },
+    [WINDOW_OVERLAY_METHODS.closeEfficiencyComparison](payload = {}) {
+      if (disposed) return false;
+      const keepTab = payload?.keepTab !== false;
+      effApplyingExternalSync = true;
+      try {
+        setEfficiencyTabState({ open: keepTab, active: false });
+        setEfficiencyStageOpen(false, { keepTab, skipUiSync: true });
+      } finally {
+        effApplyingExternalSync = false;
+      }
+      return true;
+    },
+    [WINDOW_OVERLAY_METHODS.getEfficiencyCompareState]() {
+      const st = uiStore.getState();
+      return {
+        open: Boolean(st.efficiencyTabOpen),
+        active: Boolean(st.efficiencyTabActive),
+        items: Array.isArray(st.efficiencyCompareItems) ? st.efficiencyCompareItems : [],
+      };
     },
     open() {
       setPopoverOpen(true);
@@ -41974,6 +43835,12 @@ function mountWindowOverlay() {
       window.removeEventListener?.('resize', onWindowResize);
       window.removeEventListener?.('popstate', onPopState);
       window.removeEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
+      window.removeEventListener?.(EFFICIENCY_COMPARE_EVENT, onEfficiencyCompareEvent);
+      unsubEfficiencyStage?.();
+      try {
+        efficiencyViewInstance?.destroy?.();
+      } catch {}
+      efficiencyViewInstance = null;
       if (typeof navigator !== 'undefined') {
         navigator.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);
       }

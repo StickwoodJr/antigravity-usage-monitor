@@ -662,6 +662,29 @@
   max-width: none;
 }
 
+.wm-efficiency-stage {
+  position: fixed;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-bg);
+  color: var(--text-primary);
+  border-top: 1px solid var(--border-hairline);
+  pointer-events: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-app-region: no-drag;
+  animation: wm-popover-in var(--dur-fast) var(--ag-ease-out, var(--ease-fast));
+}
+
+.wm-efficiency-stage[hidden] {
+  display: none !important;
+}
+
+.wm-efficiency-stage.is-instant {
+  animation: none !important;
+}
+
 /* 顶栏胶囊悬停全景概览浮层（复用实时概览三卡片架构，全槽位预占，仅就地更新节点不跳动） */
 .wm-hover-tip {
   position: fixed;
@@ -1606,6 +1629,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .wm-efficiency-stage,
   .wm-ts-body,
   .wm-ts-pulse {
     animation: none !important;

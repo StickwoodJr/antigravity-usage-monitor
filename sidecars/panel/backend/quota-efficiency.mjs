@@ -34,6 +34,34 @@ const HANDOFF_GAP_MAX_MS = 6 * 60 * 1000;
 const STATIC_CONTEXT_LEAN_BASELINE = 15_000;
 const DEEP_CONTEXT_RATIO_THRESHOLD = 0.65;
 const DEEP_CONTEXT_ABS_THRESHOLD = 120_000;
+const MAX_COMPARISON_CONVERSATIONS = 12;
+
+export function normalizeConversationIdsList(rawIds) {
+  const parts = Array.isArray(rawIds)
+    ? rawIds
+    : typeof rawIds === 'string'
+      ? rawIds.split(',')
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const clean = String(parts[i] || '').trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_COMPARISON_CONVERSATIONS) break;
+  }
+  return out;
+}
+
+function formatTurnClockLabel(ms) {
+  if (!(Number(ms) > 0)) return '';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 export const THINKING_LEVEL_LABELS = Object.freeze({
   off: 'Off',
@@ -736,7 +764,11 @@ export function computeQuotaEfficiency({
   accountScope = '',
   hasDedicatedCarbonPool = null,
   hasDedicatedArgonPool = null,
+  conversationIds = [],
+  includeCatalog = false,
 } = {}) {
+  const requestedConvIds = normalizeConversationIdsList(conversationIds);
+  const requestedConvSet = new Set(requestedConvIds);
   const safeNow = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
   const win = resolveEfficiencyTimeWindow({
     range,
@@ -760,11 +792,13 @@ export function computeQuotaEfficiency({
     if (!conv || typeof conv !== 'object') continue;
     const cid = String(conv.cascadeId || `conv-${c}`).toLowerCase();
     const rootId = String(conv.rootConversationId || cid).toLowerCase();
+    const wsBucket = normalizeWorkspaceBucket(conv.workspaceUri);
     let rm = rootMetaMap.get(rootId);
     if (!rm) {
       rm = {
         rootId,
-        workspaceKey: normalizeWorkspaceBucket(conv.workspaceUri)?.workspaceKey || '',
+        workspaceKey: wsBucket?.workspaceKey || '',
+        workspaceLabel: wsBucket?.label || '',
         title: String(conv.title || '').trim(),
         hasSubagents: false,
         isSwarm: false,
@@ -781,8 +815,11 @@ export function computeQuotaEfficiency({
       rootMetaMap.set(rootId, rm);
     }
     if (conv.title && !rm.title) rm.title = String(conv.title).trim();
-    if (conv.workspaceUri && !rm.workspaceKey) {
-      rm.workspaceKey = normalizeWorkspaceBucket(conv.workspaceUri)?.workspaceKey || '';
+    if (wsBucket?.workspaceKey && !rm.workspaceKey) {
+      rm.workspaceKey = wsBucket.workspaceKey;
+    }
+    if (wsBucket?.label && !rm.workspaceLabel) {
+      rm.workspaceLabel = wsBucket.label;
     }
     if (conv.isSubagent || (Array.isArray(conv.subagentRefs) && conv.subagentRefs.length > 0)) {
       rm.hasSubagents = true;
@@ -904,14 +941,19 @@ export function computeQuotaEfficiency({
     for (let i = 0; i < preparedSteps.length; i += 1) {
       const st = preparedSteps[i];
       if (!st || typeof st !== 'object') continue;
+      const isRequestedConv = requestedConvSet.has(cid) || requestedConvSet.has(rootId);
       const tMs = Number(st.createdAtMs) > 0 ? Number(st.createdAtMs) : parseIsoMs(st.createdAt);
-      if (win.key !== 'all' && tMs > 0 && (tMs < supersetStartMs || tMs > Math.max(win.endMs, safeNow))) {
+      const outOfWindow =
+        win.key !== 'all' && tMs > 0 && (tMs < supersetStartMs || tMs > Math.max(win.endMs, safeNow));
+      if (outOfWindow && !isRequestedConv) {
         continue;
       }
       const stepOwner = normalizeOwnerAccount(st.accountName) || entryOwner;
-      if (win.key === 'cycle' && normAccount && stepOwner && stepOwner !== normAccount) {
+      const excludedByCycleAcct = win.key === 'cycle' && normAccount && stepOwner && stepOwner !== normAccount;
+      if (excludedByCycleAcct && !isRequestedConv) {
         continue;
       }
+      const inGlobalScope = !outOfWindow && !excludedByCycleAcct;
 
       const mInfo = resolveStepModel(st) || defaultResolveStepModel(st);
       const modelBaseLabel = mInfo.baseLabel || mInfo.label || 'Unknown Model';
@@ -1004,6 +1046,10 @@ export function computeQuotaEfficiency({
         createdAtMs: tMs,
         cascadeId: cid,
         rootSessionId: rootId,
+        turnIndex: st.turnIndex ?? null,
+        convOrder: c,
+        stepOrder: i,
+        inGlobalScope,
         poolKey,
         modelBaseLabel,
         thinkingLevel,
@@ -1178,7 +1224,7 @@ export function computeQuotaEfficiency({
     rec.totalWastePct = totalWastePct;
 
     // 30 天滚动小时产出基线
-    if (rec.createdAtMs >= baselineStartMs && rec.createdAtMs <= safeNow && q > 0) {
+    if (rec.inGlobalScope && rec.createdAtMs >= baselineStartMs && rec.createdAtMs <= safeNow && q > 0) {
       const hourBucket = Math.floor(rec.createdAtMs / (3600 * 1000));
       let hb = baselineHourlyMap.get(hourBucket);
       if (!hb) {
@@ -1190,9 +1236,10 @@ export function computeQuotaEfficiency({
     }
 
     const inSelected =
-      win.key === 'all'
+      rec.inGlobalScope &&
+      (win.key === 'all'
         ? true
-        : rec.createdAtMs > 0 && rec.createdAtMs >= win.startMs && rec.createdAtMs <= win.endMs;
+        : rec.createdAtMs > 0 && rec.createdAtMs >= win.startMs && rec.createdAtMs <= win.endMs);
     if (inSelected) {
       selectedSteps.push(rec);
       if (rec.createdAtMs > 0) {
@@ -1219,6 +1266,21 @@ export function computeQuotaEfficiency({
       }
     }
     medianYield = computeMedian(selYields);
+  }
+
+  if (!medianYield && requestedConvIds.length > 0) {
+    const convYields = [];
+    for (let i = 0; i < enrichedSteps.length; i += 1) {
+      const s = enrichedSteps[i];
+      if (
+        (requestedConvSet.has(s.cascadeId) || requestedConvSet.has(s.rootSessionId)) &&
+        s.quotaPct > EPSILON_QUOTA &&
+        s.workUnits > 0
+      ) {
+        convYields.push(s.workUnits / s.quotaPct);
+      }
+    }
+    medianYield = computeMedian(convYields);
   }
 
   // 5. 构建时间序列与 5 组策略队列
@@ -1370,11 +1432,28 @@ export function computeQuotaEfficiency({
       )
       .slice(0, maxItems);
 
+  const convSeries =
+    requestedConvIds.length > 0
+      ? buildConversationComparisonSeries({
+          requestedConvIds,
+          enrichedSteps,
+          rootMetaMap,
+          conversations,
+          medianYield,
+        })
+      : null;
+
+  const availableConversations =
+    requestedConvIds.length > 0 || includeCatalog
+      ? collectAvailableEfficiencyCatalog(rootMetaMap)
+      : undefined;
+
   return {
-    range: win.key,
+    range: requestedConvIds.length > 0 ? 'conversations' : win.key,
     startMs: win.startMs,
     endMs: win.endMs,
     generatedAt: new Date(safeNow).toISOString(),
+    baselineMedianYield: medianYield ? round2(medianYield) : null,
     summary,
     trend,
     cohorts: {
@@ -1384,7 +1463,163 @@ export function computeQuotaEfficiency({
       byHygiene: finalizeCohortMap(cohortMaps.byHygiene, 6),
       byCombo: finalizeCohortMap(cohortMaps.byCombo, 20),
     },
+    ...(convSeries ? { series: convSeries } : {}),
+    ...(availableConversations ? { availableConversations } : {}),
   };
+}
+
+function collectAvailableEfficiencyCatalog(rootMetaMap, limit = 60) {
+  const rows = [];
+  for (const rm of rootMetaMap.values()) {
+    if (!rm || !rm.rootId) continue;
+    rows.push({
+      cascadeId: rm.rootId,
+      title: rm.title || `Conversation ${rm.rootId.slice(0, 8)}`,
+      workspaceName: rm.workspaceLabel || '',
+      lastStepMs: Number.isFinite(rm.lastStepMs) ? rm.lastStepMs : 0,
+      turnCount: rm.turnCount || 0,
+      hasSubagents: Boolean(rm.hasSubagents),
+      isSwarm: Boolean(rm.isSwarm),
+    });
+  }
+  rows.sort((a, b) => b.lastStepMs - a.lastStepMs || b.turnCount - a.turnCount || a.title.localeCompare(b.title));
+  return rows.slice(0, limit);
+}
+
+function buildConversationComparisonSeries({
+  requestedConvIds,
+  enrichedSteps,
+  rootMetaMap,
+  conversations,
+  medianYield,
+}) {
+  const convById = new Map();
+  for (let c = 0; c < conversations.length; c += 1) {
+    const conv = conversations[c];
+    if (!conv || typeof conv !== 'object') continue;
+    const cid = String(conv.cascadeId || '').toLowerCase();
+    if (cid && !convById.has(cid)) convById.set(cid, conv);
+  }
+
+  return requestedConvIds.map((reqId) => {
+    const matchingSteps = [];
+    for (let i = 0; i < enrichedSteps.length; i += 1) {
+      const rec = enrichedSteps[i];
+      if (rec.cascadeId === reqId || rec.rootSessionId === reqId) {
+        matchingSteps.push(rec);
+      }
+    }
+    matchingSteps.sort(
+      (a, b) =>
+        (a.createdAtMs || 0) - (b.createdAtMs || 0) ||
+        a.convOrder - b.convOrder ||
+        a.stepOrder - b.stepOrder
+    );
+
+    const turnBuckets = new Map();
+    const synthTurnSeqByCascade = new Map();
+    const convSummaryAcc = createSliceAccumulator();
+
+    for (let i = 0; i < matchingSteps.length; i += 1) {
+      const rec = matchingSteps[i];
+      accumulateStepIntoSlice(convSummaryAcc, rec);
+
+      let bKey = '';
+      if (rec.turnIndex !== null && rec.turnIndex !== undefined && rec.turnIndex !== '') {
+        bKey = `${rec.cascadeId}::idx::${rec.turnIndex}`;
+      } else {
+        let seq = synthTurnSeqByCascade.get(rec.cascadeId) || 0;
+        if (seq === 0 || rec.isTurnStart) {
+          seq += 1;
+          synthTurnSeqByCascade.set(rec.cascadeId, seq);
+        }
+        bKey = `${rec.cascadeId}::seq::${seq}`;
+      }
+
+      let bucket = turnBuckets.get(bKey);
+      if (!bucket) {
+        bucket = {
+          key: bKey,
+          cascadeId: rec.cascadeId,
+          firstStepMs: rec.createdAtMs || 0,
+          firstOrder: i,
+          acc: createSliceAccumulator(),
+          peakContextTokens: 0,
+        };
+        turnBuckets.set(bKey, bucket);
+      }
+      if (rec.createdAtMs > 0 && (bucket.firstStepMs === 0 || rec.createdAtMs < bucket.firstStepMs)) {
+        bucket.firstStepMs = rec.createdAtMs;
+      }
+      if (rec.contextTokens > bucket.peakContextTokens) {
+        bucket.peakContextTokens = rec.contextTokens;
+      }
+      accumulateStepIntoSlice(bucket.acc, rec);
+    }
+
+    const orderedBuckets = Array.from(turnBuckets.values()).sort(
+      (a, b) => (a.firstStepMs || 0) - (b.firstStepMs || 0) || a.firstOrder - b.firstOrder
+    );
+    const firstTurnMs = orderedBuckets[0]?.firstStepMs || 0;
+
+    const turns = orderedBuckets.map((bucket, idx) => {
+      const fin = finalizeSliceMetrics(bucket.acc, medianYield);
+      const tMs = bucket.firstStepMs || 0;
+      const minuteOffset =
+        firstTurnMs > 0 && tMs > 0
+          ? Math.max(0, Math.round((tMs - firstTurnMs) / 60_000))
+          : idx * 3;
+      return {
+        turn: idx + 1,
+        turnKey: bucket.key,
+        cascadeId: bucket.cascadeId,
+        isSubagent: bucket.cascadeId !== reqId,
+        createdAtMs: tMs,
+        minuteOffset,
+        timeLabel: tMs > 0 ? formatTurnClockLabel(tMs) : `T${idx + 1}`,
+        score: fin.score,
+        turnsPer1Pct5h: fin.turnsPer1Pct5h,
+        wastePct: fin.wastePct,
+        subScores: fin.subScores,
+        quotaPct: fin.quotaPct,
+        quotaBasis: fin.quotaBasis,
+        isWeeklyOnlyPool: fin.isWeeklyOnlyPool,
+        contextTokens: fin.avgContextTokens || bucket.peakContextTokens || 0,
+        peakContextTokens: bucket.peakContextTokens || fin.avgContextTokens || 0,
+        cacheHitPct: fin.cacheHitPct,
+        calls: fin.calls,
+        dominantStrategy: fin.dominantStrategy,
+        topWasteCause: fin.topWasteCause,
+        wasteBreakdown: fin.wasteBreakdown,
+      };
+    });
+
+    const rm = rootMetaMap.get(reqId);
+    const directConv = convById.get(reqId);
+    const wsLabel =
+      rm?.workspaceLabel ||
+      normalizeWorkspaceBucket(directConv?.workspaceUri)?.label ||
+      '';
+    const title = String(rm?.title || directConv?.title || '').trim() || `Conversation ${reqId.slice(0, 8)}`;
+    const summaryFin = finalizeSliceMetrics(convSummaryAcc, medianYield);
+
+    return {
+      cascadeId: reqId,
+      found: matchingSteps.length > 0 || Boolean(rm || directConv),
+      title,
+      workspaceName: wsLabel,
+      startMs: orderedBuckets[0]?.firstStepMs || (Number.isFinite(rm?.firstStepMs) ? rm.firstStepMs : 0),
+      endMs: matchingSteps[matchingSteps.length - 1]?.createdAtMs || rm?.lastStepMs || 0,
+      hasSubagents: Boolean(rm?.hasSubagents),
+      isSwarm: Boolean(rm?.isSwarm),
+      summary: {
+        ...summaryFin,
+        turnCount: turns.length,
+        turns: Math.max(turns.length, summaryFin.turns),
+      },
+      turns,
+    };
+  });
 }
 
 /**
@@ -1401,7 +1636,10 @@ export function buildQuotaEfficiencyPayload({
   nowMs = Date.now(),
   hasDedicatedCarbonPool = null,
   hasDedicatedArgonPool = null,
+  conversationIds = [],
+  includeCatalog = false,
 } = {}) {
+  const requestedConvIds = normalizeConversationIdsList(conversationIds);
   const endpointId = endpoint?.id || 'local';
   const conversations = collectEfficiencyConversations(endpoint);
   const rateMap = getCalibratedRateMap(endpointId, accountScope);
@@ -1413,12 +1651,12 @@ export function buildQuotaEfficiencyPayload({
     nowMs,
   });
   const ledgerStartMs =
-    win.key === 'all'
+    win.key === 'all' || requestedConvIds.length > 0
       ? 0
       : Math.min(nowMs - ROLLING_BASELINE_DAYS * 24 * 3600 * 1000, win.startMs) - 3600 * 1000;
   const ledgerEntries = getQuotaLedgerEntries({
     endpointId,
-    accountScope: win.key === 'cycle' ? accountScope : '',
+    accountScope: win.key === 'cycle' && requestedConvIds.length === 0 ? accountScope : '',
     startMs: ledgerStartMs,
     endMs: Math.max(win.endMs, nowMs) + 60_000,
   });
@@ -1436,5 +1674,7 @@ export function buildQuotaEfficiencyPayload({
     accountScope,
     hasDedicatedCarbonPool,
     hasDedicatedArgonPool,
+    conversationIds: requestedConvIds,
+    includeCatalog,
   });
 }

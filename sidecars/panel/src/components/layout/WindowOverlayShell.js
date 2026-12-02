@@ -15,8 +15,10 @@ import {
   WINDOW_OVERLAY_KEY,
   WINDOW_OVERLAY_METHODS,
   readInjectedWindowBridge,
+  EFFICIENCY_COMPARE_EVENT,
 } from '../../../shared/window-bridge-protocol.mjs';
 import { App } from '../../App.js';
+import { ConversationEfficiencyView } from '../../views/ConversationEfficiencyView.js';
 import {
   PANEL_SCALE_FACTORS,
   applyAppearanceToRoot,
@@ -70,7 +72,11 @@ import {
   telemetryStore,
   triggerPluginUpdate,
 } from '../../store/telemetryStore.js';
-import { uiStore } from '../../store/uiStore.js';
+import {
+  setEfficiencyTabState,
+  syncEfficiencyCompareFromStorage,
+  uiStore,
+} from '../../store/uiStore.js';
 
 const CAPSULE_HOST_ID = 'ag-usage-monitor-capsule';
 const PORTAL_HOST_ID = 'ag-usage-monitor-portal';
@@ -2304,6 +2310,17 @@ export function mountWindowOverlay() {
   // 完整四标签悬浮容器（首次打开主弹窗时按需懒挂载 App，彻底消除宿主窗口冷启动开销）
   uiStore.setState({ monitorVisible: false });
   let appInstance = null;
+  const efficiencyStageEl = h(
+    'div',
+    {
+      className: 'wm-efficiency-stage',
+      role: 'region',
+      'aria-label': t('eff.compareTitle'),
+      hidden: true,
+    },
+    []
+  );
+
   const popoverEl = h(
     'div',
     {
@@ -2347,7 +2364,7 @@ export function mountWindowOverlay() {
     for (const entry of turnSummaryHosts.values()) {
       applyAppearanceToRoot(entry.host, settings, { includeFontScale: true, colorScheme });
     }
-    for (const el of [popoverEl, hoverTipEl, multiPanelEl]) {
+    for (const el of [popoverEl, hoverTipEl, multiPanelEl, efficiencyStageEl]) {
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
         el.setAttribute?.('data-font-scale', scaleKey);
       }
@@ -2364,6 +2381,7 @@ export function mountWindowOverlay() {
     }
   }
 
+  portalShadow.appendChild(efficiencyStageEl);
   portalShadow.appendChild(multiPanelEl);
   portalShadow.appendChild(hoverTipEl);
   portalShadow.appendChild(popoverEl);
@@ -3497,6 +3515,85 @@ export function mountWindowOverlay() {
     }
   }
 
+  let efficiencyStageOpen = false;
+  let efficiencyViewInstance = null;
+  let effApplyingExternalSync = false;
+
+  function positionEfficiencyStage() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const ptBar = document.getElementById?.('ag-prism-pinned-tabs') || null;
+    const titlebar = document.querySelector?.('[class*="@container/titlebar"]') || null;
+    const convView = document.querySelector?.('[data-testid="conversation-view"]') || null;
+    const ptRect = ptBar?.getBoundingClientRect?.();
+    const tbRect = titlebar?.getBoundingClientRect?.();
+    const mainEl =
+      (ptRect && ptRect.width > 200 ? ptBar.parentElement : null) ||
+      (tbRect && tbRect.width > 200 ? titlebar.parentElement?.parentElement || titlebar : null) ||
+      convView;
+    const mainRect = mainEl?.getBoundingClientRect?.();
+    let left = mainRect && mainRect.width > 200 ? Math.round(mainRect.left) : 0;
+    const right = mainRect && mainRect.width > 200 ? Math.round(mainRect.right) : vw;
+    if (left < 40) {
+      const sampleRow = document.querySelector?.('[data-testid="conversation-row-sidebar"]');
+      const rowRect = sampleRow?.getBoundingClientRect?.();
+      if (rowRect && rowRect.width > 80 && rowRect.right < vw * 0.55) {
+        left = Math.max(left, Math.round(rowRect.right + 8));
+      }
+    }
+    const barBottom = Math.max(
+      ptRect && ptRect.height > 0 ? ptRect.bottom : 0,
+      tbRect && tbRect.height > 0 ? tbRect.bottom : 0
+    );
+    const top = Math.max(0, Math.min(vh - 180, Math.round(barBottom || 40)));
+    const width = Math.max(280, Math.min(vw - left, right - left));
+    const height = Math.max(220, vh - top);
+    efficiencyStageEl.style.left = `${left}px`;
+    efficiencyStageEl.style.top = `${top}px`;
+    efficiencyStageEl.style.width = `${width}px`;
+    efficiencyStageEl.style.height = `${height}px`;
+  }
+
+  function ensureEfficiencyViewMounted() {
+    if (efficiencyViewInstance || disposed) return efficiencyViewInstance;
+    efficiencyViewInstance = ConversationEfficiencyView({
+      showBackButton: true,
+      onBack: () => setEfficiencyStageOpen(false, { keepTab: true }),
+    });
+    if (efficiencyViewInstance?.el) {
+      efficiencyStageEl.appendChild(efficiencyViewInstance.el);
+    }
+    return efficiencyViewInstance;
+  }
+
+  function setEfficiencyStageOpen(
+    nextOpen,
+    { keepTab = true, skipUiSync = false, instant = false } = {}
+  ) {
+    if (disposed) return;
+    const targetOpen = Boolean(nextOpen);
+    efficiencyStageOpen = targetOpen;
+    if (targetOpen) {
+      ensureEfficiencyViewMounted();
+      positionEfficiencyStage();
+    }
+    patchClasses(efficiencyStageEl, { 'is-instant': Boolean(instant && targetOpen) });
+    patchAttr(efficiencyStageEl, 'hidden', !targetOpen);
+    if (!skipUiSync) {
+      setEfficiencyTabState({
+        open: targetOpen ? true : Boolean(keepTab),
+        active: targetOpen,
+      });
+    }
+    if (targetOpen) {
+      efficiencyViewInstance?.refresh?.(false);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => positionEfficiencyStage());
+      }
+    }
+  }
+
   function setMultiOpen(nextOpen, { pinned = false, instant = false } = {}) {
     const targetOpen = Boolean(nextOpen);
     if (targetOpen && multiLeaveTimer) {
@@ -3861,6 +3958,7 @@ export function mountWindowOverlay() {
       patchAttr(topbarUpdateBtn, 'aria-label', t('capsule.ariaUpdateTitle'));
       patchAttr(topbarUpdateBtn, 'title', t('capsule.ariaUpdateTitle'));
       patchAttr(multiPanelEl, 'aria-label', t('multi.ariaDialog'));
+      patchAttr(efficiencyStageEl, 'aria-label', t('eff.compareTitle'));
       patchAttr(popoverEl, 'aria-label', t('capsule.ariaMonitor'));
       patchText(multiPinBadge, t('multi.pinned'));
       patchText(multiEmptyTextEl, t('multi.empty'));
@@ -3912,9 +4010,14 @@ export function mountWindowOverlay() {
     if (e.key === 'Escape' && !e.defaultPrevented) {
       if (popoverOpen) {
         setPopoverOpen(false);
+        return;
       }
       if (multiOpen) {
         setMultiOpen(false);
+        return;
+      }
+      if (efficiencyStageOpen) {
+        setEfficiencyStageOpen(false, { keepTab: true });
       }
     }
   };
@@ -3929,7 +4032,65 @@ export function mountWindowOverlay() {
       setMultiOpen(false);
     }
   };
-  const onWindowResize = () => updateResponsiveLayout();
+  const onWindowResize = () => {
+    updateResponsiveLayout();
+    if (efficiencyStageOpen) positionEfficiencyStage();
+  };
+
+  const onEfficiencyCompareEvent = (ev) => {
+    if (disposed) return;
+    const detail = ev?.detail || {};
+    if (detail.source === 'overlay') return;
+    effApplyingExternalSync = true;
+    try {
+      syncEfficiencyCompareFromStorage();
+      const nextOpen =
+        typeof detail.tabOpen === 'boolean'
+          ? detail.tabOpen
+          : uiStore.getState().efficiencyTabOpen;
+      const nextActive =
+        typeof detail.tabActive === 'boolean'
+          ? detail.tabActive
+          : uiStore.getState().efficiencyTabActive;
+      setEfficiencyTabState({ open: nextOpen, active: nextActive });
+      setEfficiencyStageOpen(Boolean(nextOpen && nextActive), {
+        keepTab: Boolean(nextOpen),
+        skipUiSync: true,
+      });
+    } finally {
+      effApplyingExternalSync = false;
+    }
+  };
+
+  const unsubEfficiencyStage = uiStore.subscribe(
+    (s) => [s.efficiencyCompareItems, s.efficiencyTabOpen, s.efficiencyTabActive],
+    (state) => {
+      if (disposed || effApplyingExternalSync) return;
+      const shouldBeOpen = Boolean(state.efficiencyTabOpen && state.efficiencyTabActive);
+      if (shouldBeOpen !== efficiencyStageOpen) {
+        setEfficiencyStageOpen(shouldBeOpen, {
+          keepTab: Boolean(state.efficiencyTabOpen),
+          skipUiSync: true,
+        });
+      }
+      try {
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(
+            new CustomEvent(EFFICIENCY_COMPARE_EVENT, {
+              detail: {
+                source: 'overlay',
+                items: state.efficiencyCompareItems,
+                tabOpen: state.efficiencyTabOpen,
+                tabActive: state.efficiencyTabActive,
+              },
+            })
+          );
+        }
+        window?.__agPrismPinnedTabs?.refresh?.();
+      } catch {}
+    },
+    { immediate: false }
+  );
   const onPopState = () => syncHostRouteIfChanged();
   const onOpenMonitorRequest = () => {
     if (disposed) return;
@@ -4191,6 +4352,20 @@ export function mountWindowOverlay() {
   window.addEventListener?.('resize', onWindowResize);
   window.addEventListener?.('popstate', onPopState);
   window.addEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
+  window.addEventListener?.(EFFICIENCY_COMPARE_EVENT, onEfficiencyCompareEvent);
+  try {
+    const bridgeTab = window?.__agPrismEfficiencyCompare?.getTabState?.();
+    if (bridgeTab?.open && bridgeTab?.active) {
+      effApplyingExternalSync = true;
+      try {
+        syncEfficiencyCompareFromStorage();
+        setEfficiencyTabState({ open: true, active: true });
+        setEfficiencyStageOpen(true, { skipUiSync: true, instant: true });
+      } finally {
+        effApplyingExternalSync = false;
+      }
+    }
+  } catch {}
   if (typeof navigator !== 'undefined') {
     navigator.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
   }
@@ -4217,6 +4392,7 @@ export function mountWindowOverlay() {
       }
     }
     syncChatTurnSummaries();
+    if (efficiencyStageOpen) positionEfficiencyStage();
   }, 1200);
 
   ensureCapsuleDocked();
@@ -4308,6 +4484,41 @@ export function mountWindowOverlay() {
     [WINDOW_OVERLAY_METHODS.deliverRpc](responses) {
       if (disposed) return 0;
       return deliverCdpBridgeResponses(responses);
+    },
+    [WINDOW_OVERLAY_METHODS.openEfficiencyComparison](payload = {}) {
+      if (disposed) return false;
+      effApplyingExternalSync = true;
+      try {
+        syncEfficiencyCompareFromStorage();
+        setEfficiencyTabState({ open: true, active: true });
+        setEfficiencyStageOpen(true, {
+          skipUiSync: true,
+          instant: Boolean(payload?.instant),
+        });
+      } finally {
+        effApplyingExternalSync = false;
+      }
+      return true;
+    },
+    [WINDOW_OVERLAY_METHODS.closeEfficiencyComparison](payload = {}) {
+      if (disposed) return false;
+      const keepTab = payload?.keepTab !== false;
+      effApplyingExternalSync = true;
+      try {
+        setEfficiencyTabState({ open: keepTab, active: false });
+        setEfficiencyStageOpen(false, { keepTab, skipUiSync: true });
+      } finally {
+        effApplyingExternalSync = false;
+      }
+      return true;
+    },
+    [WINDOW_OVERLAY_METHODS.getEfficiencyCompareState]() {
+      const st = uiStore.getState();
+      return {
+        open: Boolean(st.efficiencyTabOpen),
+        active: Boolean(st.efficiencyTabActive),
+        items: Array.isArray(st.efficiencyCompareItems) ? st.efficiencyCompareItems : [],
+      };
     },
     open() {
       setPopoverOpen(true);
@@ -4412,6 +4623,12 @@ export function mountWindowOverlay() {
       window.removeEventListener?.('resize', onWindowResize);
       window.removeEventListener?.('popstate', onPopState);
       window.removeEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
+      window.removeEventListener?.(EFFICIENCY_COMPARE_EVENT, onEfficiencyCompareEvent);
+      unsubEfficiencyStage?.();
+      try {
+        efficiencyViewInstance?.destroy?.();
+      } catch {}
+      efficiencyViewInstance = null;
       if (typeof navigator !== 'undefined') {
         navigator.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);
       }
