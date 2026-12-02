@@ -1,0 +1,349 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { createMockDom } from './mock-dom.mjs';
+import {
+  mapPrismPatchToSettingsPatch,
+  mapSettingsToPrismRuntimeConfig,
+} from '../shared/settings-normalization.mjs';
+import { normalizeFullSettings } from '../backend/config.mjs';
+import { buildPrismChannel1Expression } from '../prism/prism-bundler.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PINNED_TABS_PATH = path.resolve(__dirname, '../prism/pinned-tabs.js');
+
+function createStorageMock() {
+  const map = new Map();
+  return {
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    setItem(k, v) { map.set(String(k), String(v)); },
+    removeItem(k) { map.delete(k); },
+    clear() { map.clear(); },
+  };
+}
+
+function mountPinnedTabsSandbox({
+  host = '127.0.0.1:45929',
+  pathname = '/c/11111111-1111-4111-8111-111111111111',
+  sidebarExpanded = true,
+  initialStorage = null,
+} = {}) {
+  const { body, document, docListeners } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+      node.click = () => {
+        node.dispatchEvent({
+          type: 'click',
+          button: 0,
+          target: node,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        });
+      };
+      node.cloneNode = () => node;
+    },
+  });
+
+  // Main column + titlebar tree matching Antigravity 2.0 DOM structure
+  const hostCol = document.createElement('div');
+  hostCol.className = 'flex-1 flex flex-col min-w-0 min-h-0 browser-hole-opaque';
+  hostCol.setRect({ left: sidebarExpanded ? 257 : 1, right: 1000, top: 0, bottom: 800, width: sidebarExpanded ? 743 : 999, height: 800 });
+
+  const tbWrap = document.createElement('div');
+  tbWrap.className = 'shrink-0';
+  tbWrap.setRect({ left: sidebarExpanded ? 257 : 1, right: 1000, top: 0, bottom: 40, width: sidebarExpanded ? 743 : 999, height: 40 });
+
+  const titlebar = document.createElement('div');
+  titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
+  titlebar.setRect({ left: sidebarExpanded ? 257 : 1, right: 1000, top: 0, bottom: 40, width: sidebarExpanded ? 743 : 999, height: 40 });
+
+  const bcProj = document.createElement('span');
+  bcProj.setAttribute('data-testid', 'breadcrumb-segment');
+  bcProj.textContent = 'Usage Monitor';
+  const bcTitle = document.createElement('span');
+  bcTitle.setAttribute('data-testid', 'breadcrumb-segment');
+  bcTitle.textContent = 'Fix Fullscreen Message Box UI';
+  titlebar.appendChild(bcProj);
+  titlebar.appendChild(bcTitle);
+  tbWrap.appendChild(titlebar);
+
+  const convView = document.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', '11111111-1111-4111-8111-111111111111');
+
+  hostCol.appendChild(tbWrap);
+  hostCol.appendChild(convView);
+  body.appendChild(hostCol);
+
+  // Floating top-left overlay controls cluster
+  const overlayCluster = document.createElement('div');
+  overlayCluster.className = 'absolute left-0 top-0 flex items-center shrink-0 z-50';
+  overlayCluster.setRect({ left: 0, right: 200, top: 0, bottom: 40, width: 200, height: 40 });
+  const sbToggle = document.createElement('button');
+  sbToggle.setAttribute('data-testid', 'sidebar-toggle');
+  overlayCluster.appendChild(sbToggle);
+  body.appendChild(overlayCluster);
+
+  // Sidebar with project header + 2 conversation rows
+  const sidebarSplit = document.createElement('div');
+  sidebarSplit.setAttribute('data-testid', 'sidebar-split');
+  const sbPane = document.createElement('div');
+  const projGroup = document.createElement('div');
+  const projHeader = document.createElement('button');
+  projHeader.setAttribute('data-testid', 'project-header');
+  projHeader.textContent = 'Usage Monitor';
+  projGroup.appendChild(projHeader);
+
+  const navCalls = [];
+  const rowClickCalls = [];
+  const locationObj = { host, pathname, search: '?useWebSocket=false', href: `https://${host}${pathname}?useWebSocket=false` };
+
+  const makeSidebarRow = (id, title) => {
+    const row = document.createElement('div');
+    row.setAttribute('data-testid', 'conversation-row-sidebar');
+    row.setAttribute('href', `/c/${id}`);
+    const lbl = document.createElement('span');
+    lbl.className = 'truncate';
+    lbl.textContent = title;
+    row.appendChild(lbl);
+    row.addEventListener('click', () => {
+      rowClickCalls.push(id);
+      locationObj.pathname = `/c/${id}`;
+      locationObj.href = `https://${host}/c/${id}${locationObj.search}`;
+      convView.setAttribute('data-cascade-id', id);
+    });
+    return row;
+  };
+  const row1 = makeSidebarRow('11111111-1111-4111-8111-111111111111', 'Fix Fullscreen Message Box UI');
+  const row2 = makeSidebarRow('22222222-2222-4222-8222-222222222222', 'Improve Quota Table Spacing');
+  projGroup.appendChild(row1);
+  projGroup.appendChild(row2);
+  sbPane.appendChild(projGroup);
+  sidebarSplit.appendChild(sbPane);
+  body.appendChild(sidebarSplit);
+
+  const localStorage = initialStorage || createStorageMock();
+  const winListeners = new Map();
+
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    history: {
+      pushState(_st, _title, url) {
+        navCalls.push(url);
+        const u = new URL(url, `https://${host}`);
+        locationObj.pathname = u.pathname;
+        locationObj.search = u.search;
+        locationObj.href = u.href;
+        const m = u.pathname.match(/\/c\/([0-9a-f-]{36})/i);
+        if (m) convView.setAttribute('data-cascade-id', m[1]);
+        else convView.removeAttribute('data-cascade-id');
+      },
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
+    dispatchEvent(ev) {
+      for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+    },
+  };
+
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+
+  const code = fs.readFileSync(PINNED_TABS_PATH, 'utf8');
+  vm.runInNewContext(code, sandbox, { filename: 'pinned-tabs.js' });
+
+  return {
+    api: sandbox.__agPrismPinnedTabs,
+    document,
+    hostCol,
+    titlebar,
+    convView,
+    bcTitle,
+    projGroup,
+    row1,
+    row2,
+    sbPane,
+    localStorage,
+    locationObj,
+    navCalls,
+    rowClickCalls,
+    docListeners,
+  };
+}
+
+test('prismPinnedTabs defaults to on and normalizes across backend schema & runtime config', () => {
+  const defs = normalizeFullSettings({});
+  assert.equal(defs.prismPinnedTabs, 'on');
+
+  const offSettings = normalizeFullSettings({ prismPinnedTabs: 'off' });
+  assert.equal(offSettings.prismPinnedTabs, 'off');
+
+  const rtOn = mapSettingsToPrismRuntimeConfig(defs);
+  assert.equal(rtOn.pinnedTabs, 'on');
+
+  const rtOff = mapSettingsToPrismRuntimeConfig(offSettings);
+  assert.equal(rtOff.pinnedTabs, 'off');
+
+  assert.deepEqual(mapPrismPatchToSettingsPatch({ pinnedTabs: 'off' }), { prismPinnedTabs: 'off' });
+  assert.deepEqual(mapPrismPatchToSettingsPatch({ pinnedTabs: 'on' }), { prismPinnedTabs: 'on' });
+});
+
+test('prism-bundler compiles pinned-tabs.js into Channel 1 cleanly', () => {
+  const workDir = mkdtempSync(path.join(tmpdir(), 'ag-prism-pt-'));
+  const cachePath = path.join(workDir, '.prism-bundle-cache.json');
+  try {
+    const ch1 = buildPrismChannel1Expression(
+      { palette: 'obsidian', lightPreset: 'crystal', accentTone: 'cobalt', mascot: 'off', wallpaperEnabled: false, language: 'en' },
+      { cachePath, forceRecompile: true }
+    );
+    assert.match(ch1.expression, /__agPrismPinnedTabs/);
+    assert.doesNotThrow(() => new vm.Script(ch1.expression));
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('pinned-tabs manages pin/unpin/reorder, Option A behavior, in-place sidebar stars, and scope isolation', () => {
+  const sharedStorage = createStorageMock();
+  const env = mountPinnedTabsSandbox({ initialStorage: sharedStorage });
+
+  try {
+    env.api.sync({ pinnedTabs: 'on' });
+
+    // Initially 0 pinned tabs -> auto-collapsed (data-empty="1"), titlebar unmarked
+    let bar = env.document.getElementById('ag-prism-pinned-tabs');
+    assert.ok(bar, 'Pinned tabs bar should mount before titlebar wrapper');
+    assert.equal(env.hostCol.children[0], bar);
+    assert.equal(bar.getAttribute('data-empty'), '1');
+    assert.equal(env.titlebar.getAttribute('data-ag-pt-active'), null);
+
+    // Clicking star button on sidebar row 2 pins ONLY to top bar without moving sidebar DOM order
+    const starBtn2 = env.row2.querySelector('.ag-pt-star-btn');
+    assert.ok(starBtn2, 'Sidebar row 2 should receive in-place star button');
+    assert.equal(starBtn2.getAttribute('data-starred'), 'false');
+    starBtn2.click();
+    env.api.refresh();
+
+    assert.equal(env.api.getTabs().length, 1);
+    assert.equal(env.projGroup.children[1], env.row1, 'Sidebar row 1 must stay in-place');
+    assert.equal(env.projGroup.children[2], env.row2, 'Sidebar row 2 must stay in-place');
+    assert.equal(starBtn2.getAttribute('data-starred'), 'true');
+
+    // Option A: row 1 is active chat (unstarred), row 2 is pinned -> no active tab, Pin current shown
+    bar = env.document.getElementById('ag-prism-pinned-tabs');
+    assert.equal(bar.getAttribute('data-empty'), '0');
+    assert.equal(env.titlebar.getAttribute('data-ag-pt-active'), '1');
+    let tabsEls = bar.querySelectorAll('.ag-pt-tab');
+    assert.equal(tabsEls.length, 1);
+    assert.equal(tabsEls[0].getAttribute('data-active'), '0');
+
+    const pinCurrentBtn = bar.querySelector('.ag-pt-pin-current');
+    assert.ok(pinCurrentBtn, 'Option A must show Pin current when viewing an unstarred chat');
+
+    // Clicking Pin current pins row 1, marks it active, and hides Pin current
+    pinCurrentBtn.click();
+    env.api.refresh();
+
+    assert.equal(env.api.getTabs().length, 2);
+    tabsEls = bar.querySelectorAll('.ag-pt-tab');
+    assert.equal(tabsEls.length, 2);
+    assert.equal(tabsEls[0].getAttribute('data-active'), '0');
+    assert.equal(tabsEls[1].getAttribute('data-active'), '1');
+    assert.equal(bar.querySelector('.ag-pt-pin-current'), null);
+
+    // Reorder tabs & verify persistence + deduplication
+    env.api.pinTab({ id: '11111111-1111-4111-8111-111111111111', title: 'Duplicate' });
+    assert.equal(env.api.getTabs().length, 2);
+    env.api.reorderTab(1, 0);
+    env.api.refresh();
+    assert.deepEqual(
+      Array.from(env.api.getTabs(), (t) => t.id),
+      ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    );
+
+    // Clicking second tab delegates to mounted sidebar row click when available
+    bar.querySelectorAll('.ag-pt-tab')[1].click();
+    env.api.refresh();
+    assert.deepEqual(env.rowClickCalls, ['22222222-2222-4222-8222-222222222222']);
+    assert.equal(env.locationObj.pathname, '/c/22222222-2222-4222-8222-222222222222');
+    assert.equal(bar.querySelectorAll('.ag-pt-tab')[1].getAttribute('data-active'), '1');
+
+    // Collapsed / unmounted sidebar row falls back to history.pushState preserving useWebSocket
+    env.projGroup.removeChild(env.row1);
+    bar.querySelectorAll('.ag-pt-tab')[0].click();
+    env.api.refresh();
+    assert.equal(env.locationObj.pathname, '/c/11111111-1111-4111-8111-111111111111');
+    assert.equal(env.navCalls[0], '/c/11111111-1111-4111-8111-111111111111?useWebSocket=false');
+    assert.equal(bar.querySelectorAll('.ag-pt-tab')[0].getAttribute('data-active'), '1');
+    env.projGroup.insertBefore(env.row1, env.row2);
+
+    // Middle-click unpins tab cleanly
+    bar.querySelectorAll('.ag-pt-tab')[0].dispatchEvent({
+      type: 'auxclick',
+      button: 1,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    env.api.refresh();
+    assert.equal(env.api.getTabs().length, 1);
+
+    // Unpinning last tab auto-collapses bar back to empty
+    env.api.unpinTab('22222222-2222-4222-8222-222222222222');
+    env.api.refresh();
+    assert.equal(bar.getAttribute('data-empty'), '1');
+    assert.equal(env.titlebar.getAttribute('data-ag-pt-active'), null);
+
+    // Re-pin 1 tab then verify collapsed sidebar left inset calculation
+    env.api.pinTab({ id: '11111111-1111-4111-8111-111111111111', title: 'Tab One' });
+    env.hostCol.setRect({ left: 1, right: 1000, top: 0, bottom: 800, width: 999, height: 800 });
+    env.api.refresh();
+    assert.equal(bar.style.getPropertyValue('--ag-pt-left-inset'), '199px');
+
+    // Verify host scope isolation (SSH window has independent pinned list)
+    const sshEnv = mountPinnedTabsSandbox({
+      host: '127.0.0.1:44535',
+      initialStorage: sharedStorage,
+    });
+    sshEnv.api.sync({ pinnedTabs: 'on' });
+    assert.equal(sshEnv.api.getTabs().length, 0);
+    sshEnv.api.destroy();
+
+    // Destroy cleans up DOM cleanly
+    env.api.destroy();
+    assert.equal(env.document.getElementById('ag-prism-pinned-tabs'), null);
+    assert.equal(env.document.querySelectorAll('.ag-pt-star-btn').length, 0);
+    assert.equal(env.titlebar.getAttribute('data-ag-pt-active'), null);
+  } finally {
+    env.api.destroy();
+  }
+});
+

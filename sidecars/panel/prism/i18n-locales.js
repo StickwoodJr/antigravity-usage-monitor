@@ -1556,6 +1556,17 @@
     ],
     optSidebarNavFoldOff: ['全部显示', '全部顯示', 'Show All', 'すべて表示', '모두 표시', 'Mostrar todo', 'Tout afficher', 'Alle zeigen'],
     optSidebarNavFoldOn: ['收纳折叠', '收納折疊', 'Fold Extra', '収納する', '접어두기', 'Plegar extras', 'Replier', 'Einklappen'],
+    setPinnedTabsLabel: ['顶部固定会话标签', '頂部固定對話分頁', 'Pinned Conversation Tabs', 'ピン留め会話タブ', '고정 대화 탭', 'Pestañas de conversación fijadas', 'Onglets de conversation épinglés', 'Angeheftete Gesprächs-Tabs'],
+    setPinnedTabsDesc: [
+      '从侧栏给会话加星标，将其作为 Chrome 风格标签固定在顶部栏上方，折叠侧栏后也能快速切换。',
+      '從側欄為對話加星標，將其作為 Chrome 風格分頁固定在頂部列上方，摺疊側欄後也能快速切換。',
+      'Star conversations in the sidebar to pin them as Chrome-style tabs above the top bar for fast switching even with the sidebar minimized.',
+      'サイドバーで会話にスターを付けると、トップバー上部に Chrome 風タブとして固定され、サイドバーを閉じても素早く切り替えられます。',
+      '사이드바에서 대화에 별표를 표시하면 상단 바 위에 Chrome 스타일 탭으로 고정되어 사이드바를 접은 상태에서도 빠르게 전환할 수 있습니다.',
+      'Marca conversaciones con estrella en la barra lateral para fijarlas como pestañas estilo Chrome sobre la barra superior y cambiar rápido incluso con la barra lateral minimizada.',
+      'Ajoutez une étoile aux conversations dans la barre latérale pour les épingler en onglets style Chrome au-dessus de la barre supérieure et basculer rapidement même barre repliée.',
+      'Versehen Sie Unterhaltungen in der Seitenleiste mit einem Stern, um sie als Chrome-Tabs über der oberen Leiste anzuheften und auch bei minimierter Seitenleiste schnell zu wechseln.',
+    ],
 
     setCodeFontTitle: ['代码等宽字体', '程式碼等寬字型', 'Code Monospace Font', 'コード等幅フォント', '코드 고정폭 글꼴', 'Fuente monoespaciada', 'Police à chasse fixe', 'Monospace-Schrift'],
     setCodeFontDesc: [
