@@ -227,7 +227,8 @@ for (const route of BRIDGE_API_ROUTE_DEFS) {
         route.method,
         route.method === 'GET' &&
           route.action !== 'telemetry' &&
-          route.action !== 'prism_home_snapshot'
+          route.action !== 'prism_home_snapshot' &&
+          route.action !== 'perf_telemetry_get'
           ? undefined
           : data,
         req

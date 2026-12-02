@@ -30,23 +30,20 @@
     return Number.isFinite(n) ? M.max(0, M.min(1, n)) : fallback;
   }
 
-  function isVisibleAuraNode(el, skipSyncVis = false) {
+  function isVisibleAuraNode(el, _skipSyncVis = false) {
     if (!el || el.hidden === true || el.isConnected === false) return false;
+    if (typeof el.getAttribute === 'function' && el.getAttribute('aria-hidden') === 'true') return false;
     const st = el.style;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
-    if (typeof el.closest === 'function' && el.closest('[hidden], .hidden')) return false;
-    if (!skipSyncVis && typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
+    const cl = el.classList;
+    if (cl && (cl.contains('hidden') || cl.contains('invisible') || cl.contains('opacity-0'))) return false;
+    if (typeof el.closest === 'function' && el.closest('[hidden], .hidden, [aria-hidden="true"], .grid-rows-\\[0fr\\]')) return false;
     return true;
   }
 
-  let cachedRunningVal = false;
-  let cachedRunningAt = -1;
-  let cachedRunningEl = null;
-  let cachedRunningScope = null;
-  let cachedDecisionVal = false;
-  let cachedDecisionAt = -1;
-  let cachedDecisionEl = null;
-  let cachedDecisionScope = null;
+  let cacheEpoch = 0;
+  const runningCacheByScope = typeof WeakMap === 'function' ? new WeakMap() : null;
+  const decisionCacheByScope = typeof WeakMap === 'function' ? new WeakMap() : null;
   let cachedErrorAt = -1;
   let lastFullVisAt = -1;
   const seenErrorNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
@@ -88,6 +85,13 @@
   }
 
   function queryScopedIndicator(scope, sel, skipSyncVis) {
+    if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+      const first = document.querySelector(sel);
+      if (!first) return null;
+      if (!first.closest?.(SUBAGENT_SEL) && isWithinScope(first, scope) && isVisibleAuraNode(first, skipSyncVis)) {
+        return first;
+      }
+    }
     const nodes = scope.querySelectorAll(sel);
     for (const n of nodes) {
       if (n.closest?.(SUBAGENT_SEL)) continue;
@@ -112,20 +116,30 @@
     if (typeof document === 'undefined') return false;
     const scope = scopeEl && typeof scopeEl.querySelectorAll === 'function' ? scopeEl : document;
     const now = readNowMs();
-    if (cachedRunningScope === scope && cachedRunningAt >= 0 && M.abs(now - cachedRunningAt) < 200) {
-      return cachedRunningVal;
+    let entry = runningCacheByScope ? runningCacheByScope.get(scope) : null;
+    if (entry && entry.epoch === cacheEpoch && entry.at >= 0 && M.abs(now - entry.at) < 200) {
+      return entry.val;
     }
-    if (cachedRunningScope === scope && isLiveMatchedIndicator(cachedRunningEl, RUNNING_SEL, skipSyncVis, scope)) {
-      cachedRunningVal = true;
-      cachedRunningAt = now;
+    if (entry && isLiveMatchedIndicator(entry.el, RUNNING_SEL, skipSyncVis, scope)) {
+      entry.epoch = cacheEpoch;
+      entry.val = true;
+      entry.at = now;
       if (!skipSyncVis) lastFullVisAt = now;
       return true;
     }
-    cachedRunningEl = queryScopedIndicator(scope, RUNNING_SEL, skipSyncVis);
-    const running = !!(cachedRunningEl);
-    cachedRunningScope = scope;
-    cachedRunningVal = running;
-    cachedRunningAt = now;
+    const hit = queryScopedIndicator(scope, RUNNING_SEL, skipSyncVis);
+    const running = !!(hit);
+    if (runningCacheByScope) {
+      if (!entry) {
+        entry = { epoch: cacheEpoch, val: running, at: now, el: hit };
+        runningCacheByScope.set(scope, entry);
+      } else {
+        entry.epoch = cacheEpoch;
+        entry.val = running;
+        entry.at = now;
+        entry.el = hit;
+      }
+    }
     if (!skipSyncVis) lastFullVisAt = now;
     return running;
   }
@@ -134,32 +148,49 @@
     if (typeof document === 'undefined') return false;
     const scope = scopeEl && typeof scopeEl.querySelectorAll === 'function' ? scopeEl : document;
     const now = readNowMs();
-    if (cachedDecisionScope === scope && cachedDecisionAt >= 0 && M.abs(now - cachedDecisionAt) < 200) {
-      return cachedDecisionVal;
+    let entry = decisionCacheByScope ? decisionCacheByScope.get(scope) : null;
+    if (entry && entry.epoch === cacheEpoch && entry.at >= 0 && M.abs(now - entry.at) < 400) {
+      return entry.val;
     }
-    if (cachedDecisionScope === scope && isLiveMatchedIndicator(cachedDecisionEl, DECISION_SEL, skipSyncVis, scope)) {
-      cachedDecisionVal = true;
-      cachedDecisionAt = now;
+    if (entry && isLiveMatchedIndicator(entry.el, DECISION_SEL, skipSyncVis, scope)) {
+      entry.epoch = cacheEpoch;
+      entry.val = true;
+      entry.at = now;
       return true;
     }
-    cachedDecisionEl = queryScopedIndicator(scope, DECISION_SEL, skipSyncVis);
-    const awaiting = !!(cachedDecisionEl);
-    cachedDecisionScope = scope;
-    cachedDecisionVal = awaiting;
-    cachedDecisionAt = now;
+    const hit = queryScopedIndicator(scope, DECISION_SEL, skipSyncVis);
+    const awaiting = !!(hit);
+    if (decisionCacheByScope) {
+      if (!entry) {
+        entry = { epoch: cacheEpoch, val: awaiting, at: now, el: hit };
+        decisionCacheByScope.set(scope, entry);
+      } else {
+        entry.epoch = cacheEpoch;
+        entry.val = awaiting;
+        entry.at = now;
+        entry.el = hit;
+      }
+    }
     return awaiting;
   }
 
+  const ERR_SEL = '.ag-cs-thinking-spark[data-state="error"], [data-testid="agent-error"], [role="alert"][data-error="true"]';
   function consumeFreshDomError(convView) {
     if (!seenErrorNodes || typeof document === 'undefined') return false;
     const now = readNowMs();
-    if (cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < 240) return false;
+    if (cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < 400) return false;
     cachedErrorAt = now;
     const scope = convView || document;
+    if (typeof scope.querySelector === 'function') {
+      const first = scope.querySelector(ERR_SEL);
+      if (!first) return false;
+      if (!first.closest?.('[data-testid="subagent-tab-conversation"]') && !seenErrorNodes.has(first) && isVisibleAuraNode(first)) {
+        seenErrorNodes.add(first);
+        return true;
+      }
+    }
     if (typeof scope.querySelectorAll !== 'function') return false;
-    const errs = scope.querySelectorAll(
-      '.ag-cs-thinking-spark[data-state="error"], [data-testid="agent-error"], [role="alert"][data-error="true"]'
-    );
+    const errs = scope.querySelectorAll(ERR_SEL);
     let hitFresh = false;
     for (const n of errs) {
       if (n.closest?.('[data-testid="subagent-tab-conversation"]')) continue;
@@ -583,8 +614,7 @@
     }
 
     function prime() {
-      cachedRunningAt = -1;
-      cachedDecisionAt = -1;
+      cacheEpoch += 1;
       cachedErrorAt = -1;
       if (isDestroyed() || !isHomeRippleEnabled()) return;
       const cv = findConvAuraView();
@@ -595,8 +625,7 @@
 
     function sync(preserveCache = false) {
       if (!preserveCache) {
-        cachedRunningAt = -1;
-        cachedDecisionAt = -1;
+        cacheEpoch += 1;
         cachedErrorAt = -1;
       }
       if (isDestroyed() || !isHomeRippleEnabled()) {
@@ -730,6 +759,7 @@
       let pendingH = 0;
       let hasPendingResize = false;
       let lastRoAt = -1;
+      let lastTypingAt = 0;
 
       const RESIZE_DEBOUNCE_MS = 120;
       const RESIZE_BURST_WINDOW_MS = 180;
@@ -792,7 +822,8 @@
         if (isH()) return releaseBacking();
         const h = parentH > 0 ? M.max(1, M.round(parentH * CONV_AURA_HEIGHT_RATIO)) : 0;
         const rawDpr = (typeof window !== 'undefined' && Number(window.devicePixelRatio)) || 1;
-        const dpr = rippleCore?.resolveHorizonDpr ? rippleCore.resolveHorizonDpr(rawDpr, 0.72) : M.min(rawDpr, 1) * 0.72;
+        const dprScale = state.glow?.isSoftware ? 0.32 : 0.45;
+        const dpr = rippleCore?.resolveHorizonDpr ? rippleCore.resolveHorizonDpr(rawDpr, dprScale) : M.min(rawDpr, 1) * dprScale;
         const need = bkRel || (w > 0 && h > 0 && (!glowCanvas.width || !glowCanvas.height));
         if (!need && w === state.width && h === state.height && dpr === state.dpr) return;
         state.width = w;
@@ -810,7 +841,7 @@
         if (w > 0 && parentH > 0) applySize(w, parentH);
         else if (bkRel && state.width > 0 && state.height > 0) {
           bkRel = state.backingReleased = drawnOnce = false;
-          resizeGlow(state.width, state.height, state.dpr || 0.72);
+          resizeGlow(state.width, state.height, state.dpr || 0.45);
         } else if (!bkRel) applySize(w, parentH);
       }
 
@@ -833,6 +864,8 @@
         state.rafId = 0;
         frameWanted = false;
         if (isDestroyed() || convAura !== state) return;
+        const _perfT0 = readNowMs();
+        try {
         if (isH()) { releaseBacking(); return; }
 
         const ambient = resolveAmbient();
@@ -884,23 +917,28 @@
         }
 
         // Split-Rate 300Hz VSync throttle; on real WebGL2 with explicit targetFps (minGap>0), drive smooth VSync 60fps for active phases and ~30fps (33ms) for pre-sleep settling phases
+        const isSw = Boolean(state.glow?.isSoftware);
         const isGpuGlow = !!(state.glow && state.glow.mode === 'webgl2');
         const minGap = isGpuGlow && typeof getMinFrameGapMs === 'function' ? Number(getMinFrameGapMs() || 0) : 0;
         const smoothGpu = isGpuGlow && minGap > 0;
         const isPreSleepPhase = !inLiftoffEbb && (phase === 'idle' || phase === 'awaiting-decision' || phase === 'long-task-complete');
-        const smoothActiveGpu = smoothGpu && !isPreSleepPhase;
+        const smoothActiveGpu = smoothGpu && !isPreSleepPhase && !isSw;
         const smoothPreSleep = smoothGpu && isPreSleepPhase;
         const isBurstTransient = inLiftoffEbb || phase === 'start';
+        const isTypingBurst = lastTypingAt > 0 && now - lastTypingAt < 450;
+        const steadyRunningGap = isSw ? (isTypingBurst ? 100 : 66) : (isTypingBurst ? 50 : 33);
         const schedFrameMs = smoothPreSleep
-          ? M.max(33, minGap)
+          ? M.max(isSw ? 66 : 33, minGap)
           : smoothActiveGpu
-          ? (minGap > 0 ? minGap : 16)
-          : (phase === 'idle' ? M.max(160, opt.frameMs || 160) : opt.frameMs || 32);
-        const burstGap = M.max(minGap, inLiftoffEbb ? 16 : 20);
+          ? (isBurstTransient ? M.max(24, minGap) : M.max(steadyRunningGap, minGap))
+          : (phase === 'idle'
+            ? M.max(160, opt.frameMs || 160)
+            : (isBurstTransient ? M.max(isSw ? 50 : 24, opt.frameMs || 24) : M.max(steadyRunningGap, opt.frameMs || 32)));
+        const burstGap = isSw ? M.max(minGap, 50) : M.max(minGap, inLiftoffEbb ? 20 : 24);
         const effectiveMinGap = smoothPreSleep
           ? M.max(31, schedFrameMs - 2)
           : smoothActiveGpu
-          ? (minGap > 0 ? M.max(0, minGap - 2) : 15)
+          ? M.max(0, schedFrameMs - 2)
           : isBurstTransient
           ? burstGap
           : M.max(minGap, M.max(0, schedFrameMs - 2));
@@ -916,10 +954,10 @@
         forceImmediateDraw = false;
 
         if (!bypassThrottle && allowLivingFlow && effectiveMinGap > 0 && lastGpuDrawAt > 0 && now - lastGpuDrawAt < effectiveMinGap) {
-          if (smoothActiveGpu) { wake(false); return; }
           const rem = M.max(4, M.ceil(effectiveMinGap - (now - lastGpuDrawAt)));
+          if (smoothActiveGpu && rem <= 12) { wake(false); return; }
           clearTimeout(state.timer);
-          state.timer = setTimeout(() => wake(false), rem);
+          state.timer = setTimeout(() => wake(false), smoothActiveGpu ? M.max(4, rem - 2) : rem);
           return;
         }
 
@@ -1002,8 +1040,11 @@
           nextDelay = M.min(nextDelay, M.max(20, CONV_AURA_IDLE_SLEEP_MS - phaseElapsed + 4));
         }
         clearTimeout(state.timer);
-        if (smoothActiveGpu) { wake(false); return; }
-        state.timer = setTimeout(() => wake(false), nextDelay);
+        if (smoothActiveGpu && nextDelay <= 18) { wake(false); return; }
+        state.timer = setTimeout(() => wake(false), smoothActiveGpu ? M.max(8, nextDelay - 2) : nextDelay);
+        } finally {
+          try { G.__agPerfProbe?.recordSpan?.('convAura.draw', readNowMs() - _perfT0); } catch {}
+        }
       }
 
       function wake(immediate = false) {
@@ -1057,10 +1098,18 @@
           if (convAura && convAura.convView !== cv) sync(false);
         }
       };
+      const onTypingKey = (ev) => {
+        const t = ev && ev.target;
+        if (!t) return;
+        if (t.isContentEditable === true || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') {
+          lastTypingAt = readNowMs();
+        }
+      };
       const capOpt = { capture: true, passive: true };
       document.addEventListener('visibilitychange', onVis);
       document.addEventListener('focusin', onPaneAct, capOpt);
       document.addEventListener('pointerdown', onPaneAct, capOpt);
+      document.addEventListener('keydown', onTypingKey, capOpt);
       const wRef = typeof window !== 'undefined' ? window : null;
       wRef?.addEventListener?.('blur', onBlur);
       wRef?.addEventListener?.('focus', onFocus);
@@ -1076,6 +1125,7 @@
           document.removeEventListener('visibilitychange', onVis);
           document.removeEventListener('focusin', onPaneAct, capOpt);
           document.removeEventListener('pointerdown', onPaneAct, capOpt);
+          document.removeEventListener('keydown', onTypingKey, capOpt);
         }
         wRef?.removeEventListener?.('blur', onBlur);
         wRef?.removeEventListener?.('focus', onFocus);

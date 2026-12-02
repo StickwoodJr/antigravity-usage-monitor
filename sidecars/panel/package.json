@@ -10,6 +10,7 @@
     "standalone": "node standalone.mjs",
     "workbench": "node scripts/workbench-dev.mjs",
     "dev:audit": "node scripts/dev-antigravity-harness.mjs",
+    "perf:collect": "node scripts/perf-telemetry.mjs",
     "test": "node --test test/*.test.mjs"
   }
 }

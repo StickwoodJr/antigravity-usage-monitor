@@ -55,6 +55,7 @@ import {
 } from './endpoint-registry.mjs';
 import { getLocalHubPorts } from './ls-discovery.mjs';
 import { callLsRpc, getContextModelCatalog } from './ls-rpc.mjs';
+import { recordBackendPerfSpan } from './perf-telemetry-store.mjs';
 
 const windowBridgeRef = `window[${JSON.stringify(WINDOW_BRIDGE_KEY)}]`;
 const windowOverlayRef = `window[${JSON.stringify(WINDOW_OVERLAY_KEY)}]`;
@@ -1873,6 +1874,7 @@ export function createWindowBridgeController(options) {
   }
 
   async function evaluateOnTarget(wsUrl, expression, timeoutMsOverride = 0) {
+    const perfT0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     const WS = WebSocketImpl || globalThis.WebSocket;
     if (typeof WS !== 'function') {
       throw new Error('WebSocket runtime unavailable');
@@ -1935,6 +1937,8 @@ export function createWindowBridgeController(options) {
           // 忽略关闭异常
         }
       }
+      const perfNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      recordBackendPerfSpan('bridge.cdpEval', Math.max(0, perfNow - perfT0));
     }
   }
 
@@ -2856,10 +2860,17 @@ export function createWindowBridgeController(options) {
   }
 
   function syncAllWindows(opts = {}) {
+    const timedRun = (runOpts) => {
+      const perfT0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      return runSyncInternal(runOpts).finally(() => {
+        const perfNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        recordBackendPerfSpan('bridge.syncAllWindows', Math.max(0, perfNow - perfT0));
+      });
+    };
     if (syncInFlight) {
-      return syncInFlight.then(() => runSyncInternal(opts));
+      return syncInFlight.then(() => timedRun(opts));
     }
-    syncInFlight = runSyncInternal(opts).finally(() => {
+    syncInFlight = timedRun(opts).finally(() => {
       syncInFlight = null;
     });
     return syncInFlight;

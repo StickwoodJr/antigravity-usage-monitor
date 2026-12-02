@@ -817,6 +817,7 @@
 
     function syncCodeBlocks() {
       if (isDead() || !doc?.querySelectorAll) return;
+      if (!qs(doc, 'pre')) return;
       const views = findAllConvViews();
       const convScopes = views.length > 0 ? views : [findPrimaryConvView()].filter(Boolean);
       const streamingPres = new Set();
@@ -1507,6 +1508,7 @@
 
     function syncPermissionsMenuState() {
       if (isDead() || !doc?.querySelectorAll) return;
+      if (!qs(doc, '[data-testid="permissions-menu"]')) return;
       const menus = qa(doc, '[data-testid="permissions-menu"]');
       if (!menus.length) return;
       mut(() => {
@@ -1541,11 +1543,21 @@
     function syncSubagentRunningAmbient() {
       if (isDead() || !doc?.querySelectorAll) return;
       const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
-      const rows = qa(doc, '[data-testid="subagent-node"], [data-testid="running-row"], [data-testid="background-task-row"]');
-      const sps = qa(doc, '[data-testid="step-plan"]');
-      const ovPanels = qa(doc, '[data-testid="overview-panel"]');
-      const ovShells = qa(doc, '[data-ag-cs-overview-shell="1"]');
-      const runPanels = qa(doc, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]');
+      const ambientEls = qa(
+        doc,
+        '[data-testid="subagent-node"], [data-testid="running-row"], [data-testid="background-task-row"], [data-testid="step-plan"], [data-testid="overview-panel"], [data-ag-cs-overview-shell="1"], [data-testid="running-items-panel"].grid-rows-\\[1fr\\]'
+      );
+      if (!ambientEls.length) return;
+      const rows = [], sps = [], ovPanels = [], ovShells = [], runPanels = [];
+      for (let i = 0; i < ambientEls.length; i++) {
+        const el = ambientEls[i];
+        const tid = ga(el, 'data-testid');
+        if (tid === 'subagent-node' || tid === 'running-row' || tid === 'background-task-row') rows.push(el);
+        else if (tid === 'step-plan') sps.push(el);
+        else if (tid === 'overview-panel') ovPanels.push(el);
+        else if (tid === 'running-items-panel' && el.classList?.contains?.('grid-rows-[1fr]')) runPanels.push(el);
+        if (ga(el, 'data-ag-cs-overview-shell') === '1') ovShells.push(el);
+      }
       let anyInRun = false;
       for (const rp of runPanels) {
         if (qs(rp, SP)) { anyInRun = true; break; }
@@ -1981,8 +1993,10 @@
       lastSyncedLang = curLang;
       if (isFull || flags.c || flags.l || flags.r || flags.s) syncCascadeChange(true);
       if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
+      if (isFull || flags.l || flags.r || flags.t || langChanged) {
         syncCodeBlocks();
+      }
+      if (isFull || flags.l || flags.r || flags.t || langChanged || outlineOpen) {
         syncNavRails();
       }
       if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
@@ -1997,7 +2011,7 @@
       if (isFull || flags.g || flags.o || flags.r) {
         syncSettingsDialogChrome(doc, mut, setA);
       }
-      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
+      if (isFull || flags.l || flags.r || flags.t || langChanged) {
         try {
           win?.__agPrismInlineDiff?.sync?.(getConfig(), {
             t: tFn,

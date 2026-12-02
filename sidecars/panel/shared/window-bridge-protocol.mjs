@@ -6,6 +6,11 @@ export const LOCAL_ENDPOINT_ID = 'local';
 export const WINDOW_OVERLAY_KEY = '__AGUsageMonitorOverlay';
 export const CONTEXT_WINDOWS_GLOBAL_KEY = '__AGUsageMonitorContextWindows';
 
+export const PERF_TELEMETRY_MSG_TYPES = Object.freeze({
+  push: 'ag-usage-monitor:perf-telemetry-push',
+  ack: 'ag-usage-monitor:perf-telemetry-ack',
+});
+
 export const WINDOW_OVERLAY_METHODS = Object.freeze({
   ensureAlive: 'ensureAlive',
   getDockKind: 'getDockKind',
@@ -64,6 +69,16 @@ export const BRIDGE_API_ROUTE_DEFS = Object.freeze([
     path: '/api/prism/omni-status',
     method: 'GET',
     action: 'prism_omni_status',
+  }),
+  Object.freeze({
+    path: '/api/perf-telemetry',
+    method: 'GET',
+    action: 'perf_telemetry_get',
+  }),
+  Object.freeze({
+    path: '/api/perf-telemetry',
+    method: 'POST',
+    action: 'perf_telemetry_post',
   }),
 ]);
 

@@ -41,6 +41,7 @@ import {
   saveJson,
 } from './config.mjs';
 import { resolveEndpointContext } from './endpoint-registry.mjs';
+import { recordBackendPerfSpan } from './perf-telemetry-store.mjs';
 import { buildPrismHomeSnapshot } from './prism-home-adapter.mjs';
 import { resolveDevToolsPortCandidates } from './window-bridge.mjs';
 
@@ -501,6 +502,8 @@ export function createPrismCdpHost(options = {}) {
     if (!isAllowedMainFrameBindingEvent(params, session.mainFrameId, session.allowedMainContextIds)) {
       return;
     }
+    const perfT0 = performance.now();
+    try {
     const name = String(params?.name || '');
     let msg = null;
     try {
@@ -628,6 +631,9 @@ export function createPrismCdpHost(options = {}) {
         });
       }
     }
+    } finally {
+      recordBackendPerfSpan('prismCdp.bindingCall', performance.now() - perfT0);
+    }
   }
 
   async function attachPageTarget(target) {
@@ -745,6 +751,8 @@ export function createPrismCdpHost(options = {}) {
 
   async function scanAndAttachTargets() {
     if (stopped) return;
+    const perfT0 = performance.now();
+    try {
     const ports = findReadOnlyDevToolsPorts();
     for (const port of ports) {
       if (stopped) return;
@@ -802,6 +810,9 @@ export function createPrismCdpHost(options = {}) {
         }
       }
       break;
+    }
+    } finally {
+      recordBackendPerfSpan('prismCdp.scanTargets', performance.now() - perfT0);
     }
   }
 

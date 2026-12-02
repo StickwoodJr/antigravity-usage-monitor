@@ -53,6 +53,11 @@ import {
   syncCloudCatalog,
 } from './plugin-updater.mjs';
 import { getCloudStatus } from './pricing-catalog.mjs';
+import {
+  ingestPerfTelemetrySnapshot,
+  readPerfTelemetryStore,
+  recordBackendPerfSpan,
+} from './perf-telemetry-store.mjs';
 import { buildTelemetryPayload, clearTelemetryBuilderMemo } from './telemetry-builder.mjs';
 import {
   ensureDesktopLaunchEntriesConfigured,
@@ -244,6 +249,7 @@ function projectDisplayTelemetry(payload, requestedRevision) {
 }
 
 export async function executeTelemetryAction(data, opts = {}) {
+  const perfT0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   const { onRestart = null } = opts || {};
   const epCtx = resolveActionEndpoint(data, opts);
   if (!epCtx.ok) {
@@ -293,6 +299,8 @@ export async function executeTelemetryAction(data, opts = {}) {
     throw err;
   } finally {
     trackEndpointRequestEnd(epCtx.endpoint);
+    const perfNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    recordBackendPerfSpan('telemetry.build', Math.max(0, perfNow - perfT0));
   }
   if (
     bootBundleVersion &&
@@ -890,6 +898,38 @@ export function executePrismOmniStatusAction() {
   };
 }
 
+export function executePerfTelemetryGetAction(data = undefined) {
+  const payload = readPerfTelemetryStore({
+    limit: data?.limit,
+    source: data?.source,
+    clear: data?.clear,
+  });
+  return {
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify(payload),
+  };
+}
+
+export function executePerfTelemetryPostAction(data = undefined) {
+  if (!isPlainObject(data)) {
+    return {
+      status: 400,
+      contentType: 'application/json',
+      headers: { 'Cache-Control': 'no-store' },
+      body: JSON.stringify({ ok: false, error: 'Invalid perf telemetry payload' }),
+    };
+  }
+  const result = ingestPerfTelemetrySnapshot(data);
+  return {
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify(result),
+  };
+}
+
 const BRIDGE_ROUTE_LOOKUP = new Map(
   BRIDGE_API_ROUTE_DEFS.map((r) => [`${r.method}:${r.path}`, r.action])
 );
@@ -956,6 +996,10 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       return executePrismWallpaperAction(data);
     case 'prism_omni_status':
       return executePrismOmniStatusAction();
+    case 'perf_telemetry_get':
+      return executePerfTelemetryGetAction(data);
+    case 'perf_telemetry_post':
+      return executePerfTelemetryPostAction(data);
     default:
       return {
         status: 404,

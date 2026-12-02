@@ -74,17 +74,29 @@
       if (convHost) setAttrIfChanged(convHost, H_ATTR, '1');
     }
 
-    function isConvBlocked() {
+    let holeDomBlocked = false;
+    let holeDomCheckAt = -1e9;
+
+    function isConvBlocked(forceDomScan = false) {
       const d = docOf();
       const h = d?.documentElement;
-      return Boolean(
+      if (
         motionReduced() ||
-          ga(h, 'data-ag-cs-motion') === 'off' ||
-          ga(h, 'data-ag-prism-wallpaper') === 'on' ||
-          hasHole(h) ||
-          hasHole(d?.body) ||
+        ga(h, 'data-ag-cs-motion') === 'off' ||
+        ga(h, 'data-ag-prism-wallpaper') === 'on' ||
+        hasHole(h) ||
+        hasHole(d?.body)
+      ) {
+        return true;
+      }
+      const now = nowOf();
+      if (forceDomScan || now - holeDomCheckAt > 1000) {
+        holeDomCheckAt = now;
+        holeDomBlocked = Boolean(
           d?.querySelector?.('[data-has-browser-hole="true"],[data-has-drawer-browser-hole="true"]')
-      );
+        );
+      }
+      return holeDomBlocked;
     }
 
     function convLv() {
@@ -102,7 +114,7 @@
       const home = d.querySelector('.agy-home');
       if (home) return isAllowed() ? { mode: 'home', root: home, level: 'off' } : null;
       const lv = convLv();
-      if (lv === 'off' || isConvBlocked() || !isF(d.querySelectorAll)) return null;
+      if (lv === 'off' || isConvBlocked(true) || !isF(d.querySelectorAll)) return null;
       const views = Array.from(d.querySelectorAll('[data-testid="conversation-view"]')).filter(
         (v) => !v.hidden && v.style?.display !== 'none' && v.style?.visibility !== 'hidden' && !v.closest?.('[data-testid="subagent-tab-conversation"]')
       );
@@ -158,6 +170,24 @@
       return t;
     }
 
+    const palAuraScratch = { x: 0, y: 0, radius: 230, strength: 0, active: false };
+    const palScratch = {
+      ink: null,
+      wave: null,
+      dark: true,
+      fontFamily: 'ui-monospace, Consolas, monospace',
+      conv: false,
+      alphaScale: 1,
+      nebulaLiftScale: 1,
+      auraLiftScale: 1,
+      prismStrength: 1,
+      ambientIntensity: 1,
+      spectrum: 'default',
+      nebula: undefined,
+      aura: palAuraScratch,
+      auraPhase: 0,
+    };
+
     function buildPal(tok, aSt, now, ambRaw, sp, mode, lv) {
       const t = tok || defTokens(isDarkTheme(), sp);
       const amb = cl(Number.isFinite(ambRaw) ? ambRaw : 1, 0, 1);
@@ -167,22 +197,25 @@
       const fd = aSt?.f ?? 1;
       const on = Boolean(aSt?.active && fd > 0.005 && !motionReduced() && amb > 0.001);
       const baseP = sp === 'mono' ? 0.45 : 1;
-      return {
-        ink: t.ink,
-        wave: t.wave,
-        dark: t.dark,
-        fontFamily: t.fontFamily,
-        conv: c,
-        alphaScale: cp ? (amb <= 0.001 ? 0 : cp[0]) : 1,
-        nebulaLiftScale: cp ? cp[1] : 1,
-        auraLiftScale: cp ? cp[2] : 1,
-        prismStrength: amb * baseP * (cp ? cp[8] : 1),
-        ambientIntensity: amb,
-        spectrum: sp,
-        nebula: amb <= 0.001 ? false : undefined,
-        aura: on ? { x: aSt.x, y: aSt.y, radius, strength: amb * (cp ? cp[3] : 1) * fd, active: true } : { x: 0, y: 0, radius, strength: 0, active: false },
-        auraPhase: (now || 0) * (cp ? 0.00045 + 0.00015 * cp[3] : 0.0006),
-      };
+      palAuraScratch.x = on ? aSt.x : 0;
+      palAuraScratch.y = on ? aSt.y : 0;
+      palAuraScratch.radius = radius;
+      palAuraScratch.strength = on ? amb * (cp ? cp[3] : 1) * fd : 0;
+      palAuraScratch.active = on;
+      palScratch.ink = t.ink;
+      palScratch.wave = t.wave;
+      palScratch.dark = t.dark;
+      palScratch.fontFamily = t.fontFamily;
+      palScratch.conv = c;
+      palScratch.alphaScale = cp ? (amb <= 0.001 ? 0 : cp[0]) : 1;
+      palScratch.nebulaLiftScale = cp ? cp[1] : 1;
+      palScratch.auraLiftScale = cp ? cp[2] : 1;
+      palScratch.prismStrength = amb * baseP * (cp ? cp[8] : 1);
+      palScratch.ambientIntensity = amb;
+      palScratch.spectrum = sp;
+      palScratch.nebula = amb <= 0.001 ? false : undefined;
+      palScratch.auraPhase = (now || 0) * (cp ? 0.00045 + 0.00015 * cp[3] : 0.0006);
+      return palScratch;
     }
 
     function bindRoot(el, m, add) {
@@ -318,6 +351,7 @@
       let lsa = 0;
       let lcma = 0;
       let lastSkimAt = 0;
+      let lastTypingAt = 0;
       let carry = 0;
       let tok = null;
       let cRect = null;
@@ -332,6 +366,7 @@
       let wb = false;
       let pw = 0;
       let ph = 0;
+      let knownSwGl = false;
       let shrunk = false;
       let fLost = false, gLost = false, recTries = 0, aT = null, wSlp = 0, aWk = 0;
 
@@ -503,13 +538,19 @@
         if (c.width && g.width) state.field.setCalmZones([{ x: g.left - c.left - 28, y: g.top - c.top - 14, w: g.width + 56, h: g.height + 28 }]);
       }
 
+      function resolveFieldDpr() {
+        if (knownSwGl || state.field?.isSoftware) return 0.5;
+        const raw = (typeof window !== 'undefined' && Number(window.devicePixelRatio)) || 1;
+        return state.mode === 'conv' ? M.min(raw, 1) : M.min(raw, 1.25);
+      }
+
       function layout() {
         const cur = state.root;
         if (!cur) return;
         if (d.hidden) return reclaim();
         const w = M.max(0, Number(cur.clientWidth) || 0);
         const h = M.max(0, Number(cur.clientHeight) || 0);
-        const dpr = M.min(window.devicePixelRatio || 1, 2);
+        const dpr = resolveFieldDpr();
         const gc = state.glowCanvas;
         const lostF = fLost || isLost(canvas, state.field);
         const cw = rippleCore.RIPPLE.cellWidth;
@@ -544,14 +585,21 @@
         state.cols = cols;
         state.rows = rows;
         state.dpr = dpr;
-        pw = M.round(cols * cw * dpr);
-        ph = M.round(rows * ch * dpr);
+        pw = cols > 0 ? M.max(1, M.round(cols * cw * dpr)) : 0;
+        ph = rows > 0 ? M.max(1, M.round(rows * ch * dpr)) : 0;
         shrunk = drawn = false;
         force1 = true;
         state.field.dispose(true);
         syncG(w, h);
         state.waves = rippleCore.createWaveField(cols, rows);
         state.field = mountField(cols, rows, was2d && !lostF, lostF);
+        if (!knownSwGl && state.field?.isSoftware) {
+          knownSwGl = true;
+          state.dpr = 0.5;
+          pw = cols > 0 ? M.max(1, M.round(cols * cw * 0.5)) : 0;
+          ph = rows > 0 ? M.max(1, M.round(rows * ch * 0.5)) : 0;
+          setCvSz(cols, rows);
+        }
         tok = sampleTok(canvas);
         cRect = null;
         updateCalm();
@@ -565,7 +613,8 @@
         setAttrIfChanged(host, 'data-ripple-sleep', '1');
       }
 
-      function wake() {
+      function wake(forceImmediate = true) {
+        if (!forceImmediate && !state.sleeping && timer && !force1 && drawn && !shrunk) return;
         if (timer) { clearTimeout(timer); timer = 0; }
         if (isDestroyed() || state.parked || wanted) return;
         if (d.hidden) return reclaim();
@@ -589,6 +638,8 @@
         state.rafId = 0;
         wanted = false;
         if (isDestroyed() || state.parked || (rippleMount !== state && rippleMount !== null)) return;
+        const _perfT0 = nowOf();
+        try {
         if (d.hidden) return reclaim();
         if (state.mode === 'conv' && isConvBlocked()) return parkRipple();
         const streaming = isStr();
@@ -600,15 +651,23 @@
         const recentInteraction = wavesLive || (auraState.active && lsa > 0 && now - lsa < 500) || (tideAt > 0 && now - tideAt < 480);
         const activeFull = state.mode === 'home' || state.convLevel === 'full';
         const swGl = Boolean(state.field?.isSoftware || state.glow?.isSoftware);
+        const isTypingBurst = lastTypingAt > 0 && now - lastTypingAt < 450;
+        const convCap = state.mode === 'conv'
+          ? (recentInteraction ? (isTypingBurst ? (streaming ? 66 : 50) : 33) : (isTypingBurst ? 100 : 80))
+          : (isTypingBurst ? (streaming ? 66 : 50) : (streaming ? 1000 / 60 : 0));
+        const swGap = state.mode === 'conv'
+          ? (isTypingBurst ? 120 : (streaming ? 80 : 66))
+          : (isTypingBurst ? 100 : (activeFull && recentInteraction ? 50 : 66));
         const minGap = swGl
-          ? (activeFull && recentInteraction ? M.max(50, rawGap) : M.max(66, rawGap))
-          : (streaming ? M.max(rawGap, 1000 / 60) : rawGap);
+          ? M.max(swGap, rawGap)
+          : M.max(rawGap, convCap);
         const rem = minGap - (now - lastDraw);
-        const dueTol = !swGl ? M.max(0, vsDt * 0.5) : 0;
+        const dueTol = !swGl ? M.max(0, M.min(8, vsDt * 0.5)) : 0;
         if (!still && drawn && !force1 && minGap > 0 && lastDraw > 0 && rem > dueTol && !hP()) {
-          if (swGl && typeof setTimeout === 'function' && rem > M.max(8, vsDt * 2)) {
+          if (typeof setTimeout === 'function' && rem > M.max(8, M.min(16, vsDt * 1.5))) {
             if (timer) clearTimeout(timer);
-            timer = setTimeout(() => { timer = 0; wake(); }, M.max(4, M.ceil(rem)));
+            const waitMs = swGl ? M.max(4, M.ceil(rem)) : M.max(4, M.ceil(rem - 2));
+            timer = setTimeout(() => { timer = 0; wake(); }, waitMs);
           } else wake();
           return;
         }
@@ -665,7 +724,18 @@
         }
 
         if (isDestroyed() || hP() || still || !(inT || busy || inI || aRec)) enterIdleSleep();
-        else wake();
+        else {
+          const spent = M.max(0, nowOf() - lastDraw);
+          const nextWait = minGap - spent;
+          if (typeof setTimeout === 'function' && nextWait > 14) {
+            if (timer) clearTimeout(timer);
+            const waitMs = swGl ? M.max(8, M.ceil(nextWait)) : M.max(6, M.ceil(nextWait - 2));
+            timer = setTimeout(() => { timer = 0; wake(); }, waitMs);
+          } else wake();
+        }
+        } finally {
+          try { G.__agPerfProbe?.recordSpan?.('homeRipple.draw', nowOf() - _perfT0); } catch {}
+        }
       }
 
       state.wake = wake;
@@ -716,11 +786,11 @@
         const cp = c ? C_P[state.convLevel] || C_P.medium : null;
         const nr = nowOf();
         if (c) {
-          const moveGap = state.field?.isSoftware ? cp[4] : M.min(cp[4], 8);
+          const moveGap = M.max(16, cp[4]);
           if ((lcma > 0 && nr - lcma < moveGap) || isIgnoredConv(ev.target, false)) return;
           lcma = nr;
         }
-        if (!cRect || nr - cRectAt > 1500) {
+        if (!cRect || nr - cRectAt > 4000) {
           cRect = canvas.getBoundingClientRect();
           cRectAt = nr;
         }
@@ -732,7 +802,7 @@
           if (auraState.active) { auraState.active = false; force1 = true; invNonGl(); wake(); }
           return;
         }
-        const now = nowOf();
+        const now = nr;
         const amb = ambScale();
         if (amb > 0.001 && lx !== null && ly !== null) {
           const dist = M.hypot(x - lx, y - ly);
@@ -741,7 +811,7 @@
           const cs = cp ? cp[6] : 56;
           if (spd >= ms) {
             carry += dist;
-            if (carry >= cs && now - lastSkimAt >= (state.field?.isSoftware ? 24 : 12)) {
+            if (carry >= cs && now - lastSkimAt >= (c ? 36 : state.field?.isSoftware ? 24 : 12)) {
               carry = M.min(20, carry - cs);
               lastSkimAt = now;
               state.waves.skimmer?.(M.floor(x / rippleCore.RIPPLE.cellWidth), M.floor(y / rippleCore.RIPPLE.cellHeight), cl((spd - ms) / 1800, 0.05, 1) * (cp ? cp[3] : 1));
@@ -758,16 +828,16 @@
           auraState.active = true;
           if (state.sleeping) prev = now;
           invNonGl();
-          wake();
+          wake(false);
         } else if (auraState.active) {
           auraState.active = false;
           force1 = true;
           invNonGl();
-          wake();
+          wake(true);
         } else if (state.waves.active()) {
           if (state.sleeping) prev = now;
           state.field.invalidate();
-          wake();
+          wake(false);
         }
       };
 
@@ -799,7 +869,7 @@
       const onVis = () => {
         if (d.hidden) return reclaim();
         if (state.mode === 'conv' || convLv() !== 'off') {
-          if (isConvBlocked()) { if (!state.parked) parkRipple(); return; }
+          if (isConvBlocked(true)) { if (!state.parked) parkRipple(); return; }
           if (state.parked) return syncRipple();
         }
         if (state.parked) return;
@@ -812,7 +882,15 @@
       };
       const onBlur = () => { wb = true; enterIdleSleep(); };
       const onFocus = () => { wb = false; onVis(); };
+      const onTypingKey = (ev) => {
+        const t = ev && ev.target;
+        if (!t) return;
+        if (t.isContentEditable === true || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') {
+          lastTypingAt = nowOf();
+        }
+      };
       d.addEventListener('visibilitychange', onVis);
+      d.addEventListener('keydown', onTypingKey, { passive: true, capture: true });
       const wRef = typeof window !== 'undefined' ? window : null;
       wRef?.addEventListener?.('blur', onBlur);
       wRef?.addEventListener?.('focus', onFocus);
@@ -830,6 +908,7 @@
       unbindWin = () => {
         rRaf = cAF(rRaf);
         d.removeEventListener('visibilitychange', onVis);
+        d.removeEventListener('keydown', onTypingKey, true);
         wRef?.removeEventListener?.('blur', onBlur);
         wRef?.removeEventListener?.('focus', onFocus);
         for (const mo of mos) mo.disconnect();

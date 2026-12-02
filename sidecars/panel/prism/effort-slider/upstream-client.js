@@ -606,15 +606,16 @@ var ac = null, lt = null, ps = null;
 var inS = (t) => t?.closest?.(".ces-inline, .ces-root, .ces-ag-effort-row") || null;
 var clr = () => { if (lt !== null) { clearTimeout(lt); lt = null; } ps = null; };
 var opn = (x, y) => { ac?.(); ac = openSettingsPanel({ document: d, window: w, x: x || 120, y: y || 120 }); };
+var CAP_PASSIVE = { capture: true, passive: true };
 var evs = [
-["contextmenu", (ev) => { if (!inS(ev.target)) return; ev.preventDefault(); ev.stopPropagation(); opn(ev.clientX, ev.clientY); }],
-["keydown", (ev) => { var h = inS(ev.target); if (h && (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey))) { ev.preventDefault(); ev.stopPropagation(); var rc = h.getBoundingClientRect?.() || { left: 120, bottom: 120 }; opn(rc.left, rc.bottom + 4); } }],
-["pointerdown", (ev) => { if (!inS(ev.target) || ev.button === 2) return; clr(); ps = { x: ev.clientX || 0, y: ev.clientY || 0 }; lt = setTimeout(() => { lt = null; opn(ps?.x, ps?.y); }, 500); }],
-["pointermove", (ev) => { if (!ps || lt === null) return; var dx = (ev.clientX || 0) - ps.x, dy = (ev.clientY || 0) - ps.y; if (dx * dx + dy * dy > 36) clr(); }],
-["pointerup", clr], ["pointercancel", clr]
+["contextmenu", (ev) => { if (!inS(ev.target)) return; ev.preventDefault(); ev.stopPropagation(); opn(ev.clientX, ev.clientY); }, true],
+["keydown", (ev) => { if (ev.key !== "ContextMenu" && !(ev.key === "F10" && ev.shiftKey)) return; var h = inS(ev.target); if (h) { ev.preventDefault(); ev.stopPropagation(); var rc = h.getBoundingClientRect?.() || { left: 120, bottom: 120 }; opn(rc.left, rc.bottom + 4); } }, true],
+["pointerdown", (ev) => { if (ev.button === 2 || !inS(ev.target)) return; clr(); ps = { x: ev.clientX || 0, y: ev.clientY || 0 }; lt = setTimeout(() => { lt = null; opn(ps?.x, ps?.y); }, 500); }, CAP_PASSIVE],
+["pointermove", (ev) => { if (!ps || lt === null) return; var dx = (ev.clientX || 0) - ps.x, dy = (ev.clientY || 0) - ps.y; if (dx * dx + dy * dy > 36) clr(); }, CAP_PASSIVE],
+["pointerup", clr, CAP_PASSIVE], ["pointercancel", clr, CAP_PASSIVE]
 ];
-evs.forEach((e) => d.addEventListener(e[0], e[1], true));
-return { stop: () => { clr(); ac?.(); ac = null; evs.forEach((e) => d.removeEventListener(e[0], e[1], true)); } };
+evs.forEach((e) => d.addEventListener(e[0], e[1], e[2]));
+return { stop: () => { clr(); ac?.(); ac = null; evs.forEach((e) => d.removeEventListener(e[0], e[1], e[2])); } };
 }
 // ── DOM 与 Antigravity React Fiber 解析辅助函数 ─────────────────────────────
 var INFERENCE_LABELS = ["推理等级", "Reasoning effort", "Reasoning Effort", "Thinking effort", "推理强度"];
@@ -638,9 +639,10 @@ var _lastTrigStateByDoc = typeof WeakMap === "function" ? new WeakMap() : null;
 function _isSubTrigger(el) { return Boolean(el && el.closest && el.closest('[data-testid="subagent-tab-conversation"]')); }
 function _isTrigVisible(el) {
 if (!el || el.isConnected === false || el.hidden === true) return false;
-if (el.style && (el.style.display === "none" || el.style.visibility === "hidden")) return false;
-if (el.closest && el.closest("[hidden], .hidden")) return false;
-if (el.checkVisibility) { try { if (!el.checkVisibility()) return false; } catch (e) {} }
+if (el.getAttribute && el.getAttribute("aria-hidden") === "true") return false;
+if (el.style && (el.style.display === "none" || el.style.visibility === "hidden" || el.style.opacity === "0")) return false;
+if (el.classList && (el.classList.contains("hidden") || el.classList.contains("invisible") || el.classList.contains("opacity-0"))) return false;
+if (el.closest && el.closest('[hidden], .hidden, [aria-hidden="true"]')) return false;
 return true;
 }
 function _isTrigExpanded(el) {

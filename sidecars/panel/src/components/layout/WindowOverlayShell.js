@@ -20,6 +20,7 @@ import { App } from '../../App.js';
 import {
   PANEL_SCALE_FACTORS,
   applyAppearanceToRoot,
+  detectHostColorScheme,
   normalizeClientFontScale,
   resolveSettingsModernUi,
 } from '../../core/appearance.js';
@@ -906,17 +907,53 @@ function findPairedUserMessage(agentResponseEl) {
   return null;
 }
 
+const userMsgPromptTextCache = new WeakMap();
+
 function extractUserMessagePromptText(userMsgEl) {
   if (!userMsgEl) return '';
   const contentEl = userMsgEl.querySelector?.('[data-testid="user-message-content"]') || userMsgEl;
-  return normalizePromptForMatch(extractVisiblePromptText(contentEl));
+  const childCount = contentEl?.childNodes?.length ?? -1;
+  const firstLen = contentEl?.firstChild?.nodeValue?.length ?? -1;
+  const cached = userMsgPromptTextCache.get(userMsgEl);
+  if (
+    cached &&
+    cached.contentEl === contentEl &&
+    cached.childCount === childCount &&
+    cached.firstLen === firstLen
+  ) {
+    return cached.text;
+  }
+  const text = normalizePromptForMatch(extractVisiblePromptText(contentEl));
+  userMsgPromptTextCache.set(userMsgEl, { contentEl, childCount, firstLen, text });
+  return text;
 }
+
+let cachedConvContainerEl = null;
+let cachedConvContainerCascadeId = '';
+let cachedConvContainerAt = 0;
 
 function findActiveConversationContainer(routeCascadeId = '') {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
     return null;
   }
   const targetId = String(routeCascadeId || '').trim().toLowerCase();
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (
+    cachedConvContainerEl &&
+    cachedConvContainerEl.isConnected !== false &&
+    cachedConvContainerCascadeId === targetId &&
+    now - cachedConvContainerAt < 1500 &&
+    !cachedConvContainerEl.hidden &&
+    !cachedConvContainerEl.hasAttribute?.('hidden') &&
+    cachedConvContainerEl.style?.display !== 'none'
+  ) {
+    const cachedCid = String(cachedConvContainerEl.getAttribute?.('data-cascade-id') || '')
+      .trim()
+      .toLowerCase();
+    if (!targetId || cachedCid === targetId) {
+      return cachedConvContainerEl;
+    }
+  }
   const views = document.querySelectorAll('[data-testid="conversation-view"][data-cascade-id]');
   const visibleViews = [];
   for (const viewEl of views) {
@@ -927,17 +964,29 @@ function findActiveConversationContainer(routeCascadeId = '') {
       if (r.width <= 0 && r.height <= 0) continue;
     }
     const cid = String(viewEl.getAttribute?.('data-cascade-id') || '').trim().toLowerCase();
-    if (targetId && cid === targetId) return viewEl;
+    if (targetId && cid === targetId) {
+      cachedConvContainerEl = viewEl;
+      cachedConvContainerCascadeId = targetId;
+      cachedConvContainerAt = now;
+      return viewEl;
+    }
     visibleViews.push(viewEl);
   }
   if (visibleViews.length > 0) {
     const activeEl = document.activeElement || null;
+    let resolved = visibleViews[0];
     if (activeEl) {
       const focused = visibleViews.find((v) => v.contains?.(activeEl));
-      if (focused) return focused;
+      if (focused) resolved = focused;
     }
-    return visibleViews[0];
+    cachedConvContainerEl = resolved;
+    cachedConvContainerCascadeId = targetId;
+    cachedConvContainerAt = now;
+    return resolved;
   }
+  cachedConvContainerEl = null;
+  cachedConvContainerCascadeId = '';
+  cachedConvContainerAt = 0;
   if (isIdeExtensionChatFrame()) {
     return document.body || document.documentElement || null;
   }
@@ -2276,17 +2325,28 @@ export function mountWindowOverlay() {
 
   const turnSummaryHosts = new Map();
   const turnSummaryExpandedState = new Map();
+  let turnSummaryExpandedVersion = 0;
   let isSyncingTurnSummaries = false;
+  let lastPortalAppearanceSig = '';
 
   function syncPortalAppearance(settings) {
-    applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false });
-    applyAppearanceToRoot(portalHost, settings, { includeFontScale: true });
-    for (const entry of turnSummaryHosts.values()) {
-      applyAppearanceToRoot(entry.host, settings, { includeFontScale: true });
-    }
+    const colorScheme = detectHostColorScheme(portalHost);
     const scaleKey = normalizeClientFontScale(settings?.fontScale);
     const isModernUi = resolveSettingsModernUi(settings);
-    const colorScheme = portalHost.getAttribute?.('data-color-scheme') || 'light';
+    const nextSig = `${colorScheme}|${scaleKey}|${isModernUi ? 1 : 0}|${turnSummaryHosts.size}|${settings?.themeAccent || ''}|${settings?.prismPalette || ''}|${settings?.prismLightPreset || ''}|${settings?.prismAccentTone || ''}|${settings?.prismCornerStyle || ''}|${settings?.prismCodeFont || ''}|${settings?.prismMotionLevel || ''}|${settings?.prismCodeLigatures ? 1 : 0}`;
+    if (
+      nextSig === lastPortalAppearanceSig &&
+      portalHost.getAttribute?.('data-color-scheme') === colorScheme &&
+      capsuleHost.getAttribute?.('data-color-scheme') === colorScheme
+    ) {
+      return;
+    }
+    lastPortalAppearanceSig = nextSig;
+    applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false, colorScheme });
+    applyAppearanceToRoot(portalHost, settings, { includeFontScale: true, colorScheme });
+    for (const entry of turnSummaryHosts.values()) {
+      applyAppearanceToRoot(entry.host, settings, { includeFontScale: true, colorScheme });
+    }
     for (const el of [popoverEl, hoverTipEl, multiPanelEl]) {
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
         el.setAttribute?.('data-font-scale', scaleKey);
@@ -2316,6 +2376,7 @@ export function mountWindowOverlay() {
   let observedWorkbench = null;
   let themeObserver = null;
   const mirroredThemeVars = new Map();
+  let mirroredThemeVarsVersion = 0;
 
   function restorePatchedActionToolbar() {
     if (!patchedActionToolbar) return;
@@ -2360,6 +2421,7 @@ export function mountWindowOverlay() {
             }
           }
           mirroredThemeVars.clear();
+          mirroredThemeVarsVersion += 1;
         }
         return workbenchEl || document.documentElement || null;
       }
@@ -2419,6 +2481,7 @@ export function mountWindowOverlay() {
               entry.host.style.setProperty?.(cssVar, val);
             }
             mirroredThemeVars.set(cssVar, val);
+            mirroredThemeVarsVersion += 1;
           }
         } else if (prevVal) {
           if (typeof portalHost.style.removeProperty === 'function') {
@@ -2439,6 +2502,7 @@ export function mountWindowOverlay() {
             }
           }
           mirroredThemeVars.delete(cssVar);
+          mirroredThemeVarsVersion += 1;
         }
       }
       return themeSourceEl;
@@ -2460,7 +2524,27 @@ export function mountWindowOverlay() {
     }
   }
 
+  let lastTurnSyncContainer = null;
+  let lastTurnSyncCascadeId = '';
+  let lastTurnSyncSummariesRef = null;
+  let lastTurnSyncAppearanceSig = '';
+  let lastTurnSyncExpandedVersion = -1;
+  let lastTurnSyncRespCount = -1;
+  let lastTurnSyncLastRespEl = null;
+  let pinBottomRaf = 0;
+
+  function resetTurnSyncCache() {
+    lastTurnSyncContainer = null;
+    lastTurnSyncCascadeId = '';
+    lastTurnSyncSummariesRef = null;
+    lastTurnSyncAppearanceSig = '';
+    lastTurnSyncExpandedVersion = -1;
+    lastTurnSyncRespCount = -1;
+    lastTurnSyncLastRespEl = null;
+  }
+
   function clearAllTurnSummaryHosts() {
+    resetTurnSyncCache();
     isSyncingTurnSummaries = true;
     try {
       for (const entry of turnSummaryHosts.values()) {
@@ -2484,10 +2568,18 @@ export function mountWindowOverlay() {
     }
   }
 
-  function syncTurnSummaryHostAppearance(host, settings) {
-    applyAppearanceToRoot(host, settings, { includeFontScale: true });
+  let lastTurnSummaryCascadeId = '';
+
+  function buildTurnSummaryAppearanceSig(settings, colorScheme) {
+    return `${colorScheme}|${mirroredThemeVarsVersion}|${settings?.themeAccent || ''}|${settings?.fontScale || ''}|${settings?.uiStyle || ''}|${settings?.prismPalette || ''}|${settings?.prismLightPreset || ''}|${settings?.prismAccentTone || ''}|${settings?.prismCornerStyle || ''}|${settings?.prismCodeFont || ''}|${settings?.prismMotionLevel || ''}|${settings?.prismCodeLigatures ? 1 : 0}`;
+  }
+
+  function syncTurnSummaryHostAppearance(host, settings, colorScheme = '') {
+    applyAppearanceToRoot(host, settings, { includeFontScale: true, colorScheme });
     for (const [cssVar, val] of mirroredThemeVars.entries()) {
-      host.style.setProperty?.(cssVar, val);
+      if (host.style.getPropertyValue?.(cssVar) !== val) {
+        host.style.setProperty?.(cssVar, val);
+      }
     }
   }
 
@@ -2518,8 +2610,19 @@ export function mountWindowOverlay() {
     return null;
   }
 
+  const overlayPerfStats = {
+    pollCount: 0,
+    lastRenderMs: 0,
+    maxRenderMs: 0,
+    totalRenderMs: 0,
+    turnSummarySyncCount: 0,
+    turnSummaryMaxMs: 0,
+  };
+
   function syncChatTurnSummaries() {
     if (disposed) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
     const telemetry = telemetryStore.getState().telemetry;
     const settings = telemetry?.settings;
     const mountMode = normalizeClientWindowMountMode(
@@ -2555,6 +2658,39 @@ export function mountWindowOverlay() {
       return;
     }
 
+    const batchColorScheme =
+      portalHost.getAttribute?.('data-color-scheme') ||
+      capsuleHost.getAttribute?.('data-color-scheme') ||
+      '';
+    const nextAppearanceSig = buildTurnSummaryAppearanceSig(settings, batchColorScheme);
+
+    const respNodes = container.querySelectorAll?.('[data-testid="agent-response"]') || [];
+    const respCount = respNodes.length;
+    const lastRespEl = respCount > 0 ? respNodes[respCount - 1] : null;
+    if (
+      container === lastTurnSyncContainer &&
+      cascadeId === lastTurnSyncCascadeId &&
+      summaries === lastTurnSyncSummariesRef &&
+      nextAppearanceSig === lastTurnSyncAppearanceSig &&
+      turnSummaryExpandedVersion === lastTurnSyncExpandedVersion &&
+      respCount === lastTurnSyncRespCount &&
+      lastRespEl === lastTurnSyncLastRespEl
+    ) {
+      let hostsIntact = true;
+      for (const entry of turnSummaryHosts.values()) {
+        if (
+          !entry.host.isConnected ||
+          !isImmediatelyBeforeNode(entry.agentResponseEl, entry.host)
+        ) {
+          hostsIntact = false;
+          break;
+        }
+      }
+      if (hostsIntact) {
+        return;
+      }
+    }
+
     const domTurns = collectChatDomTurns(container);
     const matched = matchDomTurnsToSummaries(domTurns, summaries);
     const desired = new Map();
@@ -2570,7 +2706,16 @@ export function mountWindowOverlay() {
 
     const desiredEntries = Array.from(desired.entries());
     const lastDesiredEntry = desiredEntries[desiredEntries.length - 1] || null;
-    const scroller = findChatScrollContainer(lastDesiredEntry?.[1]?.agentResponseEl || container);
+    const lastExisting = lastDesiredEntry ? turnSummaryHosts.get(lastDesiredEntry[0]) : null;
+    const willInsertLatest = Boolean(
+      lastDesiredEntry &&
+        (!lastExisting ||
+          !lastExisting.host.isConnected ||
+          lastExisting.agentResponseEl !== lastDesiredEntry[1].agentResponseEl)
+    );
+    const scroller = willInsertLatest
+      ? findChatScrollContainer(lastDesiredEntry[1].agentResponseEl || container)
+      : null;
     const distFromBottomBefore = scroller
       ? Math.max(
           0,
@@ -2581,12 +2726,15 @@ export function mountWindowOverlay() {
       : Infinity;
     const wasNearBottom = Boolean(scroller && distFromBottomBefore <= 120);
     let insertedLatestTurnHost = false;
+    let hostsMutated = lastTurnSummaryCascadeId !== cascadeId;
+    lastTurnSummaryCascadeId = cascadeId;
 
     isSyncingTurnSummaries = true;
     try {
       for (const [key, entry] of turnSummaryHosts.entries()) {
         const next = desired.get(key);
         if (!next || next.agentResponseEl !== entry.agentResponseEl) {
+          hostsMutated = true;
           try {
             entry.widget?.refs?.destroy?.();
           } catch {}
@@ -2608,16 +2756,25 @@ export function mountWindowOverlay() {
         const existing = turnSummaryHosts.get(turnKey);
         if (existing) {
           if (!existing.host.isConnected || !isImmediatelyBeforeNode(agentResponseEl, existing.host)) {
+            hostsMutated = true;
             if (!existing.host.isConnected && isLatestEntry) {
               insertedLatestTurnHost = true;
             }
             parent.insertBefore(existing.host, agentResponseEl.nextSibling || null);
           }
-          syncTurnSummaryHostAppearance(existing.host, settings);
-          existing.widget.refs.update({ summary, expanded });
+          if (existing.appearanceSig !== nextAppearanceSig) {
+            syncTurnSummaryHostAppearance(existing.host, settings, batchColorScheme);
+            existing.appearanceSig = nextAppearanceSig;
+          }
+          if (existing.lastSummaryRef !== summary || existing.lastExpanded !== expanded) {
+            existing.widget.refs.update({ summary, expanded });
+            existing.lastSummaryRef = summary;
+            existing.lastExpanded = expanded;
+          }
           continue;
         }
 
+        hostsMutated = true;
         if (isLatestEntry) {
           insertedLatestTurnHost = true;
         }
@@ -2634,12 +2791,13 @@ export function mountWindowOverlay() {
         });
         const shadow = host.attachShadow({ mode: 'open' });
         attachShadowStyles(shadow, stylesCss, { slimCapsule: true });
-        syncTurnSummaryHostAppearance(host, settings);
+        syncTurnSummaryHostAppearance(host, settings, batchColorScheme);
         const widget = ChatTurnSummaryBar({
           summary,
           expanded,
           onToggleExpand: (nextExpanded) => {
             turnSummaryExpandedState.set(turnKey, Boolean(nextExpanded));
+            turnSummaryExpandedVersion += 1;
             if (nextExpanded) {
               const scrollExpandedIntoView = () => {
                 if (disposed || !host.isConnected) return;
@@ -2675,10 +2833,17 @@ export function mountWindowOverlay() {
           widget,
           agentResponseEl,
           turnKey,
+          appearanceSig: nextAppearanceSig,
+          lastSummaryRef: summary,
+          lastExpanded: expanded,
         });
       }
 
-      if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      if (
+        hostsMutated &&
+        typeof document !== 'undefined' &&
+        typeof document.querySelectorAll === 'function'
+      ) {
         const trackedHosts = new Set(Array.from(turnSummaryHosts.values()).map((e) => e.host));
         for (const el of document.querySelectorAll(`.${TURN_SUMMARY_HOST_CLASS}`)) {
           if (!trackedHosts.has(el)) {
@@ -2692,16 +2857,41 @@ export function mountWindowOverlay() {
       isSyncingTurnSummaries = false;
     }
 
+    lastTurnSyncContainer = container;
+    lastTurnSyncCascadeId = cascadeId;
+    lastTurnSyncSummariesRef = summaries;
+    lastTurnSyncAppearanceSig = nextAppearanceSig;
+    lastTurnSyncExpandedVersion = turnSummaryExpandedVersion;
+    lastTurnSyncRespCount = respCount;
+    lastTurnSyncLastRespEl = lastRespEl;
+
     if (insertedLatestTurnHost && wasNearBottom && scroller) {
       const pinBottom = () => {
+        pinBottomRaf = 0;
         if (!disposed && scroller.isConnected !== false) {
           scroller.scrollTop = scroller.scrollHeight;
         }
       };
-      pinBottom();
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(pinBottom);
+        if (pinBottomRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(pinBottomRaf);
+        }
+        pinBottomRaf = requestAnimationFrame(pinBottom);
+      } else {
+        pinBottom();
       }
+    }
+    } finally {
+      const dt = Math.max(
+        0,
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
+      overlayPerfStats.turnSummarySyncCount += 1;
+      overlayPerfStats.turnSummaryMaxMs = Math.max(
+        overlayPerfStats.turnSummaryMaxMs,
+        Math.round(dt * 100) / 100
+      );
+      window.__agPerfProbe?.recordSpan?.('overlay.turnSummarySync', dt);
     }
   }
 
@@ -3456,6 +3646,8 @@ export function mountWindowOverlay() {
   // --- 4. 实时遥测状态绑定（双胶囊与多会话/动态组件浮层就地更新，零硬编码、零布局跳动） ---
   function renderCapsuleTelemetry() {
     if (disposed) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
     const telSt = telemetryStore.getState();
     const uiSt = uiStore.getState();
     const telemetry = telSt.telemetry;
@@ -3496,11 +3688,11 @@ export function mountWindowOverlay() {
     );
     const { agents, scopedConv: overviewScopedConv, ctxAgent, aggregated } =
       resolveScopedConversation(telemetry, 'all', overlayCtxAgentId);
-    const { scopedConv: capsuleScopedConv } = resolveScopedConversation(
-      telemetry,
-      uiSt.selectedAgentScope,
-      overlayCtxAgentId
-    );
+    const capsuleScopedConv =
+      !uiSt.selectedAgentScope || uiSt.selectedAgentScope === 'all'
+        ? overviewScopedConv
+        : resolveScopedConversation(telemetry, uiSt.selectedAgentScope, overlayCtxAgentId)
+            .scopedConv;
     const overviewActive = overviewScopedConv || telemetry.activeConversation || {};
     const slotCtx = buildCapsuleSlotContext(telemetry, {
       scopedConv: capsuleScopedConv,
@@ -3588,6 +3780,18 @@ export function mountWindowOverlay() {
       positionFloatingElements();
     }
     syncChatTurnSummaries();
+    } finally {
+      const dt = Math.max(
+        0,
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
+      const rounded = Math.round(dt * 100) / 100;
+      overlayPerfStats.pollCount += 1;
+      overlayPerfStats.lastRenderMs = rounded;
+      overlayPerfStats.maxRenderMs = Math.max(overlayPerfStats.maxRenderMs, rounded);
+      overlayPerfStats.totalRenderMs = Math.round((overlayPerfStats.totalRenderMs + dt) * 100) / 100;
+      window.__agPerfProbe?.recordSpan?.('overlay.renderCapsule', dt);
+    }
   }
 
   let lastAppliedMountMode = normalizeClientWindowMountMode(
@@ -3862,7 +4066,7 @@ export function mountWindowOverlay() {
     }
     const fastDockedOk =
       Boolean(lastDockedContainer) &&
-      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar') &&
+      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar' || lastDockKind === 'composer') &&
       capsuleHost.isConnected &&
       portalHost.isConnected &&
       lastDockedContainer.isConnected &&
@@ -3947,7 +4151,11 @@ export function mountWindowOverlay() {
                 r?.target === portalHost ||
                 r?.target?.classList?.contains?.(TURN_SUMMARY_HOST_CLASS) ||
                 r?.target?.closest?.(`.${TURN_SUMMARY_HOST_CLASS}`) ||
-                isOverlayOrPrismRecord(r)
+                isOverlayOrPrismRecord(r) ||
+                (r?.type === 'childList' &&
+                  (r.target?.isContentEditable === true ||
+                    r.target?.getAttribute?.('contenteditable') === 'true' ||
+                    Boolean(r.target?.closest?.('[contenteditable="true"]'))))
             )
           ) {
             return;
@@ -3988,12 +4196,25 @@ export function mountWindowOverlay() {
   }
 
   const watchdogTimer = setInterval(() => {
-    if (disposed) return;
+    if (disposed || (typeof document !== 'undefined' && document.hidden)) return;
     syncHostRouteIfChanged();
-    ensureWorkbenchThemeObserved();
-    const dock = resolveRuntimeDockTarget();
-    if (!isDockPlacementSynced(dock)) {
-      ensureCapsuleDocked();
+    if (!observedWorkbench || observedWorkbench.isConnected === false) {
+      ensureWorkbenchThemeObserved();
+    }
+    const fastDockedOk =
+      Boolean(lastDockedContainer) &&
+      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar' || lastDockKind === 'composer') &&
+      capsuleHost.isConnected &&
+      portalHost.isConnected &&
+      lastDockedContainer.isConnected &&
+      capsuleHost.parentElement === lastDockedContainer &&
+      capsuleHost.getAttribute('data-dock') === lastDockKind &&
+      capsuleHost.style.display !== 'none';
+    if (!fastDockedOk) {
+      const dock = resolveRuntimeDockTarget();
+      if (!isDockPlacementSynced(dock)) {
+        ensureCapsuleDocked();
+      }
     }
     syncChatTurnSummaries();
   }, 1200);
@@ -4078,6 +4299,9 @@ export function mountWindowOverlay() {
     getTelemetrySnapshot() {
       return telemetryStore.getState().telemetry;
     },
+    getPerfStats() {
+      return { ...overlayPerfStats };
+    },
     getLastPointer() {
       return hasPointerCoords ? { x: lastPointerX, y: lastPointerY } : null;
     },
@@ -4147,6 +4371,10 @@ export function mountWindowOverlay() {
         cancelAnimationFrame(dockRafId);
         dockRafId = 0;
       }
+      if (pinBottomRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(pinBottomRaf);
+        pinBottomRaf = 0;
+      }
       if (hostDomRafId || themeSyncRafId) {
         const cancelRaf =
           (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
@@ -4189,6 +4417,9 @@ export function mountWindowOverlay() {
       }
       restorePatchedActionToolbar();
       clearAllTurnSummaryHosts();
+      cachedConvContainerEl = null;
+      cachedConvContainerCascadeId = '';
+      cachedConvContainerAt = 0;
       turnSummaryExpandedState.clear();
       try {
         multiRunningWidget.destroy();

@@ -21,6 +21,7 @@ const DEFAULT_CACHE_FILENAME = '.prism-bundle-cache.json';
 
 const CHANNEL1_JS_PARTS = Object.freeze([
   'i18n-core.js',
+  'perf-probe.js',
   'usage-core.js',
   'crystal-prism-core.js',
   'animated-icons.js',

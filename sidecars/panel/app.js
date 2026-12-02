@@ -1164,7 +1164,7 @@ return { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyC
 })();
 
 // --- shared/window-bridge-protocol.mjs ---
-const { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge } = (() => {
+const { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge } = (() => {
 const WINDOW_BRIDGE_KEY = '__AGUsageMonitorBridge';
 const WINDOW_BRIDGE_ROUTE_KEY = 'hostRouteCascadeId';
 const WINDOW_BRIDGE_ENDPOINT_KEY = 'endpointId';
@@ -1172,6 +1172,11 @@ const WINDOW_BRIDGE_ENDPOINT_HEADER = 'X-Usage-Monitor-Endpoint';
 const LOCAL_ENDPOINT_ID = 'local';
 const WINDOW_OVERLAY_KEY = '__AGUsageMonitorOverlay';
 const CONTEXT_WINDOWS_GLOBAL_KEY = '__AGUsageMonitorContextWindows';
+
+const PERF_TELEMETRY_MSG_TYPES = Object.freeze({
+  push: 'ag-usage-monitor:perf-telemetry-push',
+  ack: 'ag-usage-monitor:perf-telemetry-ack',
+});
 
 const WINDOW_OVERLAY_METHODS = Object.freeze({
   ensureAlive: 'ensureAlive',
@@ -1232,6 +1237,16 @@ const BRIDGE_API_ROUTE_DEFS = Object.freeze([
     method: 'GET',
     action: 'prism_omni_status',
   }),
+  Object.freeze({
+    path: '/api/perf-telemetry',
+    method: 'GET',
+    action: 'perf_telemetry_get',
+  }),
+  Object.freeze({
+    path: '/api/perf-telemetry',
+    method: 'POST',
+    action: 'perf_telemetry_post',
+  }),
 ]);
 
 const BRIDGE_API_PATHS = Object.freeze(BRIDGE_API_ROUTE_DEFS.map((r) => r.path));
@@ -1239,7 +1254,7 @@ const BRIDGE_API_PATHS = Object.freeze(BRIDGE_API_ROUTE_DEFS.map((r) => r.path))
 function readInjectedWindowBridge() {
   return typeof window === 'undefined' ? undefined : window[WINDOW_BRIDGE_KEY];
 }
-return { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge };
+return { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge };
 })();
 
 // --- src/icons/svgRegistry.js ---
@@ -3595,12 +3610,13 @@ return { I18N_DICTIONARIES, normalizeI18nLanguage, detectHostSystemLocale, i18nS
 })();
 
 // --- src/core/appearance.js ---
-const { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge } = (() => {
+const { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge, installSidecarPerfTelemetryMessageBridge } = (() => {
 /**
  * @fileoverview Theme accent palette & panel font-scale appearance engine.
  * Applies CSS custom properties cleanly to Sidebar `:root` and Shadow DOM hosts,
  * while strictly isolating `#ag-usage-monitor-capsule` from font scaling.
  */
+
 
 const THEME_ACCENT_PRESETS = Object.freeze([
   { key: 'host', labelKey: 'settings.gen.accentHost', cssColor: '' },
@@ -3903,13 +3919,16 @@ function detectHostColorScheme(targetEl = null) {
     '--vscode-editor-background',
     'backgroundColor',
   ];
-  for (const el of bgTargets) {
+  const computedStyles = new Array(bgTargets.length);
+  for (let i = 0; i < bgTargets.length; i += 1) {
+    const el = bgTargets[i];
     let cs = null;
     try {
       cs = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
     } catch {
       cs = null;
     }
+    computedStyles[i] = cs;
     for (const prop of bgProps) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
@@ -3920,13 +3939,9 @@ function detectHostColorScheme(targetEl = null) {
 
   // 3. Computed / inline foreground text luminance
   const fgProps = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground', 'color'];
-  for (const el of bgTargets) {
-    let cs = null;
-    try {
-      cs = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
-    } catch {
-      cs = null;
-    }
+  for (let i = 0; i < bgTargets.length; i += 1) {
+    const el = bgTargets[i];
+    const cs = computedStyles[i];
     for (const prop of fgProps) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
@@ -3991,7 +4006,11 @@ function setOrClearStyleVar(el, propName, value) {
  * @param {object | null | undefined} settings
  * @param {{ includeFontScale?: boolean }} [options]
  */
-function applyAppearanceToRoot(targetEl, settings, { includeFontScale = true } = {}) {
+function applyAppearanceToRoot(
+  targetEl,
+  settings,
+  { includeFontScale = true, colorScheme: precomputedColorScheme = '' } = {}
+) {
   if (!targetEl || !targetEl.style) return;
   const accentKey = normalizeClientThemeAccent(settings?.themeAccent);
   const preset = THEME_ACCENT_PRESETS.find((p) => p.key === accentKey) || THEME_ACCENT_PRESETS[0];
@@ -4005,7 +4024,7 @@ function applyAppearanceToRoot(targetEl, settings, { includeFontScale = true } =
   }
   setAttrIfChanged(targetEl, 'data-accent', preset.key);
 
-  const colorScheme = detectHostColorScheme(targetEl);
+  const colorScheme = precomputedColorScheme || detectHostColorScheme(targetEl);
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
 
   const isModernUi = resolveSettingsModernUi(settings);
@@ -4272,7 +4291,139 @@ function installSidecarHomeSnapshotMessageBridge() {
     window.removeEventListener?.('message', onMessage);
   };
 }
-return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge };
+
+function isTrustedSidecarParentOrigin(origin) {
+  const o = String(origin ?? '').trim();
+  if (!o || o === 'null') return true;
+  return /^(?:vscode-file:\/\/vscode-app|file:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)$/i.test(
+    o
+  );
+}
+
+/**
+ * Installs a `window` `message` bridge inside the Usage Monitor sidebar webview so the
+ * Antigravity host window can forward live in-page performance telemetry snapshots over the
+ * SSH sidecar channel (`window.sidecar.fetch` -> `POST /api/perf-telemetry`).
+ *
+ * @param {{ getSidebarPerfStats?: () => (object | null) }} [options]
+ * @returns {() => void}
+ */
+function installSidecarPerfTelemetryMessageBridge({ getSidebarPerfStats } = {}) {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    typeof window.sidecar?.fetch !== 'function' ||
+    !window.parent ||
+    window.parent === window
+  ) {
+    return () => {};
+  }
+
+  let inFlight = false;
+  let lastPushAt = 0;
+
+  const onMessage = async (event) => {
+    if (!event || event.source !== window.parent) return;
+    if (!isTrustedSidecarParentOrigin(event.origin)) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.type !== PERF_TELEMETRY_MSG_TYPES.push) {
+      return;
+    }
+    if (!msg.snapshot || typeof msg.snapshot !== 'object') {
+      return;
+    }
+
+    const now = Date.now();
+    if (inFlight || (!msg.force && lastPushAt > 0 && now - lastPushAt < 5000)) {
+      return;
+    }
+
+    const replyTarget = event.origin && event.origin !== 'null' ? event.origin : '*';
+    const postReply = (payload) => {
+      try {
+        event.source.postMessage(payload, replyTarget);
+      } catch {
+        try {
+          event.source.postMessage(payload, '*');
+        } catch {}
+      }
+    };
+
+    inFlight = true;
+    lastPushAt = now;
+    let timer = 0;
+    try {
+      let sidebarPerf = null;
+      if (typeof getSidebarPerfStats === 'function') {
+        try {
+          sidebarPerf = getSidebarPerfStats() || null;
+        } catch {}
+      }
+      const payload = {
+        ...msg.snapshot,
+        source: msg.snapshot.source || 'sidecar-iframe-push',
+        sidebarPerf,
+      };
+      const fetchPromise = window.sidecar.fetch('/api/perf-telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Sidecar perf-telemetry timeout')), 6000);
+      });
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
+
+      let data = null;
+      let status = 200;
+      let resOk = true;
+      if (res && typeof res.json === 'function') {
+        status = Number(res.status || 200);
+        resOk = res.ok !== false && status >= 200 && status < 300;
+        data = await res.json().catch(() => null);
+      } else if (res && typeof res === 'object' && 'body' in res) {
+        status = Number(res.status || 200);
+        resOk = res.ok !== false && status >= 200 && status < 300;
+        data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body;
+      } else {
+        data = res;
+        resOk = res?.ok !== false;
+      }
+
+      if (!resOk) {
+        postReply({
+          type: PERF_TELEMETRY_MSG_TYPES.ack,
+          ok: false,
+          receivedAt: null,
+          error: data?.error || `HTTP ${status}`,
+        });
+        return;
+      }
+
+      postReply({
+        type: PERF_TELEMETRY_MSG_TYPES.ack,
+        ok: true,
+        receivedAt: data?.receivedAt || null,
+      });
+    } catch (err) {
+      postReply({
+        type: PERF_TELEMETRY_MSG_TYPES.ack,
+        ok: false,
+        receivedAt: null,
+        error: String(err?.message || err || 'Sidecar fetch error'),
+      });
+    } finally {
+      inFlight = false;
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  window.addEventListener('message', onMessage);
+  return () => {
+    window.removeEventListener?.('message', onMessage);
+  };
+}
+return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge, installSidecarPerfTelemetryMessageBridge };
 })();
 
 // --- src/core/domPatch.js ---
@@ -36729,17 +36880,53 @@ function findPairedUserMessage(agentResponseEl) {
   return null;
 }
 
+const userMsgPromptTextCache = new WeakMap();
+
 function extractUserMessagePromptText(userMsgEl) {
   if (!userMsgEl) return '';
   const contentEl = userMsgEl.querySelector?.('[data-testid="user-message-content"]') || userMsgEl;
-  return normalizePromptForMatch(extractVisiblePromptText(contentEl));
+  const childCount = contentEl?.childNodes?.length ?? -1;
+  const firstLen = contentEl?.firstChild?.nodeValue?.length ?? -1;
+  const cached = userMsgPromptTextCache.get(userMsgEl);
+  if (
+    cached &&
+    cached.contentEl === contentEl &&
+    cached.childCount === childCount &&
+    cached.firstLen === firstLen
+  ) {
+    return cached.text;
+  }
+  const text = normalizePromptForMatch(extractVisiblePromptText(contentEl));
+  userMsgPromptTextCache.set(userMsgEl, { contentEl, childCount, firstLen, text });
+  return text;
 }
+
+let cachedConvContainerEl = null;
+let cachedConvContainerCascadeId = '';
+let cachedConvContainerAt = 0;
 
 function findActiveConversationContainer(routeCascadeId = '') {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
     return null;
   }
   const targetId = String(routeCascadeId || '').trim().toLowerCase();
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (
+    cachedConvContainerEl &&
+    cachedConvContainerEl.isConnected !== false &&
+    cachedConvContainerCascadeId === targetId &&
+    now - cachedConvContainerAt < 1500 &&
+    !cachedConvContainerEl.hidden &&
+    !cachedConvContainerEl.hasAttribute?.('hidden') &&
+    cachedConvContainerEl.style?.display !== 'none'
+  ) {
+    const cachedCid = String(cachedConvContainerEl.getAttribute?.('data-cascade-id') || '')
+      .trim()
+      .toLowerCase();
+    if (!targetId || cachedCid === targetId) {
+      return cachedConvContainerEl;
+    }
+  }
   const views = document.querySelectorAll('[data-testid="conversation-view"][data-cascade-id]');
   const visibleViews = [];
   for (const viewEl of views) {
@@ -36750,17 +36937,29 @@ function findActiveConversationContainer(routeCascadeId = '') {
       if (r.width <= 0 && r.height <= 0) continue;
     }
     const cid = String(viewEl.getAttribute?.('data-cascade-id') || '').trim().toLowerCase();
-    if (targetId && cid === targetId) return viewEl;
+    if (targetId && cid === targetId) {
+      cachedConvContainerEl = viewEl;
+      cachedConvContainerCascadeId = targetId;
+      cachedConvContainerAt = now;
+      return viewEl;
+    }
     visibleViews.push(viewEl);
   }
   if (visibleViews.length > 0) {
     const activeEl = document.activeElement || null;
+    let resolved = visibleViews[0];
     if (activeEl) {
       const focused = visibleViews.find((v) => v.contains?.(activeEl));
-      if (focused) return focused;
+      if (focused) resolved = focused;
     }
-    return visibleViews[0];
+    cachedConvContainerEl = resolved;
+    cachedConvContainerCascadeId = targetId;
+    cachedConvContainerAt = now;
+    return resolved;
   }
+  cachedConvContainerEl = null;
+  cachedConvContainerCascadeId = '';
+  cachedConvContainerAt = 0;
   if (isIdeExtensionChatFrame()) {
     return document.body || document.documentElement || null;
   }
@@ -38099,17 +38298,28 @@ function mountWindowOverlay() {
 
   const turnSummaryHosts = new Map();
   const turnSummaryExpandedState = new Map();
+  let turnSummaryExpandedVersion = 0;
   let isSyncingTurnSummaries = false;
+  let lastPortalAppearanceSig = '';
 
   function syncPortalAppearance(settings) {
-    applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false });
-    applyAppearanceToRoot(portalHost, settings, { includeFontScale: true });
-    for (const entry of turnSummaryHosts.values()) {
-      applyAppearanceToRoot(entry.host, settings, { includeFontScale: true });
-    }
+    const colorScheme = detectHostColorScheme(portalHost);
     const scaleKey = normalizeClientFontScale(settings?.fontScale);
     const isModernUi = resolveSettingsModernUi(settings);
-    const colorScheme = portalHost.getAttribute?.('data-color-scheme') || 'light';
+    const nextSig = `${colorScheme}|${scaleKey}|${isModernUi ? 1 : 0}|${turnSummaryHosts.size}|${settings?.themeAccent || ''}|${settings?.prismPalette || ''}|${settings?.prismLightPreset || ''}|${settings?.prismAccentTone || ''}|${settings?.prismCornerStyle || ''}|${settings?.prismCodeFont || ''}|${settings?.prismMotionLevel || ''}|${settings?.prismCodeLigatures ? 1 : 0}`;
+    if (
+      nextSig === lastPortalAppearanceSig &&
+      portalHost.getAttribute?.('data-color-scheme') === colorScheme &&
+      capsuleHost.getAttribute?.('data-color-scheme') === colorScheme
+    ) {
+      return;
+    }
+    lastPortalAppearanceSig = nextSig;
+    applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false, colorScheme });
+    applyAppearanceToRoot(portalHost, settings, { includeFontScale: true, colorScheme });
+    for (const entry of turnSummaryHosts.values()) {
+      applyAppearanceToRoot(entry.host, settings, { includeFontScale: true, colorScheme });
+    }
     for (const el of [popoverEl, hoverTipEl, multiPanelEl]) {
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
         el.setAttribute?.('data-font-scale', scaleKey);
@@ -38139,6 +38349,7 @@ function mountWindowOverlay() {
   let observedWorkbench = null;
   let themeObserver = null;
   const mirroredThemeVars = new Map();
+  let mirroredThemeVarsVersion = 0;
 
   function restorePatchedActionToolbar() {
     if (!patchedActionToolbar) return;
@@ -38183,6 +38394,7 @@ function mountWindowOverlay() {
             }
           }
           mirroredThemeVars.clear();
+          mirroredThemeVarsVersion += 1;
         }
         return workbenchEl || document.documentElement || null;
       }
@@ -38242,6 +38454,7 @@ function mountWindowOverlay() {
               entry.host.style.setProperty?.(cssVar, val);
             }
             mirroredThemeVars.set(cssVar, val);
+            mirroredThemeVarsVersion += 1;
           }
         } else if (prevVal) {
           if (typeof portalHost.style.removeProperty === 'function') {
@@ -38262,6 +38475,7 @@ function mountWindowOverlay() {
             }
           }
           mirroredThemeVars.delete(cssVar);
+          mirroredThemeVarsVersion += 1;
         }
       }
       return themeSourceEl;
@@ -38283,7 +38497,27 @@ function mountWindowOverlay() {
     }
   }
 
+  let lastTurnSyncContainer = null;
+  let lastTurnSyncCascadeId = '';
+  let lastTurnSyncSummariesRef = null;
+  let lastTurnSyncAppearanceSig = '';
+  let lastTurnSyncExpandedVersion = -1;
+  let lastTurnSyncRespCount = -1;
+  let lastTurnSyncLastRespEl = null;
+  let pinBottomRaf = 0;
+
+  function resetTurnSyncCache() {
+    lastTurnSyncContainer = null;
+    lastTurnSyncCascadeId = '';
+    lastTurnSyncSummariesRef = null;
+    lastTurnSyncAppearanceSig = '';
+    lastTurnSyncExpandedVersion = -1;
+    lastTurnSyncRespCount = -1;
+    lastTurnSyncLastRespEl = null;
+  }
+
   function clearAllTurnSummaryHosts() {
+    resetTurnSyncCache();
     isSyncingTurnSummaries = true;
     try {
       for (const entry of turnSummaryHosts.values()) {
@@ -38307,10 +38541,18 @@ function mountWindowOverlay() {
     }
   }
 
-  function syncTurnSummaryHostAppearance(host, settings) {
-    applyAppearanceToRoot(host, settings, { includeFontScale: true });
+  let lastTurnSummaryCascadeId = '';
+
+  function buildTurnSummaryAppearanceSig(settings, colorScheme) {
+    return `${colorScheme}|${mirroredThemeVarsVersion}|${settings?.themeAccent || ''}|${settings?.fontScale || ''}|${settings?.uiStyle || ''}|${settings?.prismPalette || ''}|${settings?.prismLightPreset || ''}|${settings?.prismAccentTone || ''}|${settings?.prismCornerStyle || ''}|${settings?.prismCodeFont || ''}|${settings?.prismMotionLevel || ''}|${settings?.prismCodeLigatures ? 1 : 0}`;
+  }
+
+  function syncTurnSummaryHostAppearance(host, settings, colorScheme = '') {
+    applyAppearanceToRoot(host, settings, { includeFontScale: true, colorScheme });
     for (const [cssVar, val] of mirroredThemeVars.entries()) {
-      host.style.setProperty?.(cssVar, val);
+      if (host.style.getPropertyValue?.(cssVar) !== val) {
+        host.style.setProperty?.(cssVar, val);
+      }
     }
   }
 
@@ -38341,8 +38583,19 @@ function mountWindowOverlay() {
     return null;
   }
 
+  const overlayPerfStats = {
+    pollCount: 0,
+    lastRenderMs: 0,
+    maxRenderMs: 0,
+    totalRenderMs: 0,
+    turnSummarySyncCount: 0,
+    turnSummaryMaxMs: 0,
+  };
+
   function syncChatTurnSummaries() {
     if (disposed) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
     const telemetry = telemetryStore.getState().telemetry;
     const settings = telemetry?.settings;
     const mountMode = normalizeClientWindowMountMode(
@@ -38378,6 +38631,39 @@ function mountWindowOverlay() {
       return;
     }
 
+    const batchColorScheme =
+      portalHost.getAttribute?.('data-color-scheme') ||
+      capsuleHost.getAttribute?.('data-color-scheme') ||
+      '';
+    const nextAppearanceSig = buildTurnSummaryAppearanceSig(settings, batchColorScheme);
+
+    const respNodes = container.querySelectorAll?.('[data-testid="agent-response"]') || [];
+    const respCount = respNodes.length;
+    const lastRespEl = respCount > 0 ? respNodes[respCount - 1] : null;
+    if (
+      container === lastTurnSyncContainer &&
+      cascadeId === lastTurnSyncCascadeId &&
+      summaries === lastTurnSyncSummariesRef &&
+      nextAppearanceSig === lastTurnSyncAppearanceSig &&
+      turnSummaryExpandedVersion === lastTurnSyncExpandedVersion &&
+      respCount === lastTurnSyncRespCount &&
+      lastRespEl === lastTurnSyncLastRespEl
+    ) {
+      let hostsIntact = true;
+      for (const entry of turnSummaryHosts.values()) {
+        if (
+          !entry.host.isConnected ||
+          !isImmediatelyBeforeNode(entry.agentResponseEl, entry.host)
+        ) {
+          hostsIntact = false;
+          break;
+        }
+      }
+      if (hostsIntact) {
+        return;
+      }
+    }
+
     const domTurns = collectChatDomTurns(container);
     const matched = matchDomTurnsToSummaries(domTurns, summaries);
     const desired = new Map();
@@ -38393,7 +38679,16 @@ function mountWindowOverlay() {
 
     const desiredEntries = Array.from(desired.entries());
     const lastDesiredEntry = desiredEntries[desiredEntries.length - 1] || null;
-    const scroller = findChatScrollContainer(lastDesiredEntry?.[1]?.agentResponseEl || container);
+    const lastExisting = lastDesiredEntry ? turnSummaryHosts.get(lastDesiredEntry[0]) : null;
+    const willInsertLatest = Boolean(
+      lastDesiredEntry &&
+        (!lastExisting ||
+          !lastExisting.host.isConnected ||
+          lastExisting.agentResponseEl !== lastDesiredEntry[1].agentResponseEl)
+    );
+    const scroller = willInsertLatest
+      ? findChatScrollContainer(lastDesiredEntry[1].agentResponseEl || container)
+      : null;
     const distFromBottomBefore = scroller
       ? Math.max(
           0,
@@ -38404,12 +38699,15 @@ function mountWindowOverlay() {
       : Infinity;
     const wasNearBottom = Boolean(scroller && distFromBottomBefore <= 120);
     let insertedLatestTurnHost = false;
+    let hostsMutated = lastTurnSummaryCascadeId !== cascadeId;
+    lastTurnSummaryCascadeId = cascadeId;
 
     isSyncingTurnSummaries = true;
     try {
       for (const [key, entry] of turnSummaryHosts.entries()) {
         const next = desired.get(key);
         if (!next || next.agentResponseEl !== entry.agentResponseEl) {
+          hostsMutated = true;
           try {
             entry.widget?.refs?.destroy?.();
           } catch {}
@@ -38431,16 +38729,25 @@ function mountWindowOverlay() {
         const existing = turnSummaryHosts.get(turnKey);
         if (existing) {
           if (!existing.host.isConnected || !isImmediatelyBeforeNode(agentResponseEl, existing.host)) {
+            hostsMutated = true;
             if (!existing.host.isConnected && isLatestEntry) {
               insertedLatestTurnHost = true;
             }
             parent.insertBefore(existing.host, agentResponseEl.nextSibling || null);
           }
-          syncTurnSummaryHostAppearance(existing.host, settings);
-          existing.widget.refs.update({ summary, expanded });
+          if (existing.appearanceSig !== nextAppearanceSig) {
+            syncTurnSummaryHostAppearance(existing.host, settings, batchColorScheme);
+            existing.appearanceSig = nextAppearanceSig;
+          }
+          if (existing.lastSummaryRef !== summary || existing.lastExpanded !== expanded) {
+            existing.widget.refs.update({ summary, expanded });
+            existing.lastSummaryRef = summary;
+            existing.lastExpanded = expanded;
+          }
           continue;
         }
 
+        hostsMutated = true;
         if (isLatestEntry) {
           insertedLatestTurnHost = true;
         }
@@ -38457,12 +38764,13 @@ function mountWindowOverlay() {
         });
         const shadow = host.attachShadow({ mode: 'open' });
         attachShadowStyles(shadow, stylesCss, { slimCapsule: true });
-        syncTurnSummaryHostAppearance(host, settings);
+        syncTurnSummaryHostAppearance(host, settings, batchColorScheme);
         const widget = ChatTurnSummaryBar({
           summary,
           expanded,
           onToggleExpand: (nextExpanded) => {
             turnSummaryExpandedState.set(turnKey, Boolean(nextExpanded));
+            turnSummaryExpandedVersion += 1;
             if (nextExpanded) {
               const scrollExpandedIntoView = () => {
                 if (disposed || !host.isConnected) return;
@@ -38498,10 +38806,17 @@ function mountWindowOverlay() {
           widget,
           agentResponseEl,
           turnKey,
+          appearanceSig: nextAppearanceSig,
+          lastSummaryRef: summary,
+          lastExpanded: expanded,
         });
       }
 
-      if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      if (
+        hostsMutated &&
+        typeof document !== 'undefined' &&
+        typeof document.querySelectorAll === 'function'
+      ) {
         const trackedHosts = new Set(Array.from(turnSummaryHosts.values()).map((e) => e.host));
         for (const el of document.querySelectorAll(`.${TURN_SUMMARY_HOST_CLASS}`)) {
           if (!trackedHosts.has(el)) {
@@ -38515,16 +38830,41 @@ function mountWindowOverlay() {
       isSyncingTurnSummaries = false;
     }
 
+    lastTurnSyncContainer = container;
+    lastTurnSyncCascadeId = cascadeId;
+    lastTurnSyncSummariesRef = summaries;
+    lastTurnSyncAppearanceSig = nextAppearanceSig;
+    lastTurnSyncExpandedVersion = turnSummaryExpandedVersion;
+    lastTurnSyncRespCount = respCount;
+    lastTurnSyncLastRespEl = lastRespEl;
+
     if (insertedLatestTurnHost && wasNearBottom && scroller) {
       const pinBottom = () => {
+        pinBottomRaf = 0;
         if (!disposed && scroller.isConnected !== false) {
           scroller.scrollTop = scroller.scrollHeight;
         }
       };
-      pinBottom();
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(pinBottom);
+        if (pinBottomRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(pinBottomRaf);
+        }
+        pinBottomRaf = requestAnimationFrame(pinBottom);
+      } else {
+        pinBottom();
       }
+    }
+    } finally {
+      const dt = Math.max(
+        0,
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
+      overlayPerfStats.turnSummarySyncCount += 1;
+      overlayPerfStats.turnSummaryMaxMs = Math.max(
+        overlayPerfStats.turnSummaryMaxMs,
+        Math.round(dt * 100) / 100
+      );
+      window.__agPerfProbe?.recordSpan?.('overlay.turnSummarySync', dt);
     }
   }
 
@@ -39279,6 +39619,8 @@ function mountWindowOverlay() {
   // --- 4. 实时遥测状态绑定（双胶囊与多会话/动态组件浮层就地更新，零硬编码、零布局跳动） ---
   function renderCapsuleTelemetry() {
     if (disposed) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
     const telSt = telemetryStore.getState();
     const uiSt = uiStore.getState();
     const telemetry = telSt.telemetry;
@@ -39319,11 +39661,11 @@ function mountWindowOverlay() {
     );
     const { agents, scopedConv: overviewScopedConv, ctxAgent, aggregated } =
       resolveScopedConversation(telemetry, 'all', overlayCtxAgentId);
-    const { scopedConv: capsuleScopedConv } = resolveScopedConversation(
-      telemetry,
-      uiSt.selectedAgentScope,
-      overlayCtxAgentId
-    );
+    const capsuleScopedConv =
+      !uiSt.selectedAgentScope || uiSt.selectedAgentScope === 'all'
+        ? overviewScopedConv
+        : resolveScopedConversation(telemetry, uiSt.selectedAgentScope, overlayCtxAgentId)
+            .scopedConv;
     const overviewActive = overviewScopedConv || telemetry.activeConversation || {};
     const slotCtx = buildCapsuleSlotContext(telemetry, {
       scopedConv: capsuleScopedConv,
@@ -39411,6 +39753,18 @@ function mountWindowOverlay() {
       positionFloatingElements();
     }
     syncChatTurnSummaries();
+    } finally {
+      const dt = Math.max(
+        0,
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
+      const rounded = Math.round(dt * 100) / 100;
+      overlayPerfStats.pollCount += 1;
+      overlayPerfStats.lastRenderMs = rounded;
+      overlayPerfStats.maxRenderMs = Math.max(overlayPerfStats.maxRenderMs, rounded);
+      overlayPerfStats.totalRenderMs = Math.round((overlayPerfStats.totalRenderMs + dt) * 100) / 100;
+      window.__agPerfProbe?.recordSpan?.('overlay.renderCapsule', dt);
+    }
   }
 
   let lastAppliedMountMode = normalizeClientWindowMountMode(
@@ -39685,7 +40039,7 @@ function mountWindowOverlay() {
     }
     const fastDockedOk =
       Boolean(lastDockedContainer) &&
-      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar') &&
+      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar' || lastDockKind === 'composer') &&
       capsuleHost.isConnected &&
       portalHost.isConnected &&
       lastDockedContainer.isConnected &&
@@ -39770,7 +40124,11 @@ function mountWindowOverlay() {
                 r?.target === portalHost ||
                 r?.target?.classList?.contains?.(TURN_SUMMARY_HOST_CLASS) ||
                 r?.target?.closest?.(`.${TURN_SUMMARY_HOST_CLASS}`) ||
-                isOverlayOrPrismRecord(r)
+                isOverlayOrPrismRecord(r) ||
+                (r?.type === 'childList' &&
+                  (r.target?.isContentEditable === true ||
+                    r.target?.getAttribute?.('contenteditable') === 'true' ||
+                    Boolean(r.target?.closest?.('[contenteditable="true"]'))))
             )
           ) {
             return;
@@ -39811,12 +40169,25 @@ function mountWindowOverlay() {
   }
 
   const watchdogTimer = setInterval(() => {
-    if (disposed) return;
+    if (disposed || (typeof document !== 'undefined' && document.hidden)) return;
     syncHostRouteIfChanged();
-    ensureWorkbenchThemeObserved();
-    const dock = resolveRuntimeDockTarget();
-    if (!isDockPlacementSynced(dock)) {
-      ensureCapsuleDocked();
+    if (!observedWorkbench || observedWorkbench.isConnected === false) {
+      ensureWorkbenchThemeObserved();
+    }
+    const fastDockedOk =
+      Boolean(lastDockedContainer) &&
+      (lastDockKind === 'flow' || lastDockKind === 'ide-titlebar' || lastDockKind === 'composer') &&
+      capsuleHost.isConnected &&
+      portalHost.isConnected &&
+      lastDockedContainer.isConnected &&
+      capsuleHost.parentElement === lastDockedContainer &&
+      capsuleHost.getAttribute('data-dock') === lastDockKind &&
+      capsuleHost.style.display !== 'none';
+    if (!fastDockedOk) {
+      const dock = resolveRuntimeDockTarget();
+      if (!isDockPlacementSynced(dock)) {
+        ensureCapsuleDocked();
+      }
     }
     syncChatTurnSummaries();
   }, 1200);
@@ -39901,6 +40272,9 @@ function mountWindowOverlay() {
     getTelemetrySnapshot() {
       return telemetryStore.getState().telemetry;
     },
+    getPerfStats() {
+      return { ...overlayPerfStats };
+    },
     getLastPointer() {
       return hasPointerCoords ? { x: lastPointerX, y: lastPointerY } : null;
     },
@@ -39970,6 +40344,10 @@ function mountWindowOverlay() {
         cancelAnimationFrame(dockRafId);
         dockRafId = 0;
       }
+      if (pinBottomRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(pinBottomRaf);
+        pinBottomRaf = 0;
+      }
       if (hostDomRafId || themeSyncRafId) {
         const cancelRaf =
           (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
@@ -40012,6 +40390,9 @@ function mountWindowOverlay() {
       }
       restorePatchedActionToolbar();
       clearAllTurnSummaryHosts();
+      cachedConvContainerEl = null;
+      cachedConvContainerCascadeId = '';
+      cachedConvContainerAt = 0;
       turnSummaryExpandedState.clear();
       try {
         multiRunningWidget.destroy();
@@ -40107,6 +40488,13 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
     () => telemetryStore.getState().telemetry?.settings
   );
   const stopSidecarHomeBridge = installSidecarHomeSnapshotMessageBridge();
+  const stopSidecarPerfBridge = installSidecarPerfTelemetryMessageBridge({
+    getSidebarPerfStats: () => ({
+      domNodes: typeof document !== 'undefined' ? document.getElementsByTagName('*').length : 0,
+      hidden: Boolean(typeof document !== 'undefined' && document.hidden),
+      hasTelemetry: Boolean(telemetryStore.getState().telemetry),
+    }),
+  });
   const stopPolling = startAsyncTelemetryLoop(2000);
   const onSidebarVisible = () => {
     if (typeof document !== 'undefined' && document.hidden) return;
@@ -40131,6 +40519,7 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       colorSchemeMql?.removeEventListener?.('change', onHostThemeChange);
       stopThemeMessageSync();
       stopSidecarHomeBridge();
+      stopSidecarPerfBridge();
       unsubAppearance();
       stopPolling();
     },

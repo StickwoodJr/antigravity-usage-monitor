@@ -1136,7 +1136,9 @@ test('P1 audit fixes: shared third-party pool & route single-source, pure frozen
 
   assert.equal(normalizeI18nLanguage('system'), 'auto');
   assert.equal(typeof isEquivalentTelemetry, 'function');
-  assert.equal(BRIDGE_API_ROUTE_DEFS.length, 19);
+  assert.equal(BRIDGE_API_ROUTE_DEFS.length, 21);
+  assert.ok(BRIDGE_API_ROUTE_DEFS.some((r) => r.path === '/api/perf-telemetry' && r.method === 'GET'));
+  assert.ok(BRIDGE_API_ROUTE_DEFS.some((r) => r.path === '/api/perf-telemetry' && r.method === 'POST'));
   assert.ok(BRIDGE_API_ROUTE_DEFS.some((r) => r.path === '/api/prism/home-snapshot'));
   assert.ok(BRIDGE_API_ROUTE_DEFS.some((r) => r.path === '/api/prism/settings-sync'));
   assert.ok(BRIDGE_API_ROUTE_DEFS.some((r) => r.path === '/api/bridge/relaunch'));

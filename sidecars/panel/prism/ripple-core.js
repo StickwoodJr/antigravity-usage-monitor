@@ -62,9 +62,10 @@
     nebulaFrameMs: 45,
     nebulaPeriods: [8.4, 10.8, 12.8],
   };
-  const WAVE_STEP = 1 / 260;
-  const WAKE_STEP = 1 / 140;
-  const MAX_ADVANCE = 0.05;
+  const WAVE_STEP = 1 / 250;
+  const WAKE_STEP = 1 / 110;
+  const MAX_ADVANCE = 0.04;
+  const MAX_STEPS_PER_ADVANCE = 5;
   const REST_HEIGHT = 0.003;
   const DIGITS = '0123456789';
   const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -276,6 +277,12 @@
     let actC1 = -1;
     let actR0 = rows;
     let actR1 = -1;
+    const rowC0 = new Int16Array(rows);
+    const rowC1 = new Int16Array(rows);
+    const pass1C0 = new Int16Array(rows);
+    const pass1C1 = new Int16Array(rows);
+    rowC0.fill(columns);
+    rowC1.fill(-1);
     if (columns >= 32 && rows >= 16) {
       const gCols = M.ceil(columns / 2) + 1;
       const gRows = M.ceil(rows / 2) + 1;
@@ -440,6 +447,8 @@
         if (c0 < actC0) actC0 = c0;
         if (c1 > actC1) actC1 = c1;
         for (let r = r0; r <= r1; r++) {
+          if (c0 < rowC0[r]) rowC0[r] = c0;
+          if (c1 > rowC1[r]) rowC1[r] = c1;
           const gy = gain * ey[r - r0];
           const rowBase = r * columns;
           for (let c = c0; c <= c1; c++) {
@@ -455,86 +464,139 @@
       }
       sources.length = keep;
     }
+    function stepBorderRow(r, cStart, cEnd, wsInvW2, wsInvH2, ws) {
+      const rowBase = r * columns;
+      const hasAbove = r > 0;
+      const hasBelow = r < rows - 1;
+      for (let c = cStart; c <= cEnd; c++) {
+        const cell = rowBase + c;
+        const here = height[cell];
+        const left = c > 0 ? height[cell - 1] : here;
+        const right = c < columns - 1 ? height[cell + 1] : here;
+        const above = hasAbove ? height[cell - columns] : here;
+        const below = hasBelow ? height[cell + columns] : here;
+        const v = velocity[cell];
+        velocity[cell] =
+          v +
+          speedSquared[cell] * ((left + right - 2 * here) * wsInvW2 + (above + below - 2 * here) * wsInvH2) -
+          damping[cell] * v * ws;
+      }
+    }
     function step(ws, ld, wld) {
       let peak = 0;
       if (actC0 <= actC1 && actR0 <= actR1) {
         const rStart = M.max(0, actR0 - 1);
         const rEnd = M.min(rows - 1, actR1 + 1);
-        const cStart = M.max(0, actC0 - 1);
-        const cEnd = M.min(columns - 1, actC1 + 1);
         const decayMul = 1 - 0.35 * ws;
-        const rIn0 = M.max(1, rStart);
-        const rIn1 = M.min(rows - 2, rEnd);
-        const cIn0 = M.max(1, cStart);
-        const cIn1 = M.min(columns - 2, cEnd);
-        const stepBorderRow = (r) => {
-          const rowBase = r * columns;
-          const hasAbove = r > 0;
-          const hasBelow = r < rows - 1;
-          for (let c = cStart; c <= cEnd; c++) {
-            const cell = rowBase + c;
-            const here = height[cell];
-            const left = c > 0 ? height[cell - 1] : here;
-            const right = c < columns - 1 ? height[cell + 1] : here;
-            const above = hasAbove ? height[cell - columns] : here;
-            const below = hasBelow ? height[cell + columns] : here;
-            const laplacian = (left + right - 2 * here) * invW2 + (above + below - 2 * here) * invH2;
-            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+        const wsInvW2 = invW2 * ws;
+        const wsInvH2 = invH2 * ws;
+        const maxCol = columns - 1;
+        const maxRow = rows - 1;
+        for (let r = rStart; r <= rEnd; r++) {
+          let rc0 = rowC0[r];
+          let rc1 = rowC1[r];
+          if (r > 0) {
+            const a0 = rowC0[r - 1];
+            const a1 = rowC1[r - 1];
+            if (a0 < rc0) rc0 = a0;
+            if (a1 > rc1) rc1 = a1;
           }
-        };
-        if (rStart === 0 && rStart <= rEnd) stepBorderRow(0);
-        for (let r = rIn0; r <= rIn1; r++) {
+          if (r < maxRow) {
+            const b0 = rowC0[r + 1];
+            const b1 = rowC1[r + 1];
+            if (b0 < rc0) rc0 = b0;
+            if (b1 > rc1) rc1 = b1;
+          }
+          if (rc0 > rc1) {
+            pass1C0[r] = columns;
+            pass1C1[r] = -1;
+            continue;
+          }
+          const cStart = rc0 > 0 ? rc0 - 1 : 0;
+          const cEnd = rc1 < maxCol ? rc1 + 1 : maxCol;
+          pass1C0[r] = cStart;
+          pass1C1[r] = cEnd;
+          if (r === 0 || r === maxRow) {
+            stepBorderRow(r, cStart, cEnd, wsInvW2, wsInvH2, ws);
+            continue;
+          }
           const rowBase = r * columns;
-          if (cStart === 0 && cStart <= cEnd) {
+          if (cStart === 0) {
             const cell = rowBase;
             const here = height[cell];
             const right = columns > 1 ? height[cell + 1] : here;
-            const laplacian = (right - here) * invW2 + (height[cell - columns] + height[cell + columns] - 2 * here) * invH2;
-            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+            const v = velocity[cell];
+            velocity[cell] =
+              v +
+              speedSquared[cell] * ((right - here) * wsInvW2 + (height[cell - columns] + height[cell + columns] - 2 * here) * wsInvH2) -
+              damping[cell] * v * ws;
           }
-          for (let c = cIn0; c <= cIn1; c++) {
-            const cell = rowBase + c;
+          const cIn0 = cStart > 1 ? cStart : 1;
+          const cIn1 = cEnd < maxCol - 1 ? cEnd : maxCol - 1;
+          for (let cell = rowBase + cIn0, cellEnd = rowBase + cIn1; cell <= cellEnd; cell++) {
             const here2 = 2 * height[cell];
-            const laplacian = (height[cell - 1] + height[cell + 1] - here2) * invW2 + (height[cell - columns] + height[cell + columns] - here2) * invH2;
-            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+            const v = velocity[cell];
+            velocity[cell] =
+              v +
+              speedSquared[cell] *
+                ((height[cell - 1] + height[cell + 1] - here2) * wsInvW2 +
+                  (height[cell - columns] + height[cell + columns] - here2) * wsInvH2) -
+              damping[cell] * v * ws;
           }
-          if (cEnd === columns - 1 && cEnd > cStart && cEnd > 0) {
+          if (cEnd === maxCol && cEnd > cStart && cEnd > 0) {
             const cell = rowBase + cEnd;
             const here = height[cell];
-            const laplacian = (height[cell - 1] - here) * invW2 + (height[cell - columns] + height[cell + columns] - 2 * here) * invH2;
-            velocity[cell] += (speedSquared[cell] * laplacian - damping[cell] * velocity[cell]) * ws;
+            const v = velocity[cell];
+            velocity[cell] =
+              v +
+              speedSquared[cell] * ((height[cell - 1] - here) * wsInvW2 + (height[cell - columns] + height[cell + columns] - 2 * here) * wsInvH2) -
+              damping[cell] * v * ws;
           }
         }
-        if (rEnd === rows - 1 && rEnd > rStart && rEnd > 0) stepBorderRow(rEnd);
         let nC0 = columns;
         let nC1 = -1;
         let nR0 = rows;
         let nR1 = -1;
         for (let r = rStart; r <= rEnd; r++) {
+          const p0 = pass1C0[r];
+          const p1 = pass1C1[r];
+          if (p0 > p1) {
+            rowC0[r] = columns;
+            rowC1[r] = -1;
+            continue;
+          }
           const rowBase = r * columns;
-          let rC0 = columns;
-          let rC1 = -1;
-          for (let c = cStart; c <= cEnd; c++) {
-            const cell = rowBase + c;
+          let rCell0 = -1;
+          let rCell1 = -1;
+          for (let cell = rowBase + p0, cellEnd = rowBase + p1; cell <= cellEnd; cell++) {
+            const h0 = height[cell];
             const vel = velocity[cell];
-            let h = (height[cell] + vel * ws) * decayMul;
+            if (h0 === 0 && vel === 0) continue;
+            const h = (h0 + vel * ws) * decayMul;
             const a = h < 0 ? -h : h;
             const av = vel < 0 ? -vel : vel;
             if (a > peak) peak = a;
-            if (a > 1.5e-4 || av > 6e-4) {
+            if (a > 3.5e-4 || av > 1.1e-3) {
               height[cell] = h;
-              if (rC0 === columns) rC0 = c;
-              rC1 = c;
-            } else if (h !== 0 || vel !== 0) {
+              if (rCell0 < 0) rCell0 = cell;
+              rCell1 = cell;
+            } else {
               height[cell] = 0;
               velocity[cell] = 0;
             }
           }
-          if (rC1 >= 0) {
+          if (rCell1 >= 0) {
+            const rC0 = rCell0 - rowBase;
+            const rC1 = rCell1 - rowBase;
+            rowC0[r] = rC0;
+            rowC1[r] = rC1;
             if (rC0 < nC0) nC0 = rC0;
             if (rC1 > nC1) nC1 = rC1;
             if (r < nR0) nR0 = r;
             nR1 = r;
+          } else {
+            rowC0[r] = columns;
+            rowC1[r] = -1;
           }
         }
         actC0 = nC0;
@@ -545,8 +607,11 @@
       drive(ws);
       if (peak === 0 && actC0 <= actC1) {
         for (let r = actR0; r <= actR1; r++) {
+          const c0 = rowC0[r];
+          const c1 = rowC1[r];
+          if (c0 > c1) continue;
           const rowBase = r * columns;
-          for (let c = actC0; c <= actC1; c++) {
+          for (let c = c0; c <= c1; c++) {
             const a = M.abs(height[rowBase + c]);
             if (a > peak) peak = a;
           }
@@ -558,15 +623,21 @@
       if (!moving) {
         if (actC0 <= actC1 && actR0 <= actR1) {
           for (let r = actR0; r <= actR1; r++) {
-            const s = r * columns + actC0;
-            const e = r * columns + actC1 + 1;
-            height.fill(0, s, e);
-            velocity.fill(0, s, e);
+            const c0 = rowC0[r];
+            const c1 = rowC1[r];
+            if (c0 <= c1) {
+              const s = r * columns + c0;
+              const e = r * columns + c1 + 1;
+              height.fill(0, s, e);
+              velocity.fill(0, s, e);
+            }
           }
         } else {
           height.fill(0);
           velocity.fill(0);
         }
+        rowC0.fill(columns);
+        rowC1.fill(-1);
         speedSquared.fill(0);
         load = 0;
         wakeLoad = 0;
@@ -674,13 +745,18 @@
         const ld = highSpeed ? loadDecay : loadDecayWake;
         const wld = highSpeed ? wakeLoadDecay : wakeLoadDecayWake;
         behind += M.min(seconds, MAX_ADVANCE);
-        while (behind >= ws) {
+        let steps = 0;
+        while (behind >= ws && steps < MAX_STEPS_PER_ADVANCE) {
           step(ws, ld, wld);
           behind -= ws;
+          steps += 1;
           if (!moving) {
             behind = 0;
             break;
           }
+        }
+        if (steps >= MAX_STEPS_PER_ADVANCE && behind > ws) {
+          behind = 0;
         }
       },
     };
@@ -728,43 +804,17 @@ uniform vec4 neb1;
 uniform vec4 neb2;
 uniform vec4 nebOpt;
 uniform float nebulaLift;
-uniform float spectrumMode;
+uniform vec3 uSpec0;
+uniform vec3 uSpec1;
+uniform vec3 uSpec2;
+uniform vec3 uSpec3;
 out vec4 color;
-const vec3 COBALT = vec3(66.0 / 255.0, 133.0 / 255.0, 244.0 / 255.0);
-const vec3 IRIS = vec3(155.0 / 255.0, 114.0 / 255.0, 203.0 / 255.0);
-const vec3 CORAL = vec3(234.0 / 255.0, 67.0 / 255.0, 53.0 / 255.0);
-const vec3 AMBER = vec3(251.0 / 255.0, 188.0 / 255.0, 4.0 / 255.0);
-const vec3 COBALT_L = vec3(37.0 / 255.0, 99.0 / 255.0, 235.0 / 255.0);
-const vec3 IRIS_L = vec3(124.0 / 255.0, 58.0 / 255.0, 237.0 / 255.0);
-const vec3 CORAL_L = vec3(234.0 / 255.0, 67.0 / 255.0, 53.0 / 255.0);
-const vec3 AMBER_L = vec3(217.0 / 255.0, 119.0 / 255.0, 6.0 / 255.0);
-vec3 spectrum(float t, float light, float mode) {
+vec3 spectrum(float t) {
 float f = fract(t) * 4.0;
-vec3 c0 = COBALT; vec3 c1 = IRIS; vec3 c2 = CORAL; vec3 c3 = AMBER;
-vec3 l0 = COBALT_L; vec3 l1 = IRIS_L; vec3 l2 = CORAL_L; vec3 l3 = AMBER_L;
-if (mode > 4.5) {
-c0 = vec3(0.392, 0.455, 0.545); c1 = vec3(0.580, 0.639, 0.722); c2 = vec3(0.796, 0.835, 0.882); c3 = vec3(0.945, 0.961, 0.976);
-l0 = vec3(0.118, 0.161, 0.231); l1 = vec3(0.200, 0.255, 0.333); l2 = vec3(0.278, 0.333, 0.412); l3 = vec3(0.392, 0.455, 0.545);
-} else if (mode > 3.5) {
-c0 = vec3(0.573, 0.251, 0.055); c1 = vec3(0.851, 0.467, 0.024); c2 = vec3(0.949, 0.722, 0.294); c3 = vec3(0.992, 0.902, 0.541);
-l0 = vec3(0.471, 0.208, 0.059); l1 = vec3(0.706, 0.325, 0.035); l2 = vec3(0.851, 0.467, 0.024); l3 = vec3(0.918, 0.345, 0.047);
-} else if (mode > 2.5) {
-c0 = vec3(0.357, 0.129, 0.714); c1 = vec3(0.545, 0.361, 0.965); c2 = vec3(0.647, 0.541, 0.973); c3 = vec3(0.867, 0.839, 0.996);
-l0 = vec3(0.298, 0.114, 0.584); l1 = vec3(0.427, 0.157, 0.851); l2 = vec3(0.486, 0.227, 0.929); l3 = vec3(0.576, 0.200, 0.918);
-} else if (mode > 1.5) {
-c0 = vec3(0.106, 0.286, 0.698); c1 = vec3(0.192, 0.525, 1.000); c2 = vec3(0.361, 0.776, 0.988); c3 = vec3(0.549, 0.878, 1.000);
-l0 = vec3(0.114, 0.306, 0.847); l1 = vec3(0.145, 0.388, 0.922); l2 = vec3(0.008, 0.518, 0.780); l3 = vec3(0.220, 0.741, 0.973);
-} else if (mode > 0.5) {
-c0 = vec3(0.580, 0.290, 0.204); c1 = vec3(0.851, 0.467, 0.341); c2 = vec3(0.933, 0.608, 0.478); c3 = vec3(0.965, 0.741, 0.376);
-l0 = vec3(0.604, 0.204, 0.071); l1 = vec3(0.761, 0.349, 0.204); l2 = vec3(0.851, 0.467, 0.341); l3 = vec3(0.851, 0.467, 0.024);
-}
-vec3 d;
-vec3 l;
-if (f < 1.0) { d = mix(c0, c1, f); l = mix(l0, l1, f); }
-else if (f < 2.0) { d = mix(c1, c2, f - 1.0); l = mix(l1, l2, f - 1.0); }
-else if (f < 3.0) { d = mix(c2, c3, f - 2.0); l = mix(l2, l3, f - 2.0); }
-else { d = mix(c3, c0, f - 3.0); l = mix(l3, l0, f - 3.0); }
-return mix(d, l, light);
+if (f < 1.0) return mix(uSpec0, uSpec1, f);
+if (f < 2.0) return mix(uSpec1, uSpec2, f - 1.0);
+if (f < 3.0) return mix(uSpec2, uSpec3, f - 2.0);
+return mix(uSpec3, uSpec0, f - 3.0);
 }
 void main() {
 vec2 position = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
@@ -783,7 +833,7 @@ float level = floor(packed / 32.0);
 float prismAmt = level / 7.0;
 float hue = (packed - level * 32.0) / 32.0;
 float wAura = 0.0;
-vec3 auraRgb = COBALT;
+vec3 auraRgb = uSpec0;
 if (aura.w > 0.001) {
 vec2 rel = position - aura.xy;
 float ar = max(1.0, aura.z);
@@ -795,7 +845,7 @@ float u = 1.0 - rNorm;
 float s = u * u * (3.0 - 2.0 * u);
 wAura = s * (0.35 + 0.65 * s);
 float ang = atan(rel.y, rel.x + 1e-5) * 0.15915494 + 0.5;
-auraRgb = spectrum(ang - rNorm * 0.45 + auraPhase, lightMode, spectrumMode);
+auraRgb = spectrum(ang - rNorm * 0.45 + auraPhase);
 }
 }
 }
@@ -816,12 +866,12 @@ float s = u * u * (3.0 - 2.0 * u);
 float wi = s * (0.30 + 0.70 * s) * nb.w;
 float nang = atan(nr.y, nr.x + 1e-5) * 0.15915494;
 wNeb += wi;
-nebAcc += spectrum(nh + nang * 0.22 - rn * 0.26, lightMode, spectrumMode) * wi;
+nebAcc += spectrum(nh + nang * 0.22 - rn * 0.26) * wi;
 }
 }
 }
 }
-vec3 nebRgb = wNeb > 0.0001 ? nebAcc / wNeb : COBALT;
+vec3 nebRgb = wNeb > 0.0001 ? nebAcc / wNeb : uSpec0;
 float wNebC = min(1.0, wNeb);
 float nebT = wNebC * nebOpt.w;
 float auraT = wAura * optics.x * aura.w;
@@ -835,12 +885,30 @@ alpha = min(1.0, alpha * (1.0 + auraLift * wAura * aura.w + nebulaLift * wNebC))
 if (total > 0.0001) {
 float capped = min(optics.z, total);
 float mixAmt = mix(capped, min(0.96, capped * 1.36), lightMode);
-vec3 tintRgb = (auraRgb * auraT + spectrum(hue, lightMode, spectrumMode) * prismT + nebRgb * nebT) / total;
+vec3 tintRgb = (auraRgb * auraT + spectrum(hue) * prismT + nebRgb * nebT) / total;
 rgb = mix(rgb, tintRgb, mixAmt);
 }
 float a = alpha * coverage;
 color = vec4(rgb * a, a);
 }`;
+  const GL_SPECTRUM_STOPS = {
+    dark: [
+      [[66 / 255, 133 / 255, 244 / 255], [155 / 255, 114 / 255, 203 / 255], [234 / 255, 67 / 255, 53 / 255], [251 / 255, 188 / 255, 4 / 255]],
+      [[0.580, 0.290, 0.204], [0.851, 0.467, 0.341], [0.933, 0.608, 0.478], [0.965, 0.741, 0.376]],
+      [[0.106, 0.286, 0.698], [0.192, 0.525, 1.000], [0.361, 0.776, 0.988], [0.549, 0.878, 1.000]],
+      [[0.357, 0.129, 0.714], [0.545, 0.361, 0.965], [0.647, 0.541, 0.973], [0.867, 0.839, 0.996]],
+      [[0.573, 0.251, 0.055], [0.851, 0.467, 0.024], [0.949, 0.722, 0.294], [0.992, 0.902, 0.541]],
+      [[0.392, 0.455, 0.545], [0.580, 0.639, 0.722], [0.796, 0.835, 0.882], [0.945, 0.961, 0.976]],
+    ],
+    light: [
+      [[37 / 255, 99 / 255, 235 / 255], [124 / 255, 58 / 255, 237 / 255], [234 / 255, 67 / 255, 53 / 255], [217 / 255, 119 / 255, 6 / 255]],
+      [[0.604, 0.204, 0.071], [0.761, 0.349, 0.204], [0.851, 0.467, 0.341], [0.851, 0.467, 0.024]],
+      [[0.114, 0.306, 0.847], [0.145, 0.388, 0.922], [0.008, 0.518, 0.780], [0.220, 0.741, 0.973]],
+      [[0.298, 0.114, 0.584], [0.427, 0.157, 0.851], [0.486, 0.227, 0.929], [0.576, 0.200, 0.918]],
+      [[0.471, 0.208, 0.059], [0.706, 0.325, 0.035], [0.851, 0.467, 0.024], [0.918, 0.345, 0.047]],
+      [[0.118, 0.161, 0.231], [0.200, 0.255, 0.333], [0.278, 0.333, 0.412], [0.392, 0.455, 0.545]],
+    ],
+  };
   function readAura(palette) {
     const cfg = palette.aura && palette.aura.active ? palette.aura : null;
     return {
@@ -864,7 +932,7 @@ color = vec4(rgb * a, a);
     }
   }
   function createWebGL2Renderer(canvas, columns, rows) {
-    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false });
+    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
     if (!gl || gl.isContextLost?.()) return null;
     const isSoftware = isSoftwareWebGL(gl);
     const atlasCanvas = canvas.ownerDocument.createElement('canvas');
@@ -873,6 +941,7 @@ color = vec4(rgb * a, a);
     const data = new Uint8Array(columns * rows * 4);
     let program, cellTexture, atlasTexture, uniforms, atlasKey = '';
     let lastW = -1, lastH = -1, lastDpr = -1, lastDark = -1, lastSpec = -1;
+    let lastInkKey = -1, lastWaveKey = -1;
     function compile(type, source) {
       const sh = gl.createShader(type);
       gl.shaderSource(sh, source);
@@ -911,7 +980,7 @@ color = vec4(rgb * a, a);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'program link error');
       gl.useProgram(program);
       uniforms = {};
-      for (const name of ['cells', 'atlas', 'size', 'grid', 'cellPixels', 'atlasCell', 'glyphCount', 'ink', 'wave', 'aura', 'optics', 'auraLift', 'auraPhase', 'lightMode', 'neb0', 'neb1', 'neb2', 'nebOpt', 'nebulaLift', 'spectrumMode']) {
+      for (const name of ['cells', 'atlas', 'size', 'grid', 'cellPixels', 'atlasCell', 'glyphCount', 'ink', 'wave', 'aura', 'optics', 'auraLift', 'auraPhase', 'lightMode', 'neb0', 'neb1', 'neb2', 'nebOpt', 'nebulaLift', 'uSpec0', 'uSpec1', 'uSpec2', 'uSpec3']) {
         uniforms[name] = gl.getUniformLocation(program, name);
       }
       cellTexture = createTex(0, gl.NEAREST);
@@ -921,6 +990,7 @@ color = vec4(rgb * a, a);
       gl.uniform1i(uniforms.atlas, 1);
       atlasKey = '';
       lastW = lastH = lastDpr = lastDark = lastSpec = -1;
+      lastInkKey = lastWaveKey = -1;
     }
     function buildAtlas(font, dpr) {
       const key = font + '|' + dpr;
@@ -957,7 +1027,7 @@ color = vec4(rgb * a, a);
       data,
       build,
       isContextLost: () => Boolean(gl.isContextLost?.()),
-      draw(palette, dpr, uploadCells = true) {
+      draw(palette, dpr, uploadCells = true, dirtyRows = null) {
         if (!program || gl.isContextLost?.()) return;
         buildAtlas(palette.fontFamily, dpr);
         const w = canvas.width;
@@ -971,8 +1041,16 @@ color = vec4(rgb * a, a);
           lastH = h;
           lastDpr = dpr;
         }
-        gl.uniform3f(uniforms.ink, palette.ink[0] / 255, palette.ink[1] / 255, palette.ink[2] / 255);
-        gl.uniform3f(uniforms.wave, palette.wave[0] / 255, palette.wave[1] / 255, palette.wave[2] / 255);
+        const inkKey = ((palette.ink[0] & 255) << 16) | ((palette.ink[1] & 255) << 8) | (palette.ink[2] & 255);
+        if (inkKey !== lastInkKey) {
+          gl.uniform3f(uniforms.ink, palette.ink[0] / 255, palette.ink[1] / 255, palette.ink[2] / 255);
+          lastInkKey = inkKey;
+        }
+        const waveKey = ((palette.wave[0] & 255) << 16) | ((palette.wave[1] & 255) << 8) | (palette.wave[2] & 255);
+        if (waveKey !== lastWaveKey) {
+          gl.uniform3f(uniforms.wave, palette.wave[0] / 255, palette.wave[1] / 255, palette.wave[2] / 255);
+          lastWaveKey = waveKey;
+        }
         const aura = readAura(palette);
         const amb = Number.isFinite(Number(palette.ambientIntensity)) ? M.max(0, M.min(1, Number(palette.ambientIntensity))) : 1;
         const specCode = Number(palette.spectrumCode ?? 0);
@@ -981,12 +1059,17 @@ color = vec4(rgb * a, a);
         gl.uniform1f(uniforms.auraLift, RIPPLE.auraLift * amb * (palette.auraLiftScale ?? 1));
         gl.uniform1f(uniforms.auraPhase, palette.auraPhase || 0);
         const darkVal = palette.dark === false ? 1 : 0;
-        if (darkVal !== lastDark) {
-          gl.uniform1f(uniforms.lightMode, darkVal);
+        if (darkVal !== lastDark || specCode !== lastSpec) {
+          if (darkVal !== lastDark) {
+            gl.uniform1f(uniforms.lightMode, darkVal);
+          }
+          const idx = specCode > 4.5 ? 5 : specCode > 3.5 ? 4 : specCode > 2.5 ? 3 : specCode > 1.5 ? 2 : specCode > 0.5 ? 1 : 0;
+          const stops = (darkVal > 0.5 ? GL_SPECTRUM_STOPS.light : GL_SPECTRUM_STOPS.dark)[idx];
+          gl.uniform3f(uniforms.uSpec0, stops[0][0], stops[0][1], stops[0][2]);
+          gl.uniform3f(uniforms.uSpec1, stops[1][0], stops[1][1], stops[1][2]);
+          gl.uniform3f(uniforms.uSpec2, stops[2][0], stops[2][1], stops[2][2]);
+          gl.uniform3f(uniforms.uSpec3, stops[3][0], stops[3][1], stops[3][2]);
           lastDark = darkVal;
-        }
-        if (specCode !== lastSpec) {
-          gl.uniform1f(uniforms.spectrumMode, specCode);
           lastSpec = specCode;
         }
         const neb = palette.nebula;
@@ -1002,7 +1085,27 @@ color = vec4(rgb * a, a);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, cellTexture);
         if (uploadCells !== false) {
-          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, data);
+          if (dirtyRows && dirtyRows.r0 <= dirtyRows.r1 && dirtyRows.r0 >= 0 && dirtyRows.r1 < rows) {
+            const r0 = dirtyRows.r0;
+            const rowCount = dirtyRows.r1 - r0 + 1;
+            if (rowCount < rows) {
+              gl.texSubImage2D(
+                gl.TEXTURE_2D,
+                0,
+                0,
+                r0,
+                columns,
+                rowCount,
+                gl.RGBA,
+                gl.UNSIGNED_BYTE,
+                data.subarray(r0 * columns * 4, (dirtyRows.r1 + 1) * columns * 4)
+              );
+            } else {
+              gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, data);
+            }
+          } else {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, data);
+          }
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
@@ -1310,7 +1413,11 @@ color = vec4(rgb * a, a);
     let litC0 = columns;
     let litC1 = -1;
     const wBounds = [0, -1, 0, -1];
+    const dirtyRowRange = { r0: 0, r1: -1 };
     const colClouds = new Array(M.max(0, columns));
+    const cloudFlat = new Float32Array(cells);
+    const cloudMask = new Float32Array(cells);
+    let cloudMaskDirty = true;
     const featherCols = M.max(1, columns * RIPPLE.edgeFeather);
     const featherRows = M.max(1, rows * RIPPLE.edgeFeather);
     for (let row = 0; row < rows; row++) {
@@ -1355,6 +1462,7 @@ color = vec4(rgb * a, a);
           mask[cell] = edge[cell] * calm;
         }
       }
+      cloudMaskDirty = true;
       stale = true;
     }
     function resolveZones(palette) {
@@ -1526,7 +1634,7 @@ color = vec4(rgb * a, a);
           eff.dark !== lastIdleDark ||
           eff.alphaScale !== lastIdleAlphaScale ||
           renderer.mode !== 'webgl2' ||
-          M.abs(now - lastIdleRefreshMs) >= 120;
+          M.abs(now - lastIdleRefreshMs) >= (renderer.isSoftware ? 1000 : 500);
 
         if (renderer.mode === 'webgl2' && !needIdleRefresh && !waveActive && !glowing && burst <= 0) {
           renderer.draw(eff, canvas.width / (columns * cellWidth), false);
@@ -1534,13 +1642,10 @@ color = vec4(rgb * a, a);
           return;
         }
 
-        if (tick !== lastTick) {
-          for (let row = 0; row < rows; row++) {
-            for (let column = 0; column < columns; column++) {
-              glyphs[row * columns + column] = glyphIndex(column, row, tick);
-            }
-          }
-        }
+        const tickChanged = tick !== lastTick;
+        const tick13 = tick * 13;
+        const tick3 = tick * 3;
+        const tick7 = tick * 7;
         const drift = M.floor((seconds * RIPPLE.cloudDrift) / cellWidth);
         if (needIdleRefresh) {
           for (const abs of cloudColumns.keys()) if (abs < drift) cloudColumns.delete(abs);
@@ -1569,11 +1674,23 @@ color = vec4(rgb * a, a);
         const idleThemeScale = idleAlpha * themeScale;
         const height = waves.height;
         const { data } = renderer;
-        if (drift !== lastDrift) {
-          lastDrift = drift;
-          for (let c = 0; c < columns; c++) {
-            colClouds[c] = cloudColumn(c + drift);
+        if (drift !== lastDrift || cloudMaskDirty) {
+          if (drift !== lastDrift) {
+            lastDrift = drift;
+            for (let c = 0; c < columns; c++) {
+              colClouds[c] = cloudColumn(c + drift);
+            }
           }
+          for (let r = 0; r < rows; r++) {
+            const rb = r * columns;
+            for (let c = 0; c < columns; c++) {
+              const cf = colClouds[c][r];
+              const idx = rb + c;
+              cloudFlat[idx] = cf;
+              cloudMask[idx] = cf * mask[idx];
+            }
+          }
+          cloudMaskDirty = false;
         }
         let rStart = 0, rEnd = rows - 1, cStart = 0, cEnd = columns - 1;
         if (!needIdleRefresh && typeof waves.getBounds === 'function') {
@@ -1589,10 +1706,16 @@ color = vec4(rgb * a, a);
         }
         let nLitR0 = rows, nLitR1 = -1, nLitC0 = columns, nLitC1 = -1;
         let brightest = 0;
+        const computePrism = eff.prismStrength > 0.001;
+        const waveGain = RIPPLE.waveGain;
+        const glowAlpha = RIPPLE.glowAlpha;
+        const waveAlpha = RIPPLE.waveAlpha;
         for (let row = rStart; row <= rEnd; row++) {
           const rowBase = row * columns;
           const hasAbove = row > 0;
           const hasBelow = row < rows - 1;
+          const rHash1 = ((row * 11 + tick3) * 668265263) | 0;
+          const rHash2 = ((row * 197 + tick7) * 668265263) | 0;
           for (let column = cStart; column <= cEnd; column++) {
             const cell = rowBase + column;
             const here = height[cell];
@@ -1600,17 +1723,55 @@ color = vec4(rgb * a, a);
             if (here === 0 && prevG === 0) {
               if (!needIdleRefresh && wasLit[cell] === 0) continue;
               wasLit[cell] = 0;
-              const breath = 1 - breathHalf * (1 + bs * breathCos[cell] + bc * breathSin[cell]);
-              const alpha = idleThemeScale * colClouds[column][row] * breath * mask[cell];
               const at = cell << 2;
-              data[at] = glyphs[cell];
+              const cm = cloudMask[cell];
+              if (cm <= 0) {
+                if (data[at + 1] !== 0 || data[at + 2] !== 0 || data[at + 3] !== 0) {
+                  data[at + 1] = 0;
+                  data[at + 2] = 0;
+                  data[at + 3] = 0;
+                }
+                continue;
+              }
+              let gIdx;
+              if (tickChanged) {
+                let h1 = (((column * 7 + tick13) * 374761393) + rHash1) | 0;
+                h1 = M.imul(h1 ^ (h1 >>> 13), 1274126177) | 0;
+                let h2 = (((column * 131 + tick) * 374761393) + rHash2) | 0;
+                h2 = M.imul(h2 ^ (h2 >>> 13), 1274126177) | 0;
+                const u2 = ((h2 ^ (h2 >>> 16)) >>> 16);
+                gIdx = ((h1 ^ (h1 >>> 16)) >>> 0) < 1288490189 ? ((u2 * 10) >>> 16) : 10 + ((u2 * 52) >>> 16);
+                glyphs[cell] = gIdx;
+              } else {
+                gIdx = glyphs[cell];
+              }
+              const breath = 1 - breathHalf * (1 + bs * breathCos[cell] + bc * breathSin[cell]);
+              const alpha = idleThemeScale * cm * breath;
+              data[at] = gIdx;
               data[at + 1] = alpha < INVISIBLE_ALPHA ? 0 : (alpha >= 1 ? 255 : (alpha * 255 + 0.5) | 0);
               data[at + 2] = 0;
               data[at + 3] = 0;
               continue;
             }
+            if (tickChanged) {
+              let h1 = (((column * 7 + tick13) * 374761393) + rHash1) | 0;
+              h1 = M.imul(h1 ^ (h1 >>> 13), 1274126177) | 0;
+              let h2 = (((column * 131 + tick) * 374761393) + rHash2) | 0;
+              h2 = M.imul(h2 ^ (h2 >>> 13), 1274126177) | 0;
+              const u2 = ((h2 ^ (h2 >>> 16)) >>> 16);
+              glyphs[cell] = ((h1 ^ (h1 >>> 16)) >>> 0) < 1288490189 ? ((u2 * 10) >>> 16) : 10 + ((u2 * 52) >>> 16);
+            }
             const breath = 1 - breathHalf * (1 + bs * breathCos[cell] + bc * breathSin[cell]);
-            const strength = here === 0 ? 0 : fastTanh(RIPPLE.waveGain * (here < 0 ? -here : here));
+            let strength = 0;
+            if (here !== 0) {
+              const wx = waveGain * (here < 0 ? -here : here);
+              if (wx >= 3.5) {
+                strength = 1;
+              } else {
+                const wx2 = wx * wx;
+                strength = (wx * (27 + wx2)) / (27 + 9 * wx2);
+              }
+            }
             const decayed = prevG * decay;
             const shown = decayed > strength ? decayed : strength;
             const lit = shown < 0.01 ? 0 : shown;
@@ -1622,33 +1783,50 @@ color = vec4(rgb * a, a);
               if (column < nLitC0) nLitC0 = column;
               if (column > nLitC1) nLitC1 = column;
             }
-            let alpha = idleAlpha * colClouds[column][row] * breath;
+            let alpha = idleAlpha * cloudFlat[cell] * breath;
             let packed = 0;
             let waveMix = strength;
             if (lit > 0) {
               if (lit > brightest) brightest = lit;
-              const rawRatio = (patch[cell] * (lit * RIPPLE.glowAlpha + strength * RIPPLE.waveAlpha)) * invCap;
-              alpha += cap * fastTanh(rawRatio);
+              const rawRatio = (patch[cell] * (lit * glowAlpha + strength * waveAlpha)) * invCap;
+              let rawTanh;
+              if (rawRatio >= 3.5) rawTanh = 1;
+              else if (rawRatio <= -3.5) rawTanh = -1;
+              else {
+                const r2 = rawRatio * rawRatio;
+                rawTanh = (rawRatio * (27 + r2)) / (27 + 9 * r2);
+              }
+              alpha += cap * rawTanh;
               const sBoost = strength * 1.15;
               const lBoost = lit * 0.42;
               const mixRaw = sBoost > lBoost ? sBoost : lBoost;
               waveMix = mixRaw > 1 ? 1 : mixRaw;
-              const left = column > 0 ? height[cell - 1] : here;
-              const right = column < columns - 1 ? height[cell + 1] : here;
-              const above = hasAbove ? height[cell - columns] : here;
-              const below = hasBelow ? height[cell + columns] : here;
-              const gx = (right - left) * inv2CellW;
-              const gy = (below - above) * inv2CellH;
-              const slopeG = M.sqrt(gx * gx + gy * gy) * slopeScale;
-              const crestG = strength * crestScale;
-              const g = slopeG > crestG ? slopeG : crestG;
-              if (g > prismThreshold) {
-                const amt = smooth((g - prismThreshold) * invPrismSpan);
-                const level = M.round(amt * PRISM_LEVELS);
-                if (level > 0) {
-                  let hue = M.atan2(gy, gx + 1e-6) * bandScale + fastTanh(here * 2.4) * 0.3;
-                  hue -= M.floor(hue);
-                  packed = (level << 5) | (M.floor(hue * HUE_LEVELS) & 31);
+              if (computePrism) {
+                const left = column > 0 ? height[cell - 1] : here;
+                const right = column < columns - 1 ? height[cell + 1] : here;
+                const above = hasAbove ? height[cell - columns] : here;
+                const below = hasBelow ? height[cell + columns] : here;
+                const gx = (right - left) * inv2CellW;
+                const gy = (below - above) * inv2CellH;
+                const slopeG = M.sqrt(gx * gx + gy * gy) * slopeScale;
+                const crestG = strength * crestScale;
+                const g = slopeG > crestG ? slopeG : crestG;
+                if (g > prismThreshold) {
+                  const amt = smooth((g - prismThreshold) * invPrismSpan);
+                  const level = M.round(amt * PRISM_LEVELS);
+                  if (level > 0) {
+                    const hx = here * 2.4;
+                    let hTanh;
+                    if (hx >= 3.5) hTanh = 1;
+                    else if (hx <= -3.5) hTanh = -1;
+                    else {
+                      const h2 = hx * hx;
+                      hTanh = (hx * (27 + h2)) / (27 + 9 * h2);
+                    }
+                    let hue = M.atan2(gy, gx + 1e-6) * bandScale + hTanh * 0.3;
+                    hue -= M.floor(hue);
+                    packed = (level << 5) | (M.floor(hue * HUE_LEVELS) & 31);
+                  }
                 }
               }
             }
@@ -1664,7 +1842,17 @@ color = vec4(rgb * a, a);
         litR1 = nLitR1;
         litC0 = nLitC0;
         litC1 = nLitC1;
-        renderer.draw(eff, canvas.width / (columns * cellWidth));
+        if (!needIdleRefresh && renderer.mode === 'webgl2') {
+          if (rStart <= rEnd) {
+            dirtyRowRange.r0 = rStart;
+            dirtyRowRange.r1 = rEnd;
+            renderer.draw(eff, canvas.width / (columns * cellWidth), true, dirtyRowRange);
+          } else {
+            renderer.draw(eff, canvas.width / (columns * cellWidth), false);
+          }
+        } else {
+          renderer.draw(eff, canvas.width / (columns * cellWidth));
+        }
         if (burst > 0) {
           prismBurst = still ? 0 : burst * M.exp(-M.max(0.016, rawDt) / 0.38);
           if (prismBurst < 0.015) prismBurst = 0;
@@ -2042,13 +2230,16 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
   const GLOW_FRAG_SHADER = HORIZON_FRAGMENT_SHADER;
   function createBrandHorizonGLRenderer(canvas) {
     const gl = canvas && canvas.getContext
-      ? canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false })
+      ? canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' })
       : null;
     if (!gl || gl.isContextLost?.()) return null;
     const isSoftware = isSoftwareWebGL(gl);
     let program = null;
     let lastW = -1;
     let lastH = -1;
+    let lastDpr = -1;
+    let lastDark = -1;
+    let lastSpectrum = -1;
     const u = {};
     function compile(type, source) {
       const sh = gl.createShader(type);
@@ -2082,8 +2273,12 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
       for (const name of ['uRes', 'uDpr', 'uTime', 'uDark', 'uReach', 'uIntensity', 'uStretch', 'uPresence', 'uPrism', 'uSurge', 'uSpeed', 'uSpectrum', 'uSemantic']) {
         u[name] = gl.getUniformLocation(program, name);
       }
+      gl.uniform1f(u.uStretch, 0.6);
       lastW = -1;
       lastH = -1;
+      lastDpr = -1;
+      lastDark = -1;
+      lastSpectrum = -1;
     }
     try {
       build();
@@ -2106,22 +2301,30 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
         if (!program || gl.isContextLost?.()) return;
         if (w !== lastW || h !== lastH) {
           gl.viewport(0, 0, w, h);
+          gl.uniform2f(u.uRes, w, h);
           lastW = w;
           lastH = h;
         }
-        gl.useProgram(program);
-        gl.uniform2f(u.uRes, w, h);
-        gl.uniform1f(u.uDpr, dpr);
+        if (dpr !== lastDpr) {
+          gl.uniform1f(u.uDpr, dpr);
+          lastDpr = dpr;
+        }
+        const darkNum = dark ? 1 : 0;
+        if (darkNum !== lastDark) {
+          gl.uniform1f(u.uDark, darkNum);
+          lastDark = darkNum;
+        }
         gl.uniform1f(u.uTime, timeSec);
-        gl.uniform1f(u.uDark, dark ? 1 : 0);
         gl.uniform1f(u.uReach, reach);
         gl.uniform1f(u.uIntensity, intensity);
-        gl.uniform1f(u.uStretch, 0.6);
         gl.uniform1f(u.uPresence, presence);
         gl.uniform1f(u.uPrism, prism);
         gl.uniform1f(u.uSurge, surge);
         gl.uniform1f(u.uSpeed, speed);
-        if (u.uSpectrum) gl.uniform1f(u.uSpectrum, spectrumCode);
+        if (u.uSpectrum && spectrumCode !== lastSpectrum) {
+          gl.uniform1f(u.uSpectrum, spectrumCode);
+          lastSpectrum = spectrumCode;
+        }
         if (u.uSemantic) gl.uniform1f(u.uSemantic, semanticCode);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },

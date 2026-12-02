@@ -1416,6 +1416,7 @@
     const onStreamMutations = (mutations) => {
       if (isDestroyed() || streamMutating || !canStreamMotion()) return;
       const now = nowOf();
+      try {
       let newBlocks = 0;
 
       for (const m of mutations) {
@@ -1559,6 +1560,12 @@
             fadeLeafTexts(added, now, 4);
           }
         }
+      }
+      } finally {
+        try {
+          G.__agPerfProbe?.recordSpan?.('streamChoreo.mutations', nowOf() - now);
+          if (mutations?.length) G.__agPerfProbe?.recordCounter?.('streamChoreo.mutationRecords', mutations.length);
+        } catch {}
       }
     };
 

@@ -26,16 +26,57 @@
     let lastEditorScanAt = 0;
     const editorMetricsCache = new WeakMap();
     let emptyCaretProbeCache = new WeakMap();
+    let hostRectCache = new WeakMap();
     const caretPrevState = new WeakMap();
     const caretNodeCache = new WeakMap();
     const selectionSigCache = new WeakMap();
     const editorObservers = new Map();
+    const observedHosts = new Set();
+    let hostResizeObserver = null;
+
+    function ensureHostResizeObserver(host, ed) {
+      if (!host || typeof ResizeObserver !== 'function') return;
+      if (!hostResizeObserver) {
+        try {
+          hostResizeObserver = new ResizeObserver((entries) => {
+            for (let i = 0; i < entries.length; i += 1) {
+              const t = entries[i]?.target;
+              if (t) {
+                hostRectCache.delete(t);
+                if (t.parentElement) hostRectCache.delete(t.parentElement);
+              }
+            }
+          });
+        } catch {
+          hostResizeObserver = null;
+        }
+      }
+      if (hostResizeObserver) {
+        if (!observedHosts.has(host)) {
+          try {
+            hostResizeObserver.observe(host);
+            observedHosts.add(host);
+          } catch {}
+        }
+        if (ed && ed !== host && !observedHosts.has(ed)) {
+          try {
+            hostResizeObserver.observe(ed);
+            observedHosts.add(ed);
+          } catch {}
+        }
+      }
+    }
 
     function disconnectEditorObservers() {
       for (const mo of editorObservers.values()) {
         try { mo.disconnect(); } catch {}
       }
       editorObservers.clear();
+      if (hostResizeObserver) {
+        try { hostResizeObserver.disconnect(); } catch {}
+        hostResizeObserver = null;
+      }
+      observedHosts.clear();
     }
 
     function ensureEditorObserver(ed) {
@@ -43,7 +84,12 @@
       if (editorObservers.has(ed)) return;
       try {
         const mo = new MutationObserver(() => {
-          if (isDestroyed() || !isEnabled()) return;
+          if (isDestroyed() || !isEnabled() || caretRaf) return;
+          if (typeof document !== 'undefined') {
+            const ae = document.activeElement;
+            const focused = ae === ed || Boolean(ae && ed.contains && ed.contains(ae));
+            if (!focused && !ed.hasAttribute?.('data-ag-cs-smooth-caret')) return;
+          }
           queue(false, false, false);
         });
         mo.observe(ed, { childList: true, characterData: true, subtree: true });
@@ -76,6 +122,7 @@
       editorMetricsEpoch += 1;
       lastEditorScanAt = 0;
       emptyCaretProbeCache = new WeakMap();
+      hostRectCache = new WeakMap();
     }
 
     function getCachedEditorMetrics(ed, forceRefresh = false) {
@@ -94,15 +141,18 @@
       return rec;
     }
 
-    function measureEditorCaretBox(ed, refreshMetrics = false) {
+    function measureEditorCaretBox(ed, refreshMetrics = false, checkScroll = true, childCnt = 1, textSig = 0, preSel = undefined, preRange = undefined, knownNonScrollable = false) {
       if (!ed) return null;
-      const edRect = ed.getBoundingClientRect();
+      let _edRect = null;
+      const getEdRect = () => (_edRect || (_edRect = ed.getBoundingClientRect()));
       const { padL, estGlyphH, estEmptyTopOffset } = getCachedEditorMetrics(ed, refreshMetrics);
 
       const checkScrollBounds = (box) => {
         if (!box || !box.collapsed) return box;
-        if ((ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2 && edRect.height > 0) {
-          if (box.top < edRect.top - 4 || box.top + box.height > edRect.bottom + 6) {
+        if (!checkScroll && (knownNonScrollable || (childCnt <= 1 && textSig <= 80))) return box;
+        if ((ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2) {
+          const er = getEdRect();
+          if (er.height > 0 && (box.top < er.top - 4 || box.top + box.height > er.bottom + 6)) {
             return { collapsed: false };
           }
         }
@@ -110,23 +160,27 @@
       };
 
       const cacheEmptyProbe = (boxRect) => {
-        if (boxRect && boxRect.height > 0 && boxRect.height < 36 && edRect.height > 0) {
-          emptyCaretProbeCache.set(ed, {
-            dx: boxRect.left - edRect.left,
-            dy: boxRect.top - edRect.top,
-            height: boxRect.height,
-            epoch: editorMetricsEpoch,
-          });
+        if (boxRect && boxRect.height > 0 && boxRect.height < 36) {
+          const er = getEdRect();
+          if (er.height > 0) {
+            emptyCaretProbeCache.set(ed, {
+              dx: boxRect.left - er.left,
+              dy: boxRect.top - er.top,
+              height: boxRect.height,
+              epoch: editorMetricsEpoch,
+            });
+          }
         }
       };
 
-      if (typeof document !== 'undefined' && typeof document.getSelection === 'function') {
-        const sel = document.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          const range = typeof sel.getRangeAt === 'function' ? sel.getRangeAt(0) : null;
-          const isCol0 = range && typeof range.collapsed === 'boolean' ? range.collapsed : Boolean(sel.isCollapsed);
-          if (!isCol0) return { collapsed: false };
-          if (range && ed.contains && ed.contains(range.startContainer)) {
+      const sel = preSel !== undefined
+        ? preSel
+        : (typeof document !== 'undefined' && typeof document.getSelection === 'function' ? document.getSelection() : null);
+      if (sel && sel.rangeCount > 0) {
+        const range = preRange !== undefined ? preRange : (typeof sel.getRangeAt === 'function' ? sel.getRangeAt(0) : null);
+        const isCol0 = range && typeof range.collapsed === 'boolean' ? range.collapsed : Boolean(sel.isCollapsed);
+        if (!isCol0) return { collapsed: false };
+        if (range && ed.contains && ed.contains(range.startContainer)) {
             const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : [];
             const r0 =
               rects && rects.length > 0
@@ -241,10 +295,10 @@
               }
             }
           }
-        }
       }
 
       const cached = emptyCaretProbeCache.get(ed);
+      const edRect = getEdRect();
       if (cached && cached.epoch === editorMetricsEpoch) {
         return checkScrollBounds({
           collapsed: true,
@@ -270,7 +324,7 @@
       const cacheValid =
         !refreshMetrics &&
         cachedEditors.length > 0 &&
-        now - lastEditorScanAt < 1200 &&
+        now - lastEditorScanAt < 4000 &&
         cachedEditors.every((e) => e && e.isConnected !== false) &&
         (!activeIsEditable || cachedEditors.includes(activeEl));
       if (cacheValid) return cachedEditors;
@@ -281,6 +335,8 @@
 
     function measureSnapshot(refreshMetrics = false, checkScroll = true) {
       if (isDestroyed() || !isEnabled() || typeof document === 'undefined') return null;
+      const _t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      try {
       const activeEl = document.activeElement;
       const editors = resolveComposerEditors(activeEl, refreshMetrics);
       if (editors.length === 0) return null;
@@ -312,10 +368,19 @@
         const fChildCnt = fNode
           ? (fNode.nodeType === 3 ? (fNode.parentNode?.childNodes?.length || 0) : (fNode.childNodes?.length || 0))
           : 0;
-        const textSig =
-          fNode && typeof fNode.nodeValue === 'string'
-            ? fNode.nodeValue.length
-            : (ed.firstChild && typeof ed.firstChild.textContent === 'string' ? ed.firstChild.textContent.length : (ed.textContent || '').length);
+        let textSig = 0;
+        if (fNode && typeof fNode.nodeValue === 'string') {
+          textSig = fNode.nodeValue.length;
+        } else if (ed.firstChild) {
+          const fc = ed.firstChild;
+          if (typeof fc.nodeValue === 'string') {
+            textSig = fc.nodeValue.length;
+          } else if (fc.firstChild && typeof fc.firstChild.nodeValue === 'string') {
+            textSig = fc.firstChild.nodeValue.length;
+          } else {
+            textSig = fc.childNodes ? fc.childNodes.length : 0;
+          }
+        }
         const prevSig = selectionSigCache.get(ed);
         const alreadySynced = Boolean(prevSig) && (ed.hasAttribute?.('data-ag-cs-smooth-caret') || prevSig.hidden);
         let sameSelection = false;
@@ -332,10 +397,31 @@
           // Zero forced-reflow fast path: skip scrollLeft/scrollTop DOM layout reads unless scroll was flagged or selection actually changed!
           if (sameSelection && !checkScroll) continue;
         }
-        const edScrollLeft = ed.scrollLeft || 0;
-        const edScrollTop = ed.scrollTop || 0;
-        const hostScrollLeft = host.scrollLeft || 0;
-        const hostScrollTop = host.scrollTop || 0;
+        const cachedHostPre = hostRectCache.get(host);
+        const nowMs = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        const hostCacheTtl = observedHosts.has(host) && observedHosts.has(ed) ? 10000 : 2500;
+        const hostCacheFresh = Boolean(
+          !refreshMetrics &&
+          !checkScroll &&
+          cachedHostPre &&
+          cachedHostPre.epoch === editorMetricsEpoch &&
+          nowMs - cachedHostPre.at < hostCacheTtl &&
+          cachedHostPre.childCnt === childCnt
+        );
+        const skipScrollReads =
+          !checkScroll &&
+          !refreshMetrics &&
+          !sameSelection &&
+          Boolean(prevSig) &&
+          prevSig.edScrollLeft === 0 &&
+          prevSig.edScrollTop === 0 &&
+          prevSig.hostScrollLeft === 0 &&
+          prevSig.hostScrollTop === 0 &&
+          ((hostCacheFresh && !cachedHostPre.scrollable) || (childCnt <= 1 && textSig <= 80));
+        const edScrollLeft = skipScrollReads ? 0 : (ed.scrollLeft || 0);
+        const edScrollTop = skipScrollReads ? 0 : (ed.scrollTop || 0);
+        const hostScrollLeft = skipScrollReads ? 0 : (host.scrollLeft || 0);
+        const hostScrollTop = skipScrollReads ? 0 : (host.scrollTop || 0);
         if (!refreshMetrics && alreadySynced && sameSelection) {
           const sameScroll =
             prevSig.edScrollLeft === edScrollLeft &&
@@ -345,8 +431,49 @@
           if (sameScroll) continue;
           scrolledOnly = true;
         }
-        const measured = measureEditorCaretBox(ed, refreshMetrics);
-        const hostRect = measured && measured.collapsed ? host.getBoundingClientRect() : null;
+        const knownNonScrollable = Boolean(hostCacheFresh && !cachedHostPre.scrollable && edScrollTop === 0 && hostScrollTop === 0);
+        const measured = measureEditorCaretBox(ed, refreshMetrics, checkScroll || edScrollTop > 0 || hostScrollTop > 0, childCnt, textSig, sel, r0, knownNonScrollable);
+        let hostRect = null;
+        let clientLeft = 0;
+        let clientTop = 0;
+        if (measured && measured.collapsed) {
+          ensureHostResizeObserver(host, ed);
+          const cachedHost = hostRectCache.get(host);
+          const canReuseHost =
+            !refreshMetrics &&
+            !checkScroll &&
+            cachedHost &&
+            cachedHost.epoch === editorMetricsEpoch &&
+            nowMs - cachedHost.at < hostCacheTtl &&
+            cachedHost.childCnt === childCnt &&
+            Math.abs(measured.top - cachedHost.lastMeasuredTop) <= 2;
+          if (canReuseHost) {
+            hostRect = cachedHost.rect;
+            clientLeft = cachedHost.clientLeft;
+            clientTop = cachedHost.clientTop;
+            cachedHost.lastMeasuredLeft = measured.left;
+            cachedHost.lastMeasuredTop = measured.top;
+          } else {
+            const rawHostRect = host.getBoundingClientRect();
+            clientLeft = host.clientLeft || 0;
+            clientTop = host.clientTop || 0;
+            const scrollable = (ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2;
+            hostRect = rawHostRect;
+            if (rawHostRect) {
+              hostRectCache.set(host, {
+                rect: { left: rawHostRect.left, top: rawHostRect.top },
+                clientLeft,
+                clientTop,
+                scrollable,
+                epoch: editorMetricsEpoch,
+                at: nowMs,
+                childCnt,
+                lastMeasuredLeft: measured.left,
+                lastMeasuredTop: measured.top,
+              });
+            }
+          }
+        }
         selectionSigCache.set(ed, {
           epoch: editorMetricsEpoch,
           rc,
@@ -362,10 +489,32 @@
           hostScrollTop,
           hidden: !(measured && measured.collapsed && hostRect),
         });
-        const clientLeft = host.clientLeft || 0;
-        const clientTop = host.clientTop || 0;
-        const cleanText = (ed.textContent || '').replace(/\u200b/g, '');
-        const isNowEmpty = cleanText.length === 0 && ed.querySelectorAll('p, div').length <= 1;
+        let isNowEmpty = true;
+        if (fNode && fNode.nodeType === 3) {
+          const nv = fNode.nodeValue;
+          if (nv && (nv.length > 1 || (nv.length === 1 && nv.charCodeAt(0) !== 0x200b))) {
+            if (typeof ed.contains !== 'function' || ed.contains(fNode)) isNowEmpty = false;
+          }
+        }
+        if (isNowEmpty && childCnt > 1 && ed.children && ed.children.length > 1) {
+          let blockCnt = 0;
+          for (let ci = 0; ci < ed.children.length; ci += 1) {
+            const tn = ed.children[ci].tagName;
+            if (tn === 'P' || tn === 'DIV') {
+              blockCnt += 1;
+              if (blockCnt > 1) { isNowEmpty = false; break; }
+            }
+          }
+        }
+        if (isNowEmpty) {
+          const rawText = ed.textContent || '';
+          for (let ti = 0; ti < rawText.length; ti += 1) {
+            if (rawText.charCodeAt(ti) !== 0x200b) { isNowEmpty = false; break; }
+          }
+          if (isNowEmpty) {
+            isNowEmpty = ed.querySelectorAll('p, div').length <= 1;
+          }
+        }
         list.push({
           ed,
           host,
@@ -381,6 +530,10 @@
         });
       }
       return list;
+      } finally {
+        const _now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        G.__agPerfProbe?.recordSpan?.('smoothCaret.measure', Math.max(0, _now - _t0));
+      }
     }
 
     function applyMutations(snapshotList, isTypingEvent = false) {
@@ -389,6 +542,8 @@
         return;
       }
       if (!snapshotList || snapshotList.length === 0 || typeof document === 'undefined') return;
+      const _t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      try {
       runGuardedMut(() => {
         for (const item of snapshotList) {
           const { ed, host, isFocused, measured, hostRect, clientLeft, clientTop, scrollLeft, scrollTop, isNowEmpty, scrolledOnly } = item;
@@ -442,17 +597,13 @@
           if (isFocused) {
             setAttrIfChanged(caret, 'data-ag-cs-caret-visible', '1');
             setAttrIfChanged(ed, 'data-ag-cs-smooth-caret', '1');
-            if (isTypingEvent) {
+            if (isTypingEvent || (prev && (prev.x !== x || prev.y !== y))) {
               setAttrIfChanged(caret, 'data-ag-cs-caret-typing', '1');
               if (caretTypingTimer) clearTimeout(caretTypingTimer);
               caretTypingTimer = setTimeout(() => {
                 caretTypingTimer = null;
                 if (caret.isConnected) caret.removeAttribute('data-ag-cs-caret-typing');
               }, 420);
-            } else if (prev && (prev.x !== x || prev.y !== y) && typeof caret.getAnimations === 'function') {
-              for (const anim of caret.getAnimations()) {
-                if (anim && anim.animationName === 'ag-cs-caret-blink') anim.currentTime = 0;
-              }
             }
           } else {
             if (caret.hasAttribute('data-ag-cs-caret-visible')) caret.removeAttribute('data-ag-cs-caret-visible');
@@ -460,6 +611,10 @@
           }
         }
       });
+      } finally {
+        const _now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        G.__agPerfProbe?.recordSpan?.('smoothCaret.apply', Math.max(0, _now - _t0));
+      }
     }
 
     function sync(isTypingEvent = false, refreshMetrics = false, checkScroll = true) {
@@ -467,8 +622,14 @@
         teardown();
         return;
       }
-      const snap = measureSnapshot(refreshMetrics, checkScroll);
-      applyMutations(snap, isTypingEvent);
+      const _t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      try {
+        const snap = measureSnapshot(refreshMetrics, checkScroll);
+        applyMutations(snap, isTypingEvent);
+      } finally {
+        const _now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        G.__agPerfProbe?.recordSpan?.('smoothCaret.sync', Math.max(0, _now - _t0));
+      }
     }
 
     function queue(isTyping = false, immediate = false, refreshMetrics = false, isScroll = false) {
@@ -490,7 +651,7 @@
         sync(typingNow, refreshNow, scrollNow);
         return;
       }
-      if (caretRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(caretRaf);
+      if (caretRaf) return;
       if (typeof requestAnimationFrame === 'function') {
         caretRaf = requestAnimationFrame(() => {
           caretRaf = 0;

@@ -835,6 +835,10 @@
         runGuardedMut,
         getActiveCrystalTrack: () => modelGlyphCtl.getActiveCrystalTrack(),
         setCrystalPointerClient: (x, y) => modelGlyphCtl.setCrystalPointerClient(x, y),
+        isSoftwareGl: () => {
+          const m = rippleCtl?.getMount?.();
+          return Boolean(m?.field?.isSoftware || m?.glow?.isSoftware);
+        },
         onPointerActivity: (now) => {
           if (now - msActAt >= 2500) {
             msActAt = now;
@@ -1159,10 +1163,18 @@
   const T_TK = 'interaction-takeover-card', T_RP = 'running-items-panel', T_QM = 'queued-messages-card', T_SQ = 'side-question-panel', S_RP = '[data-testid="running-items-panel"]', S_IB = '[data-testid="agent-input-box"]', S_SUB = '[data-testid="subagent-tab-conversation"]';
   const TK_SEL = '[data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]', A_Q = 'data-ag-cs-queued', A_QA = 'data-ag-queued-act', A_TK = 'data-ag-cs-takeover', A_TKO = A_TK + '-open', A_PB = 'data-ag-cs-prism-box', A_PM = 'data-ag-cs-prism-mirror';
   const seenClrWraps = new WeakSet();
+  let hasStampedTkAttr = false;
   const setClr = (el, a, on, gap = '46px') => {
     if (!el) return;
-    if (on) { seenClrWraps.add(el); setAttrIfChanged(el, a, '1'); if (el.style.getPropertyValue('margin-bottom') !== gap) el.style.setProperty('margin-bottom', gap, 'important'); }
-    else if (ha(el, a)) { ra(el, a); rp(el, 'margin-bottom'); }
+    if (on) {
+      seenClrWraps.add(el);
+      if (a === A_TK) hasStampedTkAttr = true;
+      setAttrIfChanged(el, a, '1');
+      if (el.style.getPropertyValue('margin-bottom') !== gap) el.style.setProperty('margin-bottom', gap, 'important');
+    } else if (ha(el, a)) {
+      ra(el, a);
+      rp(el, 'margin-bottom');
+    }
   };
   const isRunOpen = (el) => tidOf(el) === T_RP && String(el.className || '').includes('grid-rows-[1fr]');
   const gp = (el, p) => el?.style?.getPropertyValue?.(p) || el?.style?.[p] || '';
@@ -1176,7 +1188,6 @@
     const cs = !sd || !sv ? csOf(el, m) : null, dp = sd || cs?.display || '', vs = sv || cs?.visibility || '';
     if (dp === 'none' || vs === 'hidden') return true;
     if (dp === 'contents' || (!dp && clHas(el, 'contents')) || !lay || isRunOpen(el)) return false;
-    if (isFn(el.checkVisibility) && !el.checkVisibility()) return true;
     const r = rc(el);
     return !!(r && (r.height <= 1 || r.width <= 1));
   };
@@ -1236,31 +1247,38 @@
     }
     const slot = clHas(ib[K_PE], 'contents') ? ib[K_PE] : ib, wrap = slot[K_PE], scope = og ? (cl(ib, '[data-testid="conversation-view"]') || D) : wrap;
     if (scope) {
-      const seen = new Set(), all = qa(scope, TK_SEL);
-      for (let i = all.length - 1; i >= 0; i--) {
-        const c = all[i];
-        if (!inSub && cl(c, S_SUB)) continue;
-        let tgt = c, hid = false, lay = getLay();
-        for (let cur = c, d = 0; cur && cur !== scope && cur !== D.body && d < 5; cur = cur[K_PE], d++) {
-          if (isHidEl(cur, lay, m)) hid = true;
-          if (wrap && cur[K_PE] === wrap && cur !== slot && !isCt(cur, m) && !qs(cur, S_IB)) tgt = cur;
-        }
-        if (tgt === c) {
-          const p = c[K_PE];
-          if (p && p !== scope && p !== wrap && p !== D.body && p !== ib && !tidOf(p) && p.children?.length === 1 && !isCt(p, m) && !qs(p, S_IB)) {
-            const pos = styV(p, 'position', m);
-            if (!(pos ? pos === 'absolute' || pos === 'fixed' : /(?:^|\s)(?:absolute|fixed)(?:\s|$)/.test(p.className || ''))) tgt = p;
+      const hasTkNow = !!qs(scope, TK_SEL);
+      if (hasTkNow || hasStampedTkAttr) {
+        const seen = new Set(), all = hasTkNow ? qa(scope, TK_SEL) : [];
+        for (let i = all.length - 1; i >= 0; i--) {
+          const c = all[i];
+          if (!inSub && cl(c, S_SUB)) continue;
+          let tgt = c, hid = false, lay = getLay();
+          for (let cur = c, d = 0; cur && cur !== scope && cur !== D.body && d < 5; cur = cur[K_PE], d++) {
+            if (isHidEl(cur, lay, m)) hid = true;
+            if (wrap && cur[K_PE] === wrap && cur !== slot && !isCt(cur, m) && !qs(cur, S_IB)) tgt = cur;
           }
+          if (tgt === c) {
+            const p = c[K_PE];
+            if (p && p !== scope && p !== wrap && p !== D.body && p !== ib && !tidOf(p) && p.children?.length === 1 && !isCt(p, m) && !qs(p, S_IB)) {
+              const pos = styV(p, 'position', m);
+              if (!(pos ? pos === 'absolute' || pos === 'fixed' : /(?:^|\s)(?:absolute|fixed)(?:\s|$)/.test(p.className || ''))) tgt = p;
+            }
+          }
+          if (!hid) visTk = true;
+          if (seen.has(tgt)) continue;
+          const on = ea && !hid && !low;
+          if (og && on) pTk?.add(tgt);
+          if (og || !pTk?.has(tgt)) ops.push([tgt, A_TK, on, tgt === c && tidOf(c) === T_TK ? '52px' : '46px']);
+          if (on) low = true;
+          seen.add(tgt);
         }
-        if (!hid) visTk = true;
-        if (seen.has(tgt)) continue;
-        const on = ea && !hid && !low;
-        if (og && on) pTk?.add(tgt);
-        if (og || !pTk?.has(tgt)) ops.push([tgt, A_TK, on, tgt === c && tidOf(c) === T_TK ? '52px' : '46px']);
-        if (on) low = true;
-        seen.add(tgt);
+        if (hasStampedTkAttr) {
+          const stamped = qa(scope, '[' + A_TK + ']');
+          for (const s of stamped) if (!seen.has(s) && (inSub || !cl(s, S_SUB)) && (og || !pTk?.has(s))) ops.push([s, A_TK, false, '46px']);
+          if (!hasTkNow && !stamped.length && og) hasStampedTkAttr = false;
+        }
       }
-      for (const s of qa(scope, '[' + A_TK + ']')) if (!seen.has(s) && (inSub || !cl(s, S_SUB)) && (og || !pTk?.has(s))) ops.push([s, A_TK, false, '46px']);
     }
     return { ib, mo, ops, og, tko: og && ea && visTk, queuedAnchor };
   };
@@ -1331,6 +1349,7 @@
 
   let latestPrimaryModelInfo = null, latestPaneModelMap = new Map(), lastSyncedAwaitingDecision = null, lastSyncedHasError = false;
   const detectVisibleDecisionTakeover = (m = null, sc = null) => {
+    if (!qs(D, TK_SEL)) return false;
     if (sc && isLiveMainConv(sc)) {
       for (const el of qa(sc, TK_SEL)) if (!cl(el, S_SUB) && !isHidEl(el, false, m)) return true;
       if (qa(D, S_CV).length > 1) return false;
@@ -2067,7 +2086,18 @@
       }
 
       if (COMP_TIDS.has(tid) || cls.includes('surface-composer-card') || ancComp || q(`${S_IB}, [data-testid="input-cancel-button"], ${TK_SEL}, [data-testid="queued-messages-card"], .surface-composer-card`)) {
-        dirtyFlags.c = dirtyFlags.r = true;
+        dirtyFlags.c = true;
+        if (
+          tid === 'agent-input-box' ||
+          tid === 'input-cancel-button' ||
+          tid === 'stop-button' ||
+          tid === 'cancel-button' ||
+          tid === 'agent-loading' ||
+          cls.includes('surface-composer-card') ||
+          q(`${S_IB}, [data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="agent-loading"]`)
+        ) {
+          dirtyFlags.r = true;
+        }
         if (isAdded) touchedButtons = true;
       }
 
@@ -2123,7 +2153,7 @@
     }
 
     if (tid === 'step-plan' || q('[data-testid="step-plan"]')) dirtyFlags.o = true;
-    if (cls.includes('md-table-host') || q('.md-table-host')) dirtyFlags.l = true;
+    if (tid === 'conversation-navigator' || cls.includes('md-table-host') || q('[data-testid="conversation-navigator"], .md-table-host')) dirtyFlags.l = true;
 
     if (tid === 'thinking-collapsible-trigger') {
       dirtyFlags.l = dirtyFlags.tk = true;
@@ -2209,7 +2239,10 @@
     lastEnhancerSyncAt = Date.now();
     const mask = { ...enhancerDirty };
     resetEnhancerDirty();
-    try { hostEnhancerCtl.sync?.(mask.f ? undefined : mask); } catch {}
+    const _enhT0 = performance.now();
+    try { hostEnhancerCtl.sync?.(mask.f ? undefined : mask); } catch {} finally {
+      try { G.__agPerfProbe?.recordSpan?.('hostEnhancer.sync', performance.now() - _enhT0); } catch {}
+    }
   };
   const queueHostEnhancerAsync = () => {
     if (destroyed || enhancerSyncRaf) return;
@@ -2283,7 +2316,7 @@
       if (effectiveFull || flags.m) {
         stampBgCmdWrap(effectiveFull ? D : bgCmdNodes);
       }
-      if (effectiveFull || flags.l || flags.r || flags.c) {
+      if (effectiveFull || flags.l || flags.r) {
         syncBleedTables();
       }
       if (effectiveFull || turboRoots) {
@@ -2342,7 +2375,7 @@
         syncPopupOverlayMirrors();
       }
 
-      if (routeJumped || flags.r || flags.c || flags.o) {
+      if (routeJumped || flags.r || flags.o) {
         prismRimCtl.markDirty();
       }
 
@@ -2436,8 +2469,10 @@
       }
     }
 
-    perfStats.lastSyncMs = +(performance.now() - t0).toFixed(3);
+    const _syncMs = +(performance.now() - t0).toFixed(3);
+    perfStats.lastSyncMs = _syncMs;
     perfStats.syncCount += 1;
+    try { G.__agPerfProbe?.recordSpan?.('uiRuntime.sync', _syncMs); G.__agPerfProbe?.setAgentWorking?.(isConvRunning()); } catch {}
   };
 
   function scheduleSync() {
@@ -2707,38 +2742,74 @@
         }
       }
       notifyMascot('activity', {});
-      if (cfg.smoothCaret !== false) smoothCaretCtl.queue(false);
+      if (cfg.smoothCaret !== false && (cl(ev?.target, S_IB) || cl(D.activeElement, S_IB))) smoothCaretCtl.queue(false);
     } catch {}
   };
 
   const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock']);
+  const CARET_LAYOUT_TRANSITION_RE = /^(?:height|max-height|min-height|width|max-width|min-width|padding|margin|font-size|line-height|grid-template-rows)/;
+  let mascotTypeRaf = 0;
+  let pendingMascotTypeChar = '';
+  let lastMascotTypeAt = 0;
+
+  const scheduleMascotUserType = (ch) => {
+    if (!msRig?.onUserType) return;
+    if (ch && /[?？!！]$/.test(ch)) pendingMascotTypeChar = ch;
+    else if (!pendingMascotTypeChar) pendingMascotTypeChar = ch || ' ';
+    if (mascotTypeRaf) return;
+    const now = performance.now();
+    const isPunct = /[?？!！]$/.test(pendingMascotTypeChar);
+    if (!isPunct && now - lastMascotTypeAt < 80) return;
+    if (typeof requestAnimationFrame === 'function') {
+      mascotTypeRaf = requestAnimationFrame(() => {
+        mascotTypeRaf = 0;
+        const c = pendingMascotTypeChar;
+        pendingMascotTypeChar = '';
+        if (destroyed || !msRig?.onUserType) return;
+        lastMascotTypeAt = performance.now();
+        try { msRig.onUserType(c); } catch {}
+      });
+    }
+  };
 
   const onDocCaretEvent = (ev) => {
     try {
       const type = ev?.type || '';
       if (type === 'focusin') trackActivePaneFromTarget(ev?.target, true);
-      if ((type === 'keydown' || type === 'keyup') && ev?.key && MODIFIER_ONLY_KEYS.has(ev.key)) return;
-      if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup') {
+      if ((type === 'keydown' || type === 'keyup') && ev?.key) {
+        if (MODIFIER_ONLY_KEYS.has(ev.key)) return;
+        if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) return;
+      }
+      if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup' || type === 'mouseup') {
         const ae = D.activeElement;
-        if (!cl(ae, S_IB)) return;
+        if (!cl(ae, S_IB) && (type !== 'mouseup' || !cl(ev?.target, S_IB))) return;
         if (type === 'scroll') {
           const st = ev?.target;
           if (st && st !== ae && !ae.contains?.(st) && (st === D || st === de() || st === D.body || tidOf(st) === 'autoscroll-viewport' || !st.contains?.(ae))) return;
         }
       }
       const isTyping = type === 'input' || type === 'keyup' || type === 'compositionupdate' || type === 'compositionend';
-      const immediate = type === 'focusin' || type === 'mouseup' || type === 'transitionend';
+      const immediate = type === 'focusin';
       smoothCaretCtl.queue(isTyping, immediate, type === 'focusin', type === 'scroll');
-      if (type === 'input' && cl(ev?.target, S_IB)) {
-        try { msRig?.onUserType?.((cl(ev.target, '[contenteditable="true"]') || ev.target)?.[K_TC] || ''); } catch {}
+      if (type === 'input' && msRig?.onUserType && cl(ev?.target, S_IB)) {
+        scheduleMascotUserType(typeof ev.data === 'string' ? ev.data : '');
       }
     } catch {}
   };
 
   const onDocTransitionEnd = (ev) => {
     try {
-      if (ev?.target?.id === 'ag-prism-periodic-picker-root' && ev.propertyName === 'height') prismRimCtl.markDirty();
-      if (cfg.smoothCaret !== false && cl(ev?.target, S_IB)) smoothCaretCtl.queue(false, true, false);
+      const tgt = ev?.target;
+      if (tgt?.id === 'ag-prism-periodic-picker-root' && ev.propertyName === 'height') prismRimCtl.markDirty();
+      if (
+        cfg.smoothCaret !== false &&
+        tgt &&
+        !tgt.classList?.contains?.('ag-cs-smooth-caret') &&
+        CARET_LAYOUT_TRANSITION_RE.test(ev?.propertyName || '') &&
+        cl(tgt, S_IB)
+      ) {
+        smoothCaretCtl.queue(false, false, false);
+      }
     } catch {}
   };
 
@@ -2748,6 +2819,7 @@
   ]);
 
   const observer = new MutationObserver((mutations) => {
+    const _moT0 = performance.now();
     try {
       if (destroyed || internalDomMutating || streamChoreoCtl.isStreamMutating() || !mutations || mutations.length === 0) return;
 
@@ -2839,13 +2911,16 @@
             if (!ctxCache) ctxCache = new Map();
             pCtx = ctxCache.get(tgt);
             if (!pCtx) {
+              const skipNode = isThoughtIsolatedNode(tgt) || isOwnPluginNode(tgt) || isHoverCardNode(tgt);
+              const inComp = !skipNode && !!(cl(tgt, S_IB));
+              const inCompEditor = inComp && (tgt.isContentEditable === true || ga(tgt, 'contenteditable') === 'true' || !!(cl(tgt, '[contenteditable="true"], textarea, input')));
               pCtx =
-                isThoughtIsolatedNode(tgt) || isOwnPluginNode(tgt) || isHoverCardNode(tgt)
+                skipNode || inCompEditor
                   ? { skip: true }
                   : {
                       skip: false,
                       inConv: !!(cl(tgt, '[data-testid="conversation-view"]')),
-                      inComp: !!(cl(tgt, S_IB)),
+                      inComp,
                       inSide: inSbP(tgt),
                       inSR: inSbRow(tgt),
                       inDlg: !!(cl(tgt, '[role="dialog"]')),
@@ -2866,7 +2941,7 @@
                 streamChoreoCtl.stampSidebarRowRunningImmediate?.(node);
               }
               classifyDirtySubtree(node, isAdd, pCtx);
-              if (inComposerBox) dirtyFlags.c = dirtyFlags.r = true;
+              if (inComposerBox) dirtyFlags.c = true;
               anyRelevant = true;
             }
           };
@@ -2884,7 +2959,12 @@
       if (anyRelevant && (O.values(dirtyFlags).some(Boolean) || dirtyTurboRoots.size > 0)) {
         scheduleSync();
       }
-    } catch {}
+    } catch {} finally {
+      try {
+        G.__agPerfProbe?.recordSpan?.('uiRuntime.mutationObserver', performance.now() - _moT0);
+        if (mutations?.length) G.__agPerfProbe?.recordCounter?.('uiRuntime.mutations', mutations.length);
+      } catch {}
+    }
   });
   mainObserver = observer;
 
@@ -2902,7 +2982,7 @@
     if (want === caretListenersBound) return;
     caretListenersBound = want;
     const fn = want ? 'addEventListener' : 'removeEventListener';
-    for (const s of CARET_LISTENERS) { const [ev, cap] = s.split(':'); try { D[fn](ev, onDocCaretEvent, cap === '1' ? true : CAP_PASSIVE); } catch {} }
+    for (const s of CARET_LISTENERS) { const [ev, cap] = s.split(':'); try { D[fn](ev, onDocCaretEvent, CAP_PASSIVE); } catch {} }
     if (!want && !destroyed) smoothCaretCtl.teardown();
   };
 
@@ -2943,6 +3023,8 @@
     cancelHostEnhancerSync();
     resetEnhancerDirty();
     if (storeDebounce) { CT(storeDebounce); storeDebounce = null; }
+    if (mascotTypeRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(mascotTypeRaf); mascotTypeRaf = 0; }
+    pendingMascotTypeChar = '';
     smoothCaretCtl.teardown();
     prismRimCtl.cancelPendingRaf();
     safe(storeUnsub); storeUnsub = null;
@@ -3094,6 +3176,7 @@
     },
     destroy() {
       teardownCore();
+      try { G.__agPerfProbe?.destroy?.(); } catch {}
       for (const k of ['__agPrismTelemetry', '__agPrismEffortSlider', '__agPrismThought', '__agPrismOmni', '__agPrismSidebar', '__agPrismPeriodicPicker', '__agPrismHostI18n', '__agPrismWallpaper', '__agPrismSuggester']) try { (W[k] || GT[k])?.destroy?.(); } catch {}
       try { W.__agPrismInlineDiff?.unbindHooks?.(); } catch {}
       try { (ownedCtxMenu || W.__agPrismContextMenu || GT.__agPrismContextMenu)?.destroy?.(); } catch {}

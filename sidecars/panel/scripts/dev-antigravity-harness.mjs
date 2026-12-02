@@ -22,6 +22,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  computeFramePacingSummary,
+  normalizePerfTelemetryReport,
+  summarizeChromeTraceEvents,
+} from '../shared/perf-telemetry-schema.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PANEL_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -46,6 +51,8 @@ function parseCliArgs(argv) {
     json: false,
     screenshotsDir: '',
     profileDir: '',
+    trace: false,
+    perfOut: '',
     lsBin: DEFAULT_LS_BIN,
     chromeBin: '',
   };
@@ -59,6 +66,9 @@ function parseCliArgs(argv) {
     else if (arg.startsWith('--screenshots=')) opts.screenshotsDir = path.resolve(arg.slice(14));
     else if (arg === '--profile' && argv[i + 1]) opts.profileDir = path.resolve(argv[++i]);
     else if (arg.startsWith('--profile=')) opts.profileDir = path.resolve(arg.slice(10));
+    else if (arg === '--trace') opts.trace = true;
+    else if (arg === '--perf-out' && argv[i + 1]) opts.perfOut = path.resolve(argv[++i]);
+    else if (arg.startsWith('--perf-out=')) opts.perfOut = path.resolve(arg.slice(11));
     else if (arg === '--ls-bin' && argv[i + 1]) opts.lsBin = path.resolve(argv[++i]);
     else if (arg.startsWith('--ls-bin=')) opts.lsBin = path.resolve(arg.slice(9));
     else if (arg === '--chrome-bin' && argv[i + 1]) opts.chromeBin = path.resolve(argv[++i]);
@@ -107,6 +117,20 @@ class CdpClient {
     this.events = [];
     this.consoleErrors = [];
     this.exceptions = [];
+    this.listeners = new Map();
+  }
+
+  on(method, fn) {
+    let set = this.listeners.get(method);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(method, set);
+    }
+    set.add(fn);
+  }
+
+  off(method, fn) {
+    this.listeners.get(method)?.delete(fn);
   }
 
   async connect(timeoutMs = 5000) {
@@ -133,6 +157,16 @@ class CdpClient {
           else p.resolve(msg.result);
         }
         return;
+      }
+      if (msg.method && this.listeners.size > 0) {
+        const set = this.listeners.get(msg.method);
+        if (set) {
+          for (const fn of set) {
+            try {
+              fn(msg.params);
+            } catch {}
+          }
+        }
       }
       if (msg.method === 'Runtime.exceptionThrown') {
         const d = msg.params?.exceptionDetails;
@@ -178,12 +212,16 @@ class CdpClient {
     });
   }
 
-  async evalVal(expression, { awaitPromise = true } = {}) {
-    const res = await this.send('Runtime.evaluate', {
-      expression,
-      returnByValue: true,
-      awaitPromise,
-    });
+  async evalVal(expression, { awaitPromise = true, timeoutMs = 8000 } = {}) {
+    const res = await this.send(
+      'Runtime.evaluate',
+      {
+        expression,
+        returnByValue: true,
+        awaitPromise,
+      },
+      timeoutMs
+    );
     if (res?.exceptionDetails) {
       throw new Error(
         res.exceptionDetails.exception?.description ||
@@ -246,6 +284,105 @@ function logStep(opts, msg) {
   }
 }
 
+const HARNESS_STREAM_DOM_EXPR = `new Promise((resolve) => {
+  const host = document.querySelector('.agy-home') || document.body;
+  const box = document.createElement('div');
+  box.setAttribute('data-ag-harness-stream', '1');
+  box.style.cssText = 'position:fixed;right:12px;bottom:12px;width:260px;max-height:120px;overflow:hidden;pointer-events:none;opacity:0.01;z-index:1;';
+  host.appendChild(box);
+  let tick = 0;
+  const timer = setInterval(() => {
+    tick += 1;
+    const p = document.createElement('span');
+    p.textContent = 'token_' + tick + ' ';
+    box.appendChild(p);
+    if (tick >= 48) {
+      clearInterval(timer);
+      box.remove();
+      resolve(true);
+    }
+  }, 24);
+})`;
+
+async function harnessFocusComposer(cdp) {
+  return Boolean(
+    await cdp
+      .evalVal(`(() => {
+        const box = document.querySelector('[data-testid="agent-input-box"]');
+        const el =
+          box?.querySelector('[contenteditable="true"], textarea') ||
+          document.querySelector('textarea, [contenteditable="true"]');
+        if (!el) return false;
+        el.focus();
+        return document.activeElement === el || el.contains(document.activeElement);
+      })()`)
+      .catch(() => false)
+  );
+}
+
+async function harnessClearComposer(cdp) {
+  await cdp
+    .send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+      modifiers: 2,
+      commands: ['selectAll'],
+    })
+    .catch(() => {});
+  await cdp
+    .send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 })
+    .catch(() => {});
+  await cdp
+    .send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    .catch(() => {});
+  await cdp
+    .send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    .catch(() => {});
+}
+
+async function harnessTypeKeystrokes(cdp, count, { spacingMs = 28, withPointer = false } = {}) {
+  const chars = 'performance probe typing ';
+  for (let i = 0; i < count; i += 1) {
+    const ch = chars[i % chars.length];
+    await cdp
+      .send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch }, 1500)
+      .catch(() => {});
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }, 1500).catch(() => {});
+    if (withPointer) {
+      const t = i / Math.max(1, count - 1);
+      await cdp
+        .send(
+          'Input.dispatchMouseEvent',
+          {
+            type: 'mouseMoved',
+            x: Math.round(300 + Math.sin(t * Math.PI * 2) * 300 + 300),
+            y: Math.round(200 + Math.cos(t * Math.PI * 3) * 200 + 200),
+            button: 'none',
+          },
+          1500
+        )
+        .catch(() => {});
+    }
+    await new Promise((r) => setTimeout(r, spacingMs));
+  }
+}
+
+function summarizeHarnessComposerEvents(events) {
+  const list = Array.isArray(events) ? events : [];
+  const durs = list.map((e) => Number(e?.d || 0)).sort((a, b) => a - b);
+  const max = (k) => Number(Math.max(0, ...list.map((e) => Number(e?.[k] || 0))).toFixed(2));
+  return {
+    count: list.length,
+    p95DurationMs: durs.length ? Number(durs[Math.floor((durs.length - 1) * 0.95)].toFixed(2)) : 0,
+    maxDurationMs: durs.length ? Number(durs[durs.length - 1].toFixed(2)) : 0,
+    maxInputDelayMs: max('inD'),
+    maxProcessingMs: max('proc'),
+    maxPresentationDelayMs: max('pres'),
+  };
+}
+
 async function runPerfWorkload(cdp, kind, opts = null) {
   logStep(opts, `  perf workload: ${kind}`);
   await cdp.evalVal(`(() => {
@@ -263,10 +400,47 @@ async function runPerfWorkload(cdp, kind, opts = null) {
         window.__agHarnessLtObs.observe({ entryTypes: ['longtask'] });
       } catch {}
     }
+    try { window.__agHarnessFrameStop?.(); } catch {}
+    window.__agHarnessFrames = [];
+    let stopped = false;
+    let last = 0;
+    let rafId = 0;
+    const tick = (ts) => {
+      if (stopped) return;
+      if (last > 0) window.__agHarnessFrames.push(ts - last);
+      last = ts;
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    window.__agHarnessFrameStop = () => {
+      stopped = true;
+      cancelAnimationFrame(rafId);
+      window.__agHarnessFrameStop = null;
+    };
+    try { window.__agHarnessEvObs?.disconnect?.(); } catch {}
+    window.__agHarnessComposerEvents = [];
+    if (typeof PerformanceObserver === 'function') {
+      try {
+        window.__agHarnessEvObs = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            if (/^(keydown|keyup|input|beforeinput)$/.test(e.name || '')) {
+              window.__agHarnessComposerEvents.push({
+                d: e.duration,
+                inD: Math.max(0, e.processingStart - e.startTime),
+                proc: Math.max(0, e.processingEnd - e.processingStart),
+                pres: Math.max(0, e.startTime + e.duration - e.processingEnd),
+              });
+            }
+          }
+        });
+        window.__agHarnessEvObs.observe({ type: 'event', durationThreshold: 16, buffered: false });
+      } catch {}
+    }
     return true;
-  })()`);
+  })()`, { timeoutMs: 15000 });
 
-  const before = metricsArrayToMap((await cdp.send('Performance.getMetrics')).metrics);
+  const before = metricsArrayToMap((await cdp.send('Performance.getMetrics', {}, 15000)).metrics);
+  let composerFocused = null;
 
   if (kind === 'idle') {
     await new Promise((r) => setTimeout(r, 1200));
@@ -306,16 +480,68 @@ async function runPerfWorkload(cdp, kind, opts = null) {
           resolve(true);
         }
       }, 24);
-    })`);
+    })`, { timeoutMs: 25000 });
+  } else if (kind === 'composerTyping') {
+    composerFocused = await harnessFocusComposer(cdp);
+    if (composerFocused) {
+      await harnessTypeKeystrokes(cdp, 40, { spacingMs: 28 });
+      await harnessClearComposer(cdp);
+    } else {
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+  } else if (kind === 'workingWithTyping') {
+    await cdp.evalVal('window.__agPerfProbe?.setAgentWorking?.(true)').catch(() => {});
+    composerFocused = await harnessFocusComposer(cdp);
+    try {
+      const runInput = async () => {
+        if (composerFocused) {
+          await harnessTypeKeystrokes(cdp, 40, { spacingMs: 28, withPointer: true });
+          await harnessClearComposer(cdp);
+        } else {
+          for (let i = 0; i < 40; i += 1) {
+            await cdp
+              .send(
+                'Input.dispatchMouseEvent',
+                {
+                  type: 'mouseMoved',
+                  x: 200 + i * 15,
+                  y: 200 + (i % 10) * 20,
+                  button: 'none',
+                },
+                1500
+              )
+              .catch(() => {});
+            await new Promise((r) => setTimeout(r, 28));
+          }
+        }
+      };
+      await Promise.all([
+        cdp.evalVal(HARNESS_STREAM_DOM_EXPR, { timeoutMs: 30000 }),
+        runInput(),
+      ]);
+    } finally {
+      await cdp.evalVal('window.__agPerfProbe?.setAgentWorking?.(false)', { timeoutMs: 15000 }).catch(() => {});
+    }
   }
 
-  const after = metricsArrayToMap((await cdp.send('Performance.getMetrics')).metrics);
-  const longTasks = await cdp.evalVal('window.__agHarnessLongTasks');
+  const after = metricsArrayToMap((await cdp.send('Performance.getMetrics', {}, 15000)).metrics);
+  const longTasks = await cdp.evalVal('window.__agHarnessLongTasks', { timeoutMs: 15000 });
+  const sampled = await cdp.evalVal(`(() => {
+    try { window.__agHarnessFrameStop?.(); } catch {}
+    try { window.__agHarnessEvObs?.disconnect?.(); } catch {}
+    return {
+      frames: Array.isArray(window.__agHarnessFrames) ? window.__agHarnessFrames.slice(0, 2000) : [],
+      events: Array.isArray(window.__agHarnessComposerEvents) ? window.__agHarnessComposerEvents.slice(0, 2000) : [],
+    };
+  })()`, { timeoutMs: 15000 }).catch(() => ({ frames: [], events: [] }));
   return {
     ...diffMetrics(before, after),
     longTasksCount: Number(longTasks?.count || 0),
     longTasksMaxMs: Number((longTasks?.maxMs || 0).toFixed(2)),
     longTasksTotalMs: Number((longTasks?.totalMs || 0).toFixed(2)),
+    framePacing: computeFramePacingSummary(sampled?.frames || []),
+    composerInput: summarizeHarnessComposerEvents(sampled?.events || []),
+    ...(composerFocused === null ? {} : { composerFocused: Boolean(composerFocused) }),
   };
 }
 
@@ -346,15 +572,75 @@ async function runPerfWorkloadMedian(cdp, kind, opts = null, runs = 3) {
     }
   }
   out.samples = samples;
+  const byP95 = [...samples].sort(
+    (a, b) => Number(a.framePacing?.p95FrameMs || 0) - Number(b.framePacing?.p95FrameMs || 0)
+  );
+  const medianSample = byP95[Math.floor((byP95.length - 1) / 2)] || {};
+  if (medianSample.framePacing) out.framePacing = medianSample.framePacing;
+  if (medianSample.composerInput) out.composerInput = medianSample.composerInput;
+  if (typeof samples[0]?.composerFocused === 'boolean') {
+    out.composerFocused = samples.every((s) => s.composerFocused !== false);
+  }
   return out;
 }
 
 async function runPerfSuite(cdp, opts = null, runs = 3) {
+  const typingRuns = Math.max(1, Math.min(runs, 2));
   return {
     idle: await runPerfWorkloadMedian(cdp, 'idle', opts, runs),
     pointerSweep: await runPerfWorkloadMedian(cdp, 'pointerSweep', opts, runs),
     streamDom: await runPerfWorkloadMedian(cdp, 'streamDom', opts, runs),
+    composerTyping: await runPerfWorkloadMedian(cdp, 'composerTyping', opts, typingRuns),
+    workingWithTyping: await runPerfWorkloadMedian(cdp, 'workingWithTyping', opts, typingRuns),
   };
+}
+
+async function captureWorkloadTrace(cdp, kind, opts) {
+  logStep(opts, `  Chrome tracing workload: ${kind}`);
+  const events = [];
+  const onData = (params) => {
+    const vals = Array.isArray(params?.value) ? params.value : [];
+    for (const ev of vals) {
+      if (events.length < 250000) events.push(ev);
+    }
+  };
+  cdp.on('Tracing.dataCollected', onData);
+  try {
+    await cdp.send(
+      'Tracing.start',
+      {
+        categories:
+          'devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame,blink.user_timing,v8.execute,gpu,cc',
+        transferMode: 'ReportEvents',
+      },
+      15000
+    );
+    try {
+      await runPerfWorkload(cdp, kind, opts);
+    } finally {
+      await new Promise((resolve) => {
+        const tm = setTimeout(resolve, 25000);
+        const onDone = () => {
+          clearTimeout(tm);
+          cdp.off('Tracing.tracingComplete', onDone);
+          resolve();
+        };
+        cdp.on('Tracing.tracingComplete', onDone);
+        cdp.send('Tracing.end', {}, 25000).catch(() => {
+          clearTimeout(tm);
+          resolve();
+        });
+      });
+    }
+  } finally {
+    cdp.off('Tracing.dataCollected', onData);
+  }
+  if (opts?.profileDir) {
+    try {
+      fs.writeFileSync(path.join(opts.profileDir, `${kind}.trace.json`), JSON.stringify({ traceEvents: events }));
+    } catch {}
+  }
+  return summarizeChromeTraceEvents(events);
 }
 
 function extractLineSnippet(sourceText, lineNum, colNum, maxLen = 200) {
@@ -1921,6 +2207,15 @@ async function main() {
           convSidebarAudit.modelPickerAudit = modelPickerAudit;
           convSidebarAudit.omniAudit = omniAudit;
 
+          try {
+            convSidebarAudit.perfWorkload = await runPerfWorkload(convCdp, 'workingWithTyping', opts);
+            convSidebarAudit.perfProbe = await convCdp
+              .evalVal('window.__agPerfProbe?.snapshot?.() || null')
+              .catch(() => null);
+          } catch (err) {
+            convSidebarAudit.perfWorkload = { error: err.message };
+          }
+
           if (!opts.keepAlive) {
             await browserCdp.send('Target.closeTarget', { targetId: convTargetId }).catch(() => {});
           }
@@ -1937,12 +2232,57 @@ async function main() {
 
     let profileSummary = null;
     if (opts.profileDir) {
-      logStep(opts, 'Capturing CPU profiles for pointerSweep & streamDom...');
+      logStep(opts, 'Capturing CPU profiles for pointerSweep, streamDom & workingWithTyping...');
       const scriptSourceCache = new Map();
       profileSummary = {
         pointerSweep: await captureWorkloadCpuProfile(tab1, 'pointerSweep', opts, scriptSourceCache),
         streamDom: await captureWorkloadCpuProfile(tab1, 'streamDom', opts, scriptSourceCache),
+        workingWithTyping: await captureWorkloadCpuProfile(tab1, 'workingWithTyping', opts, scriptSourceCache),
       };
+    }
+
+    let traceSummary = null;
+    if (opts.trace) {
+      try {
+        traceSummary = await captureWorkloadTrace(tab1, 'workingWithTyping', opts);
+      } catch (err) {
+        logStep(opts, `Chrome trace capture failed: ${err.message}`);
+      }
+    }
+    const tab1PerfProbe = await tab1
+      .evalVal('window.__agPerfProbe?.snapshot?.() || null')
+      .catch(() => null);
+    const tab1OverlayPerf = await tab1
+      .evalVal('window.__AGUsageMonitorOverlay?.getPerfStats?.() || null')
+      .catch(() => null);
+
+    const perfReport = normalizePerfTelemetryReport({
+      ...(tab1PerfProbe && typeof tab1PerfProbe === 'object' ? tab1PerfProbe : {}),
+      source: 'dev-harness',
+      captureMode: opts.trace ? 'harness+trace' : 'harness',
+      hostLabel: 'ubuntu-harness',
+      platform: process.platform,
+      workloads: injectedPerf,
+      traceSummary,
+      cdpMetrics: injectedPerf?.workingWithTyping || null,
+      overlayPerf: tab1OverlayPerf,
+    });
+    if (tab1OverlayPerf && perfReport.subsystems && !perfReport.subsystems['overlay.renderCapsule'] && tab1OverlayPerf.pollCount > 0) {
+      perfReport.subsystems['overlay.renderCapsule'] = {
+        count: tab1OverlayPerf.pollCount,
+        totalMs: tab1OverlayPerf.totalRenderMs,
+        avgMs: Number((tab1OverlayPerf.totalRenderMs / tab1OverlayPerf.pollCount).toFixed(3)),
+        maxMs: tab1OverlayPerf.maxRenderMs,
+        lastMs: tab1OverlayPerf.lastRenderMs,
+        workingCount: 0,
+        workingTotalMs: 0,
+        workingAvgMs: 0,
+        workingMaxMs: 0,
+      };
+    }
+    if (opts.perfOut) {
+      fs.mkdirSync(path.dirname(opts.perfOut), { recursive: true });
+      fs.writeFileSync(opts.perfOut, JSON.stringify(perfReport, null, 2));
     }
     logStep(opts, 'Audit complete.');
 
@@ -1976,7 +2316,9 @@ async function main() {
         overlayOnly: overlayOnlyPerf,
         injected: injectedPerf,
         ...(profileSummary ? { profiles: profileSummary } : {}),
+        ...(traceSummary ? { traceSummary } : {}),
       },
+      perfReport,
     };
 
     if (opts.json) {

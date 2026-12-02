@@ -4,6 +4,8 @@
  * while strictly isolating `#ag-usage-monitor-capsule` from font scaling.
  */
 
+import { PERF_TELEMETRY_MSG_TYPES } from '../../shared/window-bridge-protocol.mjs';
+
 export const THEME_ACCENT_PRESETS = Object.freeze([
   { key: 'host', labelKey: 'settings.gen.accentHost', cssColor: '' },
   { key: 'blue', labelKey: 'settings.gen.accentBlue', cssColor: 'hsl(217 84% 53%)' },
@@ -305,13 +307,16 @@ export function detectHostColorScheme(targetEl = null) {
     '--vscode-editor-background',
     'backgroundColor',
   ];
-  for (const el of bgTargets) {
+  const computedStyles = new Array(bgTargets.length);
+  for (let i = 0; i < bgTargets.length; i += 1) {
+    const el = bgTargets[i];
     let cs = null;
     try {
       cs = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
     } catch {
       cs = null;
     }
+    computedStyles[i] = cs;
     for (const prop of bgProps) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
@@ -322,13 +327,9 @@ export function detectHostColorScheme(targetEl = null) {
 
   // 3. Computed / inline foreground text luminance
   const fgProps = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground', 'color'];
-  for (const el of bgTargets) {
-    let cs = null;
-    try {
-      cs = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
-    } catch {
-      cs = null;
-    }
+  for (let i = 0; i < bgTargets.length; i += 1) {
+    const el = bgTargets[i];
+    const cs = computedStyles[i];
     for (const prop of fgProps) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
@@ -393,7 +394,11 @@ function setOrClearStyleVar(el, propName, value) {
  * @param {object | null | undefined} settings
  * @param {{ includeFontScale?: boolean }} [options]
  */
-export function applyAppearanceToRoot(targetEl, settings, { includeFontScale = true } = {}) {
+export function applyAppearanceToRoot(
+  targetEl,
+  settings,
+  { includeFontScale = true, colorScheme: precomputedColorScheme = '' } = {}
+) {
   if (!targetEl || !targetEl.style) return;
   const accentKey = normalizeClientThemeAccent(settings?.themeAccent);
   const preset = THEME_ACCENT_PRESETS.find((p) => p.key === accentKey) || THEME_ACCENT_PRESETS[0];
@@ -407,7 +412,7 @@ export function applyAppearanceToRoot(targetEl, settings, { includeFontScale = t
   }
   setAttrIfChanged(targetEl, 'data-accent', preset.key);
 
-  const colorScheme = detectHostColorScheme(targetEl);
+  const colorScheme = precomputedColorScheme || detectHostColorScheme(targetEl);
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
 
   const isModernUi = resolveSettingsModernUi(settings);
@@ -670,6 +675,138 @@ export function installSidecarHomeSnapshotMessageBridge() {
     window.parent.postMessage({ type: 'ag-usage-monitor:sidecar-ready' }, '*');
   } catch {}
 
+  return () => {
+    window.removeEventListener?.('message', onMessage);
+  };
+}
+
+function isTrustedSidecarParentOrigin(origin) {
+  const o = String(origin ?? '').trim();
+  if (!o || o === 'null') return true;
+  return /^(?:vscode-file:\/\/vscode-app|file:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)$/i.test(
+    o
+  );
+}
+
+/**
+ * Installs a `window` `message` bridge inside the Usage Monitor sidebar webview so the
+ * Antigravity host window can forward live in-page performance telemetry snapshots over the
+ * SSH sidecar channel (`window.sidecar.fetch` -> `POST /api/perf-telemetry`).
+ *
+ * @param {{ getSidebarPerfStats?: () => (object | null) }} [options]
+ * @returns {() => void}
+ */
+export function installSidecarPerfTelemetryMessageBridge({ getSidebarPerfStats } = {}) {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    typeof window.sidecar?.fetch !== 'function' ||
+    !window.parent ||
+    window.parent === window
+  ) {
+    return () => {};
+  }
+
+  let inFlight = false;
+  let lastPushAt = 0;
+
+  const onMessage = async (event) => {
+    if (!event || event.source !== window.parent) return;
+    if (!isTrustedSidecarParentOrigin(event.origin)) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.type !== PERF_TELEMETRY_MSG_TYPES.push) {
+      return;
+    }
+    if (!msg.snapshot || typeof msg.snapshot !== 'object') {
+      return;
+    }
+
+    const now = Date.now();
+    if (inFlight || (!msg.force && lastPushAt > 0 && now - lastPushAt < 5000)) {
+      return;
+    }
+
+    const replyTarget = event.origin && event.origin !== 'null' ? event.origin : '*';
+    const postReply = (payload) => {
+      try {
+        event.source.postMessage(payload, replyTarget);
+      } catch {
+        try {
+          event.source.postMessage(payload, '*');
+        } catch {}
+      }
+    };
+
+    inFlight = true;
+    lastPushAt = now;
+    let timer = 0;
+    try {
+      let sidebarPerf = null;
+      if (typeof getSidebarPerfStats === 'function') {
+        try {
+          sidebarPerf = getSidebarPerfStats() || null;
+        } catch {}
+      }
+      const payload = {
+        ...msg.snapshot,
+        source: msg.snapshot.source || 'sidecar-iframe-push',
+        sidebarPerf,
+      };
+      const fetchPromise = window.sidecar.fetch('/api/perf-telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Sidecar perf-telemetry timeout')), 6000);
+      });
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
+
+      let data = null;
+      let status = 200;
+      let resOk = true;
+      if (res && typeof res.json === 'function') {
+        status = Number(res.status || 200);
+        resOk = res.ok !== false && status >= 200 && status < 300;
+        data = await res.json().catch(() => null);
+      } else if (res && typeof res === 'object' && 'body' in res) {
+        status = Number(res.status || 200);
+        resOk = res.ok !== false && status >= 200 && status < 300;
+        data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body;
+      } else {
+        data = res;
+        resOk = res?.ok !== false;
+      }
+
+      if (!resOk) {
+        postReply({
+          type: PERF_TELEMETRY_MSG_TYPES.ack,
+          ok: false,
+          receivedAt: null,
+          error: data?.error || `HTTP ${status}`,
+        });
+        return;
+      }
+
+      postReply({
+        type: PERF_TELEMETRY_MSG_TYPES.ack,
+        ok: true,
+        receivedAt: data?.receivedAt || null,
+      });
+    } catch (err) {
+      postReply({
+        type: PERF_TELEMETRY_MSG_TYPES.ack,
+        ok: false,
+        receivedAt: null,
+        error: String(err?.message || err || 'Sidecar fetch error'),
+      });
+    } finally {
+      inFlight = false;
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  window.addEventListener('message', onMessage);
   return () => {
     window.removeEventListener?.('message', onMessage);
   };

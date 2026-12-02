@@ -10,6 +10,7 @@ import {
   applyAppearanceToRoot,
   installPrismHostMessageThemeSync,
   installSidecarHomeSnapshotMessageBridge,
+  installSidecarPerfTelemetryMessageBridge,
 } from './core/appearance.js';
 import { isWindowOverlayMode } from './core/httpClient.js';
 import { setI18nLanguage } from './i18n/index.js';
@@ -73,6 +74,13 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
     () => telemetryStore.getState().telemetry?.settings
   );
   const stopSidecarHomeBridge = installSidecarHomeSnapshotMessageBridge();
+  const stopSidecarPerfBridge = installSidecarPerfTelemetryMessageBridge({
+    getSidebarPerfStats: () => ({
+      domNodes: typeof document !== 'undefined' ? document.getElementsByTagName('*').length : 0,
+      hidden: Boolean(typeof document !== 'undefined' && document.hidden),
+      hasTelemetry: Boolean(telemetryStore.getState().telemetry),
+    }),
+  });
   const stopPolling = startAsyncTelemetryLoop(2000);
   const onSidebarVisible = () => {
     if (typeof document !== 'undefined' && document.hidden) return;
@@ -97,6 +105,7 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       colorSchemeMql?.removeEventListener?.('change', onHostThemeChange);
       stopThemeMessageSync();
       stopSidecarHomeBridge();
+      stopSidecarPerfBridge();
       unsubAppearance();
       stopPolling();
     },

@@ -43,10 +43,11 @@
   function createPrismRimCanvasController({
     isDestroyed, isDarkTheme, motionReduced, getMinFrameGapMs, getAmbientIntensity, getAccentTone,
     canMountRealCanvas, setAttrIfChanged, runGuardedMut, getActiveCrystalTrack, setCrystalPointerClient,
-    onPointerActivity, onComposerRimUpdate,
+    onPointerActivity, onComposerRimUpdate, isSoftwareGl,
   }) {
     const lastPointerPos = { x: -9999, y: -9999 };
-    let prismRaf = 0, idleT = 0, lastPrismDrawAt = 0, pDirty = true, prismBoxCacheAt = 0, lastPrismRectReadAt = 0;
+    let prismRaf = 0, idleT = 0, throttleT = 0, lastPrismDrawAt = 0, lastTypingAt = 0, pDirty = true, prismBoxCacheAt = 0, lastPrismRectReadAt = 0;
+    let lastSchedX = -9999, lastSchedY = -9999;
     let pBoxes = [], orchE = null, prismBoxRo = null, stepPlanIo = null, compRimSig = '0';
     const obsSet = new Set(), trkCvs = new Set(), spObs = new Set(), spVis = new Map(), spOn = new Set();
 
@@ -94,8 +95,11 @@
       zEnt(orchE, all);
       if (all) {
         emitComposerRim(null);
-        for (const c of trkCvs) zCv(c);
-        getDoc()?.querySelectorAll?.(CV_S)?.forEach?.(zCv);
+        if (trkCvs.size > 0) {
+          for (const c of trkCvs) zCv(c);
+        } else {
+          getDoc()?.querySelectorAll?.(CV_S)?.forEach?.(zCv);
+        }
       }
     };
     const armIdle = () => {
@@ -115,12 +119,19 @@
     };
 
     const clearAllRimCanvases = (immediateShrink = false) => {
+      lastSchedX = lastSchedY = -9999;
       pBoxes.forEach(clearRimEntry);
       clearRimEntry(orchE);
       emitComposerRim(null);
-      getDoc()?.querySelectorAll?.(CV_S)?.forEach?.((cv) => {
-        try { const ctx = cv.getContext?.('2d'); if (ctx && cv.width > 0 && cv.height > 0) ctx.clearRect(0, 0, cv.width, cv.height); } catch {}
-      });
+      if (trkCvs.size > 0) {
+        for (const cv of trkCvs) {
+          try { const ctx = cv.getContext?.('2d'); if (ctx && cv.width > 0 && cv.height > 0) ctx.clearRect(0, 0, cv.width, cv.height); } catch {}
+        }
+      } else {
+        getDoc()?.querySelectorAll?.(CV_S)?.forEach?.((cv) => {
+          try { const ctx = cv.getContext?.('2d'); if (ctx && cv.width > 0 && cv.height > 0) ctx.clearRect(0, 0, cv.width, cv.height); } catch {}
+        });
+      }
       if (immediateShrink) shrinkRims(1);
       else armIdle();
     };
@@ -205,6 +216,27 @@
       ctx.closePath();
     };
 
+    const getRoundedPath2D = (entry, slot, key, x, y, w, h, r) => {
+      if (typeof Path2D !== 'function') return null;
+      const kSlot = slot + 'K';
+      if (entry[kSlot] === key && entry[slot]) return entry[slot];
+      const p = new Path2D();
+      if (isFn(p.roundRect)) {
+        p.roundRect(x, y, w, h, r);
+      } else {
+        const cr = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+        p.moveTo(x + cr, y);
+        p.arcTo(x + w, y, x + w, y + h, cr);
+        p.arcTo(x + w, y + h, x, y + h, cr);
+        p.arcTo(x, y + h, x, y, cr);
+        p.arcTo(x, y, x + w, y, cr);
+        p.closePath();
+      }
+      entry[slot] = p;
+      entry[kSlot] = key;
+      return p;
+    };
+
     const traceGhost = (ctx, s) => {
       ctx.beginPath();
       const pts = [0, 0, 0, 13.8, 3.6, 10.5, 6.1, 15.6, 8, 14.7, 5.5, 9.6, 10.1, 9.6];
@@ -220,11 +252,16 @@
       const a = effAlpha * Math.max(0, 1 - distOut / 42) * (dark ? 1 : 0.65);
       if (a <= 0.01) return;
       const rx = gx + 3.2 * dpr, ry = gy + 4.2 * dpr;
-      ctx.fillStyle = addS(
-        ctx.createRadialGradient(rx + 2 * dpr, ry + 3 * dpr, 0, rx + 2 * dpr, ry + 3 * dpr, 26 * dpr),
-        dark ? [0, rg('248,252,255', 0.135 * a), 0.45, rg('216,232,252', 0.05 * a), 1, 'rgba(200,220,250,0)'] : [0, rg('37,99,235', 0.065 * a), 1, 'rgba(37,99,235,0)']
-      );
-      ctx.fillRect(0, 0, w, h);
+      const hRad = 26 * dpr, hCx = rx + 2 * dpr, hCy = ry + 3 * dpr;
+      const fx0 = Math.max(0, Math.floor(hCx - hRad)), fy0 = Math.max(0, Math.floor(hCy - hRad));
+      const fx1 = Math.min(w, Math.ceil(hCx + hRad)), fy1 = Math.min(h, Math.ceil(hCy + hRad));
+      if (fx1 > fx0 && fy1 > fy0) {
+        ctx.fillStyle = addS(
+          ctx.createRadialGradient(hCx, hCy, 0, hCx, hCy, hRad),
+          dark ? [0, rg('248,252,255', 0.135 * a), 0.45, rg('216,232,252', 0.05 * a), 1, 'rgba(200,220,250,0)'] : [0, rg('37,99,235', 0.065 * a), 1, 'rgba(37,99,235,0)']
+        );
+        ctx.fillRect(fx0, fy0, fx1 - fx0, fy1 - fy0);
+      }
       const drawLayer = (ox, oy, s, x1, y1, st) => {
         ctx.save(); ctx.translate(rx + ox * dpr, ry + oy * dpr); traceGhost(ctx, s);
         ctx.fillStyle = addS(ctx.createLinearGradient(0, 0, x1 * s, y1 * s), st); ctx.fill(); ctx.restore();
@@ -238,7 +275,7 @@
       if (!entry || !entry.ctx || !entry.cv || !entry.rect) return false;
       if (!active || ambientScale <= 0.001) { clearRimEntry(entry); return true; }
       const isMirror = !!entry.mirrorMode, isReflB = !isMirror && !!entry.reflectBottomMode;
-      const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || G.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || G.devicePixelRatio || 1, 1.25);
       const w = Math.max(4, Math.round((entry.rect.width + (entry.insetPad || 0)) * dpr));
       const h = Math.max(4, Math.round((entry.rect.height + (entry.insetPad || 0)) * dpr));
       const cssR = entry.borderRadius > 0 ? entry.borderRadius : 10;
@@ -257,24 +294,32 @@
       if (isMirror) {
         if (isFn(ctx.save) && isFn(ctx.clip) && isFn(ctx.fillRect)) {
           ctx.save();
-          strokeRoundedRectPath(ctx, 0, 0, w, h, Math.min(w * 0.5, h * 0.5, cssR * dpr));
-          ctx.clip();
-          ctx.fillStyle = addS(
-            ctx.createRadialGradient(gx, gy, 0, gx, gy, 210 * dpr),
-            dark ? [0, rg('238,245,255', 0.068 * effA), 0.42, rg('206,224,250', 0.026 * effA), 0.8, rg('180,202,238', 0.006 * effA), 1, 'rgba(180,202,238,0)'] : [0, rg('37,99,235', 0.042 * effA), 0.5, rg('37,99,235', 0.014 * effA), 1, 'rgba(37,99,235,0)']
-          );
-          ctx.fillRect(0, 0, w, h);
+          const cRad = Math.min(w * 0.5, h * 0.5, cssR * dpr);
+          const clipP = getRoundedPath2D(entry, '_clipP', `${w}|${h}|${cRad}`, 0, 0, w, h, cRad);
+          if (clipP) ctx.clip(clipP);
+          else { strokeRoundedRectPath(ctx, 0, 0, w, h, cRad); ctx.clip(); }
+          const mRad = 210 * dpr;
+          const mx0 = Math.max(0, Math.floor(gx - mRad)), my0 = Math.max(0, Math.floor(gy - mRad));
+          const mx1 = Math.min(w, Math.ceil(gx + mRad)), my1 = Math.min(h, Math.ceil(gy + mRad));
+          if (mx1 > mx0 && my1 > my0) {
+            ctx.fillStyle = addS(
+              ctx.createRadialGradient(gx, gy, 0, gx, gy, mRad),
+              dark ? [0, rg('238,245,255', 0.068 * effA), 0.42, rg('206,224,250', 0.026 * effA), 0.8, rg('180,202,238', 0.006 * effA), 1, 'rgba(180,202,238,0)'] : [0, rg('37,99,235', 0.042 * effA), 0.5, rg('37,99,235', 0.014 * effA), 1, 'rgba(37,99,235,0)']
+            );
+            ctx.fillRect(mx0, my0, mx1 - mx0, my1 - my0);
+          }
           if (isFn(ctx.translate) && isFn(ctx.createLinearGradient)) drawMirrorCursorReflection(ctx, gx, gy, w, h, dpr, dark, effA, entry.rect.width, entry.rect.height, localX, localY);
           ctx.restore();
         }
         ctx.globalAlpha = effA;
-        strokeRoundedRectPath(ctx, inset, inset, rw, rh, rr);
+        const rimP = getRoundedPath2D(entry, '_rimP', `${inset}|${rw}|${rh}|${rr}`, inset, inset, rw, rh, rr);
         ctx.lineWidth = 1.35 * dpr;
         ctx.strokeStyle = addS(
           ctx.createRadialGradient(gx, gy, 0, gx, gy, gr),
           dark ? [0, 'rgba(255,255,255,0.95)', 0.24, 'rgba(232,240,252,0.56)', 0.54, 'rgba(186,202,228,0.18)', 0.85, 'rgba(148,168,198,0.03)', 1, 'rgba(148,168,198,0)'] : [0, 'rgba(30,64,175,0.52)', 0.42, 'rgba(59,130,246,0.2)', 1, 'rgba(59,130,246,0)']
         );
-        ctx.stroke();
+        if (rimP) ctx.stroke(rimP);
+        else { strokeRoundedRectPath(ctx, inset, inset, rw, rh, rr); ctx.stroke(); }
         ctx.globalAlpha = prevA !== undefined ? prevA : 1;
         return true;
       }
@@ -428,27 +473,45 @@
         }
         if (trackEl) nextOrch = mkEntry(trackEl, orchRect, orchE?.box === trackEl ? orchE : null, 0, 999, false, false);
         if (ro) for (const oldEl of Array.from(obsSet)) if (!nextObserved.has(oldEl)) unobs(ro, obsSet, oldEl);
-        pruneOrphanRimCanvases();
+        pruneOrphanRimCanvases(trkCvs.size === 0);
       });
       pBoxes = next; orchE = nextOrch; pDirty = false; prismBoxCacheAt = now;
     };
 
+    const clrThrottle = () => { if (throttleT) { isFn(G.clearTimeout) && clearTimeout(throttleT); throttleT = 0; } };
+
     const flushPrismPointer = (rafNow) => {
       prismRaf = 0;
+      clrThrottle();
       if (isDestroyed()) return;
       if (isH()) return shrinkRims(1);
       if (isWB()) return;
       if (isDragSuspended()) { pDirty = true; return; }
+      const now = typeof rafNow === 'number' && rafNow > 0 ? rafNow : performance.now();
+      const rawGap = Number(getMinFrameGapMs?.() ?? 0) || 0;
+      const isSw = Boolean(isSoftwareGl?.());
+      const isTypingBurst = lastTypingAt > 0 && now - lastTypingAt < 450;
+      const targetGap = isSw ? (isTypingBurst ? 66 : 33) : (isTypingBurst ? 50 : 24);
+      const minGap = Math.max(targetGap, rawGap);
+      if (minGap > 0 && lastPrismDrawAt > 0 && now - lastPrismDrawAt < minGap) {
+        const rem = Math.max(4, Math.ceil(minGap - (now - lastPrismDrawAt)));
+        if (typeof setTimeout === 'function' && rem > 12) {
+          throttleT = setTimeout(() => { throttleT = 0; schedRaf(); }, rem);
+        } else {
+          schedRaf();
+        }
+        return;
+      }
+      const _perfT0 = performance.now();
+      try {
       const ambientScale = readAmbientScale();
       if (isRimMotionDisabled() || ambientScale <= 0.001) {
         runGuardedMut(() => { pruneOrphanRimCanvases(); clearAllRimCanvases(true); });
         return;
       }
-      const now = typeof rafNow === 'number' && rafNow > 0 ? rafNow : performance.now();
-      const minGap = Math.max(16, Number(getMinFrameGapMs?.() ?? 0) || 0);
-      if (minGap > 0 && lastPrismDrawAt > 0 && now - lastPrismDrawAt < minGap) { schedRaf(); return; }
       lastPrismDrawAt = now;
       const { x, y } = lastPointerPos, allowReadRect = x >= -1000;
+      lastSchedX = x; lastSchedY = y;
       const activeTrack = getActiveCrystalTrack ? getActiveCrystalTrack() : null;
       if (
         pDirty || !pBoxes.length || (!prismBoxRo && now - prismBoxCacheAt > 2500) || (prismBoxRo ? now - prismBoxCacheAt > 30000 : now - prismBoxCacheAt > 8000) ||
@@ -457,7 +520,7 @@
       ) {
         refreshPrismBoxRectCache(now, allowReadRect);
         lastPrismRectReadAt = now;
-      } else if (allowReadRect && now - lastPrismRectReadAt >= (prismBoxRo ? 1500 : 250)) {
+      } else if (allowReadRect && now - lastPrismRectReadAt >= (prismBoxRo ? 3000 : 250)) {
         lastPrismRectReadAt = now;
         for (const e of pBoxes) if (e.box?.getBoundingClientRect) e.rect = e.box.getBoundingClientRect();
         if (orchE?.box?.getBoundingClientRect) orchE.rect = orchE.box.getBoundingClientRect();
@@ -488,10 +551,13 @@
       });
       emitComposerRim(compRim);
       armIdle();
+      } finally {
+        try { G.__agPerfProbe?.recordSpan?.('prismRim.draw', performance.now() - _perfT0); } catch {}
+      }
     };
 
     const schedRaf = () => { if (!prismRaf && typeof requestAnimationFrame === 'function') prismRaf = requestAnimationFrame(flushPrismPointer); };
-    const cancelPendingRaf = () => { if (prismRaf) { typeof cancelAnimationFrame === 'function' && cancelAnimationFrame(prismRaf); prismRaf = 0; } };
+    const cancelPendingRaf = () => { clrThrottle(); if (prismRaf) { typeof cancelAnimationFrame === 'function' && cancelAnimationFrame(prismRaf); prismRaf = 0; } };
 
     const SB_SEL = 'aside,[data-testid="sidebar-split"]>div:first-child,[data-testid="conversation-row-sidebar"],[data-testid="project-header"],[data-hover-card-popup]';
     const inSb = (t) => { try { return !!t?.closest?.(SB_SEL); } catch { return false; } };
@@ -503,28 +569,39 @@
       if (isDragSuspended()) { pDirty = true; return; }
       const now = performance.now(), rimOn = isRimOn();
       if (inSb(ev?.target)) {
-        if (rimOn && hasLitRim()) { lastPointerPos.x = lastPointerPos.y = -9999; schedRaf(); }
+        if (rimOn && hasLitRim()) { lastPointerPos.x = lastPointerPos.y = -9999; clrThrottle(); schedRaf(); }
         onPointerActivity?.(now);
         return;
       }
-      if (rimOn && !prismRaf) {
+      if (rimOn && !prismRaf && !throttleT) {
+        if (!pDirty && pBoxes.length > 0 && Math.abs(x - lastSchedX) < 2 && Math.abs(y - lastSchedY) < 2) {
+          onPointerActivity?.(now);
+          return;
+        }
         const far = (e, d) => { const r = e.rect; return e.wasCleared && r && (r.width < 4 || r.height < 4 || x < r.left - d || x > r.right + d || y < r.top - d || y > r.bottom + d); };
-        const farIdle = !pDirty && pBoxes.length > 0 && now - prismBoxCacheAt <= 6000 && now - lastPrismRectReadAt < 1500 && pBoxes.every((e) => far(e, 360)) && (!orchE || far(orchE, 200));
+        const farIdle = !pDirty && pBoxes.length > 0 && now - prismBoxCacheAt <= 6000 && now - lastPrismRectReadAt < 3000 && pBoxes.every((e) => far(e, 360)) && (!orchE || far(orchE, 200));
         if (!farIdle) schedRaf();
       }
       onPointerActivity?.(now);
     };
 
-    const onLeave = () => { if (!isDestroyed() && !isWB()) { lastPointerPos.x = lastPointerPos.y = -9999; schedRaf(); } };
+    const onTypingKey = (ev) => {
+      const t = ev?.target;
+      if (t && (t.isContentEditable === true || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) {
+        lastTypingAt = performance.now();
+      }
+    };
+    const onLeave = () => { if (!isDestroyed() && !isWB()) { lastPointerPos.x = lastPointerPos.y = -9999; lastSchedX = lastSchedY = -9999; clrThrottle(); schedRaf(); } };
     const onVis = () => {
       if (isDestroyed()) return;
       if (isH()) { cancelPendingRaf(); shrinkRims(1); }
-      else if (!isWB() && isRimOn() && lastPointerPos.x >= -1000) { lastPrismDrawAt = 0; schedRaf(); }
+      else if (!isWB() && isRimOn() && lastPointerPos.x >= -1000) { lastPrismDrawAt = 0; clrThrottle(); schedRaf(); }
     };
     const onWinBlur = () => { if (!isDestroyed()) { cancelPendingRaf(); clearAllRimCanvases(); } };
     const bindEv = (m) => {
       const d = getDoc();
       d?.[m]?.('visibilitychange', onVis);
+      d?.[m]?.('keydown', onTypingKey, m === 'addEventListener' ? { passive: true, capture: true } : true);
       d?.documentElement?.[m]?.('pointerleave', onLeave);
       if (typeof window !== 'undefined') window?.[m]?.('blur', onWinBlur);
     };
