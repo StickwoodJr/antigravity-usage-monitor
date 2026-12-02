@@ -1,4 +1,4 @@
-# Antigravity Usage & Speed Monitor
+# Antigravity Usage Monitor
 
 Local usage monitor and UI mod for Google Antigravity (Desktop, IDE, and the `agy` CLI). Forked from [`yuhuan-dev/antigravity-usage-monitor`](https://github.com/yuhuan-dev/antigravity-usage-monitor) with [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) merged in and the host-patching, proxy, and credential-scraping code stripped out.
 
