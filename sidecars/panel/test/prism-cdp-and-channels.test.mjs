@@ -398,6 +398,42 @@ test('prism style.css allows model selector trigger and dropdown rows to expand 
   );
 });
 
+test('prism style.css and ui-runtime.js preserve floating composer pill layout, expanded shell, and static shimmer titles', () => {
+  const cssPath = path.resolve(__dirname, '../prism/style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  const runtimePath = path.resolve(__dirname, '../prism/ui-runtime.js');
+  const runtime = fs.readFileSync(runtimePath, 'utf8');
+
+  // Shimmer counter-translation fix locks inner content width to 1/3 of the 300% mask
+  assert.match(
+    css,
+    /\.agy-floating-composer-status \.animate-shimmer-text[^{]*>\.shimmer-text-mask>\.shimmer-text-content\{[^}]*display:block !important;[^}]*width:calc\(100% \/ 3\) !important/
+  );
+  // Expanded floating composer is excluded from the transparent/zero-radius reset and styled with a Prism shell
+  assert.match(
+    css,
+    /#antigravity\\\.agentSidePanelInputBox:not\(\.agy-floating-composer-expanded #antigravity\\\.agentSidePanelInputBox\)\{/
+  );
+  assert.match(
+    css,
+    /\.agy-floating-composer-expanded #antigravity\\\.agentSidePanelInputBox\{/
+  );
+  // Collapsed floating pill restores horizontal row layout (~42px) and clean trigger focus styling
+  assert.match(
+    css,
+    /\.agy-floating-composer-pill\.surface-composer\[data-testid="aux-pane-floating-composer"\]\{[\s\S]*?flex-direction:row !important;align-items:center !important;min-height:42px !important;/
+  );
+  assert.match(
+    css,
+    /\[data-testid="aux-pane-floating-composer-trigger"\]:is\(:focus,:focus-visible\)\{outline:none !important;box-shadow:none !important;\}/
+  );
+  // Mascot anchors on expanded floating shell when status shelf is open
+  assert.match(
+    runtime,
+    /\.agy-floating-composer-expanded #antigravity\\\\\.agentSidePanelInputBox/
+  );
+});
+
 test('home-studio-panel.js retries transient binding failures and distinguishes remote synced scope', () => {
   const src = fs.readFileSync(HOME_STUDIO_PATH, 'utf8');
   assert.doesNotThrow(() => new vm.Script(src));

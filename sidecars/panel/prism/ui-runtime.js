@@ -604,7 +604,9 @@
       sa(stage, 'data-mascot-stage', 'true'); sa(stage, 'aria-hidden', 'true'); sa(stage, 'data-ag-no-i18n'); sa(stage, 'data-ag-owned', '1');
       msRoot = stage;
     }
-    const hc = queuedCrabAnchor || activeCard, ak = queuedCrabAnchor ? 'queued' : 'composer';
+    const floatShell = cl(activeCard, '.agy-floating-composer-expanded #antigravity\\.agentSidePanelInputBox');
+    const floatShelfOpen = !!(floatShell && qs(floatShell, '[data-testid="aux-pane-floating-composer-shelf"][data-open="true"]'));
+    const hc = queuedCrabAnchor || (floatShelfOpen ? floatShell : activeCard), ak = queuedCrabAnchor ? 'queued' : 'composer';
     let reattached = false;
     if (msRoot[K_PE] !== hc) { ra(msAnc, A_CA); sa(hc, A_CA, ak); hc.appendChild(msRoot); msAnc = hc; reattached = true; }
     else if (ga(hc, A_CA) !== ak) sa(hc, A_CA, ak);
