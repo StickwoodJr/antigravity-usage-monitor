@@ -14,6 +14,314 @@ export const MEASUREMENT_VERSION = 4;
 /** 模型身份归因版本号；当模型识别优先级或占位符清洗策略变更时递增 */
 export const MODEL_IDENTITY_VERSION = 1;
 
+/** 配额效率遥测字段版本号（stepStatus / toolProfile / thinkingLevel / orchestratorMeta / cacheBreak） */
+export const EFFICIENCY_TELEMETRY_VERSION = 1;
+
+const THINKING_LEVEL_ALIAS_MAP = Object.freeze({
+  off: 'off',
+  none: 'off',
+  disabled: 'off',
+  minimal: 'minimal',
+  min: 'minimal',
+  'extra-low': 'minimal',
+  'extra_low': 'minimal',
+  'extra low': 'minimal',
+  low: 'low',
+  medium: 'medium',
+  med: 'medium',
+  mid: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  extra: 'xhigh',
+  'extra-high': 'xhigh',
+  'extra_high': 'xhigh',
+  'extra high': 'xhigh',
+  'very-high': 'xhigh',
+  'very_high': 'xhigh',
+  'very high': 'xhigh',
+  max: 'max',
+});
+
+const THINKING_LABEL_SUFFIX_RE =
+  /\(\s*(off|minimal|extra\s+low|low|medium|high|xhigh|extra\s+high|extra|max)(?:\s+thinking)?\s*\)\s*$/i;
+const THINKING_SLUG_SUFFIX_RE =
+  /(?:^|[-_])(xhigh|extra[-_]high|high|medium|low|extra[-_]low|minimal|max|off)$/i;
+
+/**
+ * 归一化推理/思考强度档位。
+ *
+ * @param {unknown} raw
+ * @returns {'off'|'minimal'|'low'|'medium'|'high'|'xhigh'|'max'|''}
+ */
+export function normalizeThinkingLevel(raw) {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'boolean') return raw ? '' : 'off';
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (raw <= 0) return 'off';
+    if (raw <= 512) return 'minimal';
+    if (raw <= 2048) return 'low';
+    if (raw <= 8192) return 'medium';
+    if (raw <= 20480) return 'high';
+    return 'xhigh';
+  }
+  const s = String(raw)
+    .trim()
+    .replace(/^(?:EFFORT_LEVEL_|THINKING_LEVEL_|REASONING_EFFORT_|THINKING_EFFORT_)/i, '')
+    .replace(/\s+thinking$/i, '')
+    .toLowerCase();
+  if (!s) return '';
+  if (THINKING_LEVEL_ALIAS_MAP[s]) return THINKING_LEVEL_ALIAS_MAP[s];
+  return '';
+}
+
+/**
+ * 从模型展示名、模型 ID 或响应模型名中提取显式思考档位后缀。
+ *
+ * @param {...unknown} candidates
+ * @returns {'off'|'minimal'|'low'|'medium'|'high'|'xhigh'|'max'|''}
+ */
+export function extractThinkingLevelFromLabel(...candidates) {
+  for (const raw of candidates) {
+    const str = String(raw || '').trim();
+    if (!str) continue;
+    const parenMatch = str.match(THINKING_LABEL_SUFFIX_RE);
+    if (parenMatch) {
+      const norm = normalizeThinkingLevel(parenMatch[1]);
+      if (norm) return norm;
+    }
+    const slugMatch = str.match(THINKING_SLUG_SUFFIX_RE);
+    if (slugMatch) {
+      const norm = normalizeThinkingLevel(slugMatch[1]);
+      if (norm) return norm;
+    }
+  }
+  return '';
+}
+
+/**
+ * 基于实际思考与回复 Token 占比反推思考档位（兜底）。
+ *
+ * @param {number} thinkingTokens
+ * @param {number} responseTokens
+ * @returns {'off'|'minimal'|'low'|'medium'|'high'|'xhigh'}
+ */
+export function inferThinkingLevelFromTokens(thinkingTokens, responseTokens) {
+  const think = Math.max(0, Number(thinkingTokens) || 0);
+  const resp = Math.max(0, Number(responseTokens) || 0);
+  if (think <= 0) return 'off';
+  const ratio = think / Math.max(1, think + resp);
+  if (think < 120 && ratio < 0.15) return 'minimal';
+  if (ratio < 0.3) return 'low';
+  if (ratio < 0.55) return 'medium';
+  if (ratio < 0.78) return 'high';
+  return 'xhigh';
+}
+
+function extractThinkingLevelFromPlannerConfig(pc) {
+  if (!pc || typeof pc !== 'object') return '';
+  const explicitDisabled =
+    pc.thinkingEnabled === false ||
+    pc.enableThinking === false ||
+    pc.includeThoughts === false ||
+    pc.thinkingConfig?.includeThoughts === false ||
+    pc.thinkingConfig?.enabled === false;
+  if (explicitDisabled) return 'off';
+
+  const stringFields = [
+    pc.thinkingLevel,
+    pc.effortLevel,
+    pc.reasoningEffort,
+    pc.thinkingEffort,
+    pc.thinkingBudgetLevel,
+    pc.modelConfig?.thinkingLevel,
+    pc.modelConfig?.effortLevel,
+    pc.modelConfig?.reasoningEffort,
+    pc.thinkingConfig?.thinkingLevel,
+    pc.thinkingConfig?.effortLevel,
+    pc.thinkingConfig?.reasoningEffort,
+  ];
+  for (const f of stringFields) {
+    const norm = normalizeThinkingLevel(f);
+    if (norm) return norm;
+  }
+
+  const budgetFields = [
+    pc.thinkingBudget,
+    pc.thinkingBudgetTokens,
+    pc.thinkingConfig?.thinkingBudget,
+    pc.thinkingConfig?.budgetTokens,
+    pc.modelConfig?.thinkingBudget,
+  ];
+  for (const b of budgetFields) {
+    if (b !== undefined && b !== null && Number.isFinite(Number(b))) {
+      const norm = normalizeThinkingLevel(Number(b));
+      if (norm) return norm;
+    }
+  }
+  return '';
+}
+
+/**
+ * 将单个工具调用按行为意图归类为 `edit` / `read` / `exec` / `delegate` / `mcp` / `other`。
+ *
+ * @param {object} rawToolCall
+ * @returns {'edit'|'read'|'exec'|'delegate'|'mcp'|'other'}
+ */
+export function classifyToolCategory(rawToolCall) {
+  const rawName = String(
+    rawToolCall?.name ||
+      rawToolCall?.toolName ||
+      rawToolCall?.function?.name ||
+      ''
+  ).trim();
+  const nameLower = rawName.toLowerCase().replace(/^default_api:/, '');
+  if (!nameLower) return 'other';
+  if (nameLower.startsWith('mcp_') || nameLower === 'call_mcp_tool') {
+    return 'mcp';
+  }
+  if (
+    nameLower === 'edit_file' ||
+    nameLower === 'replace_file_content' ||
+    nameLower === 'multi_replace_file_content' ||
+    nameLower === 'write_file' ||
+    nameLower === 'write_to_file' ||
+    nameLower === 'edit_notebook' ||
+    nameLower === 'code_action' ||
+    nameLower === 'create_file' ||
+    nameLower === 'delete_file' ||
+    nameLower === 'apply_patch'
+  ) {
+    return 'edit';
+  }
+  if (
+    nameLower === 'run_command' ||
+    nameLower === 'command_status' ||
+    nameLower === 'send_command_input' ||
+    nameLower === 'manage_task' ||
+    nameLower === 'execute_command' ||
+    nameLower === 'bash' ||
+    nameLower === 'terminal'
+  ) {
+    return 'exec';
+  }
+  if (
+    nameLower === 'invoke_subagent' ||
+    nameLower === 'send_message' ||
+    nameLower === 'manage_subagents' ||
+    nameLower === 'define_subagent' ||
+    nameLower === 'swarm' ||
+    nameLower === 'post_message' ||
+    nameLower === 'run_workflow'
+  ) {
+    return 'delegate';
+  }
+  if (
+    nameLower === 'read_file' ||
+    nameLower === 'view_file' ||
+    nameLower === 'view_file_outline' ||
+    nameLower === 'view_code_item' ||
+    nameLower === 'read_notebook' ||
+    nameLower === 'grep_search' ||
+    nameLower === 'ripgrep' ||
+    nameLower === 'find_by_name' ||
+    nameLower === 'list_dir' ||
+    nameLower === 'search_web' ||
+    nameLower === 'read_url_content' ||
+    nameLower === 'fetch_url' ||
+    nameLower === 'read_board' ||
+    nameLower === 'read_resource' ||
+    nameLower === 'list_resources'
+  ) {
+    return 'read';
+  }
+  return 'other';
+}
+
+function isFailedToolResultRawStep(rawStep) {
+  if (!rawStep || typeof rawStep !== 'object') return false;
+  const stUpper = String(rawStep.status || '').trim().toUpperCase();
+  if (
+    stUpper === 'CORTEX_STEP_STATUS_ERROR' ||
+    stUpper === 'CORTEX_STEP_STATUS_FAILED' ||
+    stUpper === 'ERROR' ||
+    stUpper === 'FAILED'
+  ) {
+    return true;
+  }
+  if (rawStep.toolResult?.isError === true || rawStep.metadata?.toolCall?.isError === true) {
+    return true;
+  }
+  const cmdExit =
+    rawStep.runCommand?.exitCode ??
+    rawStep.commandStatus?.exitCode ??
+    rawStep.toolResult?.exitCode;
+  if (cmdExit !== undefined && cmdExit !== null && Number.isFinite(Number(cmdExit)) && Number(cmdExit) !== 0) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 为按时间排列的同会话步骤序列标注缓存断裂点（`cacheBreak`）。
+ * 仅在提示词 >= 8k 且缓存命中率相对上一步骤骤降（>= 30pp，或由 >= 40% 跌至 < 20%）时触发。
+ *
+ * @param {Array<object>} steps
+ * @returns {Array<object>}
+ */
+export function annotateCacheBreaks(steps) {
+  if (!Array.isArray(steps) || steps.length < 2) return steps;
+  for (let i = 1; i < steps.length; i += 1) {
+    const prev = steps[i - 1];
+    const cur = steps[i];
+    if (!prev || !cur || cur.isCompactionStep) continue;
+    const prevIn = safeTokenCount(prev.inputTokens);
+    const prevCache = safeTokenCount(prev.cacheReadTokens);
+    const curIn = safeTokenCount(cur.inputTokens);
+    const curCache = safeTokenCount(cur.cacheReadTokens);
+    const prevPrompt = prevIn + prevCache;
+    const curPrompt = curIn + curCache;
+    if (prevPrompt < 8000 || curPrompt < 8000) continue;
+
+    const prevHitPct = (prevCache / prevPrompt) * 100;
+    const curHitPct = (curCache / curPrompt) * 100;
+    const dropPp = prevHitPct - curHitPct;
+    const isBreak = dropPp >= 30 || (prevHitPct >= 40 && curHitPct < 20);
+    if (!isBreak) continue;
+
+    const prevMs = Number(prev.createdAtMs) || 0;
+    const curMs = Number(cur.createdAtMs) || 0;
+    const gapSec =
+      prevMs > 0 && curMs > prevMs ? Math.max(0, Math.round((curMs - prevMs) / 1000)) : 0;
+
+    let cause = 'context_churn';
+    if (prev.isCompactionStep) {
+      cause = 'post_compaction';
+    } else if (
+      prev.modelKey &&
+      cur.modelKey &&
+      prev.modelKey !== 'unknown' &&
+      cur.modelKey !== 'unknown' &&
+      prev.modelKey !== cur.modelKey
+    ) {
+      cause = 'model_switch';
+    } else if (gapSec >= 300) {
+      cause = 'idle_ttl';
+    }
+
+    const wastedInputTokens = Math.min(
+      curIn,
+      Math.max(0, Math.round(curPrompt * (Math.max(0, dropPp) / 100)))
+    );
+    cur.cacheBreak = {
+      isBreak: true,
+      cause,
+      gapSec,
+      wastedInputTokens,
+    };
+  }
+  return steps;
+}
+
 /** 纳入有效测速的最小请求总耗时阈值（0.5 秒），过滤极短请求因时钟抖动导致的速率失真 */
 export const MIN_SPEED_DURATION_SECONDS = 0.5;
 
@@ -951,6 +1259,7 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
   const execPhaseRawIndices = new Set();
   const planPhaseRawIndices = new Set();
   const nonOrchTurnRawIndices = new Set();
+  const turnMetaByRawIdx = new Map();
   let hasPlanExecHandoff = false;
   {
     const readRawStepModelKey = (step, idx) => {
@@ -972,6 +1281,7 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
     let activeTurnIsPlanExecute = false;
     let activeTurnPlanModel = '';
     let activeTurnExecModel = '';
+    let activeTurnUserPc = null;
     for (let i = 0; i < rawSteps.length; i += 1) {
       const s = rawSteps[i];
       if (isUserTurnBoundary(s)) {
@@ -996,6 +1306,7 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
         activeTurnIsPlanExecute = isPlanExec;
         activeTurnPlanModel = turnPlan;
         activeTurnExecModel = turnExec;
+        activeTurnUserPc = userPc && typeof userPc === 'object' ? userPc : null;
         if (isPlanExec) {
           if (turnPlan) orchestratorPlanModels.add(turnPlan);
           if (turnExec && (!turnPlan || turnExec !== turnPlan)) {
@@ -1003,6 +1314,13 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
           }
         }
         continue;
+      }
+      if (activeTurnUserPc || activeTurnPlanModel || activeTurnExecModel) {
+        turnMetaByRawIdx.set(i, {
+          userPc: activeTurnUserPc,
+          planModel: activeTurnPlanModel,
+          execModel: activeTurnExecModel,
+        });
       }
       const sysMsg = String(s?.systemMessage?.message || s?.systemMessage?.text || '').trim();
       if (/^Plan mode is off\b/i.test(sysMsg)) {
@@ -1484,12 +1802,111 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
         ? 'orchestrator'
         : null;
 
+    const turnMeta = turnMetaByRawIdx.get(index) || null;
+    const gmPc = gm?.plannerConfig || (Array.isArray(m.generatorMetadata) ? m.generatorMetadata.find((g) => g?.plannerConfig)?.plannerConfig : null) || null;
+    const stepStatus =
+      s.status === 'CORTEX_STEP_STATUS_CANCELED'
+        ? 'canceled'
+        : s.status === 'CORTEX_STEP_STATUS_ERROR'
+          ? 'error'
+          : s.status === 'CORTEX_STEP_STATUS_INTERRUPTED'
+            ? 'interrupted'
+            : 'done';
+
+    const rawToolCalls = Array.isArray(p.toolCalls) ? p.toolCalls : [];
+    let toolProfile = null;
+    if (rawToolCalls.length > 0) {
+      let edit = 0;
+      let read = 0;
+      let exec = 0;
+      let delegate = 0;
+      let mcp = 0;
+      for (let ti = 0; ti < rawToolCalls.length; ti += 1) {
+        const cat = classifyToolCategory(rawToolCalls[ti]);
+        if (cat === 'edit') edit += 1;
+        else if (cat === 'read') read += 1;
+        else if (cat === 'exec') exec += 1;
+        else if (cat === 'delegate') delegate += 1;
+        else if (cat === 'mcp') mcp += 1;
+      }
+      let failed = 0;
+      for (let nxt = index + 1; nxt < rawSteps.length; nxt += 1) {
+        const ns = rawSteps[nxt];
+        if (!ns || typeof ns !== 'object') continue;
+        if (isUserTurnBoundary(ns)) break;
+        const nm = ns.metadata;
+        if (nm?.modelUsage || nm?.retryInfos?.[0]?.usage) break;
+        if (isFailedToolResultRawStep(ns)) {
+          failed += 1;
+        }
+      }
+      toolProfile = {
+        total: rawToolCalls.length,
+        edit,
+        read,
+        exec,
+        delegate,
+        mcp,
+        failed: Math.min(rawToolCalls.length, failed),
+      };
+    }
+
+    const configThinking =
+      extractThinkingLevelFromPlannerConfig(gmPc) ||
+      extractThinkingLevelFromPlannerConfig(turnMeta?.userPc) ||
+      extractThinkingLevelFromPlannerConfig(chat?.plannerConfig) ||
+      extractThinkingLevelFromPlannerConfig(m?.plannerConfig);
+    const labelThinking = !configThinking
+      ? extractThinkingLevelFromLabel(
+          rawDisplayName,
+          resolvedDisplayName,
+          resolvedModelKey,
+          rawResponseModel,
+          chat?.model,
+          gmPc?.modelName,
+          turnMeta?.userPc?.modelName
+        )
+      : '';
+    const thinkingLevel =
+      configThinking ||
+      labelThinking ||
+      inferThinkingLevelFromTokens(thinkingTokens, responseTokens);
+    const thinkingLevelSource = configThinking
+      ? 'config'
+      : labelThinking
+        ? 'label'
+        : 'inferred';
+
+    const metaPlanModel = String(
+      gmPc?.planModel || turnMeta?.planModel || [...orchestratorPlanModels][0] || ''
+    ).trim();
+    const metaExecModel = String(
+      gmPc?.planExecuteConfig?.executionModel ||
+        turnMeta?.execModel ||
+        [...orchestratorExecModels][0] ||
+        ''
+    ).trim();
+    const orchestratorMeta =
+      orchestratorRole || (metaPlanModel && metaExecModel && metaPlanModel !== metaExecModel)
+        ? {
+            role: orchestratorRole || 'orchestrator',
+            ...(metaPlanModel ? { planModel: metaPlanModel } : {}),
+            ...(metaExecModel ? { execModel: metaExecModel } : {}),
+          }
+        : null;
+
     const anomalyRec = buildStepAnomalyRecord(s, m, chat, stepPendingErrors);
 
     result.push({
       stepIndex,
       isCompactionStep,
       orchestratorRole,
+      ...(orchestratorMeta ? { orchestratorMeta } : {}),
+      stepStatus,
+      ...(toolProfile ? { toolProfile } : {}),
+      thinkingLevel,
+      thinkingLevelSource,
+      efficiencyTelemetryVersion: EFFICIENCY_TELEMETRY_VERSION,
       modelKey: resolvedModelKey,
       modelSource: identity?.[0] || 'unavailable',
       responseModel: rawResponseModel ? rawResponseModel.trim() : '',
@@ -1500,7 +1917,7 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
       createdAtMs: Math.floor(start),
       hasVisibleText:
         String(p.modifiedResponse || p.response || '').trim().length > 0,
-      hasToolCalls: Array.isArray(p.toolCalls) && p.toolCalls.length > 0,
+      hasToolCalls: rawToolCalls.length > 0,
       inputTokens,
       cacheReadTokens,
       outputTokens,
@@ -1565,7 +1982,7 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
     }
   }
 
-  return inferCompactionStepModels(result);
+  return annotateCacheBreaks(inferCompactionStepModels(result));
 }
 
 /**

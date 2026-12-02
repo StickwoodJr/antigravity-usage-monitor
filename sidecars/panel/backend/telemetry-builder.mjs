@@ -88,6 +88,44 @@ export function clearTelemetryBuilderMemo(endpointId = null) {
   clearUsageAggregatorMemo();
 }
 
+/**
+ * 为懒加载的 `/api/efficiency` 接口提供当前端点的只读上下文（账号、动态模型映射、配额池周期起点），
+ * 零 RPC 开销；若尚无已完成快照则平滑回退为空上下文。
+ */
+export function getLatestEfficiencyContext(endpoint = null) {
+  const isRemote = Boolean(endpoint?.isRemote);
+  const endpointId = isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
+  const snap = lastCompletedTelemetrySnapshotsByEndpoint.get(endpointId);
+  if (!snap || !snap.aggContext) {
+    return {
+      accountScope: '',
+      cycleStartMs: 0,
+      resolveStepModel: createStepModelResolver(new Map()),
+      hasDedicatedCarbonPool: null,
+      hasDedicatedArgonPool: null,
+      usageRevision: '',
+    };
+  }
+  const agg = snap.aggContext;
+  const weeklyResetMs = Number(agg.cycleAnchors?.weeklyResetMs || 0);
+  const cycleStartMs =
+    weeklyResetMs > 7 * 24 * 3600 * 1000 ? weeklyResetMs - 7 * 24 * 3600 * 1000 : 0;
+  const poolsMap = agg.quotaPoolsMap instanceof Map ? agg.quotaPoolsMap : null;
+  return {
+    accountScope: String(agg.currentAccountName || '').trim(),
+    cycleStartMs,
+    resolveStepModel:
+      typeof agg.resolveStepModel === 'function'
+        ? agg.resolveStepModel
+        : createStepModelResolver(new Map()),
+    hasDedicatedCarbonPool: poolsMap ? poolsMap.has('Carbon') : null,
+    hasDedicatedArgonPool: poolsMap ? poolsMap.has('Argon') : null,
+    usageRevision: String(
+      snap.basePayload?.usageRevision ?? snap.basePayload?.consumption?.revision ?? ''
+    ),
+  };
+}
+
 function roundSessionCost(val) {
   if (!Number.isFinite(val) || val <= 0) return 0;
   return val < 0.01 ? +val.toFixed(4) : +val.toFixed(2);

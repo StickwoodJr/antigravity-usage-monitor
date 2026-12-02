@@ -51,6 +51,11 @@ export const BRIDGE_API_ROUTE_DEFS = Object.freeze([
     action: 'quota_reservation_log',
   }),
   Object.freeze({
+    path: '/api/efficiency',
+    method: 'GET',
+    action: 'efficiency',
+  }),
+  Object.freeze({
     path: '/api/prism/home-snapshot',
     method: 'GET',
     action: 'prism_home_snapshot',

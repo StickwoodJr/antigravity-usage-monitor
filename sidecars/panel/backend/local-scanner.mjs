@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { extractShortPromptTitle } from '../shared/prompt-clean.mjs';
 import {
+  EFFICIENCY_TELEMETRY_VERSION,
   extractLiveActivity,
   extractModelSteps,
   extractSwarmMetaFromSteps,
@@ -1967,6 +1968,9 @@ export async function enumerateAndSyncConversations({
     const checks = {
       missingResponseModel: steps.some((s) => !Object.prototype.hasOwnProperty.call(s, 'responseModel')),
       missingToolResultsTokens,
+      missingEfficiencyTelemetry: steps.some(
+        (s) => Number(s.efficiencyTelemetryVersion || 0) < EFFICIENCY_TELEMETRY_VERSION
+      ),
       hasIncompleteTiming: steps.some((s) => s.speedReason === 'incomplete_or_invalid_timing'),
     };
     stepFieldChecks.set(steps, checks);
@@ -2507,6 +2511,15 @@ export async function enumerateAndSyncConversations({
       return true;
     }
     if (hasMissingStepFields(cached)) return true;
+    if (
+      conv.dbPath &&
+      sqliteAvailable &&
+      Array.isArray(cached.steps) &&
+      cached.steps.length > 0 &&
+      readStepFieldChecks(cached.steps).missingEfficiencyTelemetry
+    ) {
+      return true;
+    }
     const missingSubagentRefs = !Array.isArray(cached.subagentRefs);
     let sigMatches = cached.signature === sig;
     if (

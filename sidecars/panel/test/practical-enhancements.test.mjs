@@ -565,9 +565,10 @@ test('Feature 5: TrendAreaChart drill-down click and unified Models/Sessions seg
   // Unified ranking panel starts on Models tab and hides Sessions list
   const rankingPanel = view.el.querySelector('.cons-ranking-panel');
   const rankingTabBtns = rankingPanel.querySelector('.cons-ranking-head > .segmented').querySelectorAll('.seg-btn');
-  assert.equal(rankingTabBtns.length, 2);
+  assert.equal(rankingTabBtns.length, 3);
   assert.match(rankingTabBtns[0].textContent, /Models/);
   assert.match(rankingTabBtns[1].textContent, /Sessions \(2\)/);
+  assert.match(rankingTabBtns[2].textContent, /Strategies/);
 
   const listContainers = rankingPanel.querySelectorAll('.cons-item-list');
   assert.equal(listContainers[0].hasAttribute('hidden'), false, 'Models list visible by default');
@@ -1199,8 +1200,9 @@ test('Feature 9: workspace/project cost aggregation (full + fast paths) and Proj
 
   const rankingPanel = view.el.querySelector('.cons-ranking-panel');
   const rankingTabBtns = rankingPanel.querySelector('.cons-ranking-head > .segmented').querySelectorAll('.seg-btn');
-  assert.equal(rankingTabBtns.length, 3);
+  assert.equal(rankingTabBtns.length, 4);
   assert.match(rankingTabBtns[1].textContent, /Projects \(2\)/);
+  assert.match(rankingTabBtns[3].textContent, /Strategies/);
 
   // Switch to Projects tab
   rankingTabBtns[1].dispatchEvent({ type: 'click', stopPropagation: () => {} });

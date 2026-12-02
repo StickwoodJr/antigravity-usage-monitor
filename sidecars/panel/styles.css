@@ -4636,6 +4636,412 @@ html[data-standalone="true"] .app-shell {
   color: var(--text-secondary);
 }
 
+/* --- 7. 配额效率趋势线与策略对比 (Quota Efficiency Line & Strategy Comparison) --- */
+.eff-trend-header {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eff-trend-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.eff-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.eff-controls-bar[hidden],
+.eff-chart-wrap[hidden],
+.eff-waste-bar[hidden],
+.eff-basis-pill[hidden],
+.eff-empty-overlay[hidden],
+.eff-tooltip[hidden],
+.eff-tip-sub-grid[hidden],
+.eff-tip-meta-row[hidden],
+.eff-tip-tag-row[hidden],
+.eff-tip-idle[hidden],
+.eff-strat-list[hidden],
+.eff-low-sample-badge[hidden],
+.eff-strat-waste[hidden],
+.eff-waste-leg-item[hidden],
+.trend-chart-wrap[hidden] {
+  display: none !important;
+}
+
+.eff-basis-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-secondary) 10%, var(--surface-panel));
+  border: 1px solid var(--border-hairline);
+  white-space: nowrap;
+}
+
+.eff-basis-pill.is-observed {
+  color: var(--metric-ok);
+  background: var(--metric-ok-soft);
+  border-color: color-mix(in srgb, var(--metric-ok) 30%, transparent);
+}
+
+.eff-basis-pill.is-weekly {
+  color: var(--metric-warn);
+  background: var(--metric-warn-soft);
+  border-color: color-mix(in srgb, var(--metric-warn) 32%, transparent);
+}
+
+/* Efficiency SVG chart lens colors */
+.eff-chart-wrap {
+  --eff-line-color: var(--metric-ok);
+}
+
+.eff-chart-wrap.is-lens-score {
+  --eff-line-color: var(--metric-ok);
+}
+
+.eff-chart-wrap.is-lens-yield {
+  --eff-line-color: var(--ctx-cached);
+}
+
+.eff-chart-wrap.is-lens-waste {
+  --eff-line-color: var(--ctx-input);
+}
+
+.eff-grad-stop-top,
+.eff-grad-stop-bottom {
+  stop-color: var(--eff-line-color);
+}
+
+.eff-line-solid {
+  stroke: var(--eff-line-color);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.eff-line-gap {
+  stroke: var(--eff-line-color);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 4;
+  stroke-linecap: round;
+  opacity: 0.45;
+}
+
+.eff-baseline-line {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.55;
+}
+
+.eff-baseline-label {
+  fill: var(--text-muted);
+  font-size: var(--fs-2xs);
+  opacity: 0.8;
+}
+
+.eff-single-dot {
+  fill: var(--eff-line-color);
+  stroke: var(--surface-panel);
+  stroke-width: 1.6;
+}
+
+.eff-hover-dot {
+  fill: var(--eff-line-color);
+  stroke: var(--surface-panel);
+  stroke-width: 1.8;
+}
+
+.eff-summary-pill {
+  left: 6px;
+  transform: none;
+  background: color-mix(in srgb, var(--eff-line-color) 15%, var(--surface-panel));
+  border-color: color-mix(in srgb, var(--eff-line-color) 32%, var(--border-hairline));
+}
+
+.eff-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+/* Strategy-aware Efficiency Hover Tooltip */
+.eff-tooltip {
+  top: var(--tip-y, 8px);
+  left: var(--tip-x, 8px);
+  transform: none;
+  min-width: 214px;
+  max-width: min(286px, calc(100% - 12px));
+  gap: 5px;
+}
+
+.eff-tip-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eff-tip-title {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.eff-tip-metric {
+  font-size: var(--fs-base-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.eff-tip-metric.is-good { color: var(--metric-ok); }
+.eff-tip-metric.is-mid { color: var(--metric-warn); }
+.eff-tip-metric.is-low { color: var(--metric-danger); }
+
+.eff-tip-idle {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.eff-tip-sub-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+  padding-bottom: 3px;
+  border-top: 1px solid color-mix(in srgb, var(--border-hairline) 65%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-hairline) 65%, transparent);
+}
+
+.eff-tip-sub-row {
+  display: grid;
+  grid-template-columns: 46px 1fr 22px;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+}
+
+.eff-tip-sub-label {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.eff-tip-sub-bar {
+  position: relative;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-secondary) 16%, transparent);
+  overflow: hidden;
+}
+
+.eff-tip-sub-fill {
+  display: block;
+  height: 100%;
+  width: var(--sub-pct, 0%);
+  border-radius: var(--radius-pill);
+  background: var(--eff-line-color);
+}
+
+.eff-tip-sub-val {
+  text-align: right;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.eff-tip-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--fs-2xs);
+  color: var(--text-secondary);
+}
+
+.eff-tip-meta-item {
+  white-space: nowrap;
+}
+
+.eff-tip-tag-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-2xs);
+}
+
+.eff-tip-tag-key {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.eff-tip-tag-val {
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eff-tip-tag-val.is-warn {
+  color: var(--metric-warn);
+}
+
+/* Slim 4-segment 5h burn/waste composition bar */
+.eff-waste-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border-hairline) 70%, transparent);
+}
+
+.eff-waste-track {
+  display: flex;
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+}
+
+.eff-waste-seg {
+  height: 100%;
+  width: var(--seg-w, 0%);
+  transition: width var(--dur-normal) var(--ease-fast);
+}
+
+.eff-waste-seg.is-prod { background: var(--metric-ok); }
+.eff-waste-seg.is-cache { background: var(--ctx-input); }
+.eff-waste-seg.is-context { background: var(--metric-warn); }
+.eff-waste-seg.is-abort { background: var(--metric-danger); }
+
+.eff-waste-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.eff-waste-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.dot-swatch.eff-dot-prod { background: var(--metric-ok); }
+.dot-swatch.eff-dot-cache { background: var(--ctx-input); }
+.dot-swatch.eff-dot-context { background: var(--metric-warn); }
+.dot-swatch.eff-dot-abort { background: var(--metric-danger); }
+
+/* Strategies Breakdown Rows */
+.eff-strat-row .panel-header {
+  gap: 8px;
+}
+
+.eff-low-sample-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  border: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.eff-score-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: calc(20px * var(--ui-font-scale, 1));
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
+  box-sizing: border-box;
+}
+
+.eff-score-pill.is-good {
+  color: var(--metric-ok);
+  background: var(--metric-ok-soft);
+}
+
+.eff-score-pill.is-mid {
+  color: var(--metric-warn);
+  background: var(--metric-warn-soft);
+}
+
+.eff-score-pill.is-low {
+  color: var(--metric-danger);
+  background: var(--metric-danger-soft);
+}
+
+.eff-strat-burn {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.eff-strat-fill {
+  width: var(--seg-w, 0%);
+  background-color: var(--text-muted);
+  transition: width var(--dur-normal) var(--ease-fast);
+}
+
+.eff-strat-fill.is-good { background-color: var(--metric-ok); }
+.eff-strat-fill.is-mid { background-color: var(--metric-warn); }
+.eff-strat-fill.is-low { background-color: var(--metric-danger); }
+
+.eff-strat-foot {
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.eff-strat-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eff-strat-waste {
+  color: var(--metric-warn);
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 /* --- src/styles/views-tables.css --- */
 /*
  * 步骤明细与模型汇总数据表样式表 (views-tables.css).

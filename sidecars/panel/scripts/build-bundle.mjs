@@ -625,6 +625,7 @@ export function buildBundle(panelDir = PANEL_DIR) {
     'src/components/ui/FourSegmentBar.js',
     'src/components/ui/ConsumptionTooltipContent.js',
     'src/components/charts/TrendAreaChart.js',
+    'src/components/charts/EfficiencyLineChart.js',
     'src/components/charts/SessionStepCharts.js',
     'src/registries/metricRegistry.js',
     'src/components/widgets/MetricMatrixWidget.js',

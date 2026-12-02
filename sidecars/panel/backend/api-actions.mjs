@@ -12,6 +12,7 @@ import { BRIDGE_API_ROUTE_DEFS, LOCAL_ENDPOINT_ID } from '../shared/window-bridg
 import { handleAccountCredentialAction } from './account-switch.mjs';
 import {
   clearRemoteEndpointCaches,
+  getEndpointCacheStore,
   resolveEndpointContext,
   trackEndpointRequestEnd,
   trackEndpointRequestStart,
@@ -58,7 +59,11 @@ import {
   readPerfTelemetryStore,
   recordBackendPerfSpan,
 } from './perf-telemetry-store.mjs';
-import { buildTelemetryPayload, clearTelemetryBuilderMemo } from './telemetry-builder.mjs';
+import {
+  buildTelemetryPayload,
+  clearTelemetryBuilderMemo,
+  getLatestEfficiencyContext,
+} from './telemetry-builder.mjs';
 import {
   ensureDesktopLaunchEntriesConfigured,
   triggerDesktopHostRelaunch,
@@ -71,6 +76,8 @@ import {
   startDefaultWindowBridge,
 } from './window-bridge.mjs';
 import { getQuotaReservationLogSnapshot } from './quota-reservation.mjs';
+import { getQuotaLedgerSize } from './quota-ledger.mjs';
+import { buildQuotaEfficiencyPayload } from './quota-efficiency.mjs';
 import { getSessionMigrationCatalog, migrateSessions } from './session-migrator.mjs';
 import {
   ensureCliStatusLineConfigured,
@@ -249,6 +256,9 @@ function projectDisplayTelemetry(payload, requestedRevision) {
 }
 
 export async function executeTelemetryAction(data, opts = {}) {
+  if (String(data?.scope || '').trim() === 'efficiency') {
+    return executeEfficiencyAction(data, opts);
+  }
   const perfT0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   const { onRestart = null } = opts || {};
   const epCtx = resolveActionEndpoint(data, opts);
@@ -608,6 +618,7 @@ export function executeRebuildCacheAction(data = undefined, opts = {}) {
   }
   clearScannerRuntimeMemos(epCtx.isRemote ? epCtx.id : null);
   clearTelemetryBuilderMemo(epCtx.id);
+  clearEfficiencyActionMemo(epCtx.id);
   return {
     ok: true,
     status: 200,
@@ -804,6 +815,101 @@ export function executeQuotaReservationLogAction() {
   };
 }
 
+const EFFICIENCY_MEMO_MAX_ENTRIES = 16;
+const EFFICIENCY_MEMO_TTL_MS = 15_000;
+const efficiencyResponseMemo = new Map();
+
+export function clearEfficiencyActionMemo(endpointId = null) {
+  if (!endpointId) {
+    efficiencyResponseMemo.clear();
+    return;
+  }
+  const prefix = `${String(endpointId)}::`;
+  for (const key of Array.from(efficiencyResponseMemo.keys())) {
+    if (key.startsWith(prefix)) {
+      efficiencyResponseMemo.delete(key);
+    }
+  }
+}
+
+export function executeEfficiencyAction(data = undefined, opts = {}) {
+  const perfT0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  const epCtx = resolveActionEndpoint(data, opts);
+  if (!epCtx.ok) {
+    return buildEndpointErrorResponse(epCtx);
+  }
+  const endpoint = epCtx.endpoint;
+  const endpointId = endpoint?.id || LOCAL_ENDPOINT_ID;
+  const range = String(data?.range || 'cycle').trim().toLowerCase() || 'cycle';
+  const customStartMs = sanitizePositiveFiniteMs(data?.customStartMs ?? data?.startMs);
+  const customEndMs = sanitizePositiveFiniteMs(data?.customEndMs ?? data?.endMs);
+  const force = data?.force === '1' || data?.force === true;
+
+  const ctx = getLatestEfficiencyContext(endpoint);
+  const cacheStore = getEndpointCacheStore(endpoint);
+  let cacheEntryCount = 0;
+  let cacheTotalSteps = 0;
+  for (const [, entry] of cacheStore.listCachedTrajectoryEntries()) {
+    cacheEntryCount += 1;
+    cacheTotalSteps += Array.isArray(entry?.steps) ? entry.steps.length : 0;
+  }
+  const ledgerSize = getQuotaLedgerSize();
+  const memoKey = [
+    endpointId,
+    ctx.accountScope,
+    range,
+    customStartMs,
+    customEndMs,
+    ctx.usageRevision,
+    cacheEntryCount,
+    cacheTotalSteps,
+    ledgerSize,
+  ].join('::');
+
+  const nowMs = Date.now();
+  if (!force) {
+    const cached = efficiencyResponseMemo.get(memoKey);
+    if (cached && nowMs - cached.ts < EFFICIENCY_MEMO_TTL_MS) {
+      efficiencyResponseMemo.delete(memoKey);
+      efficiencyResponseMemo.set(memoKey, cached);
+      return {
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'Cache-Control': 'no-store' },
+        body: cached.body,
+      };
+    }
+  }
+
+  const payload = buildQuotaEfficiencyPayload({
+    endpoint,
+    accountScope: ctx.accountScope,
+    resolveStepModel: ctx.resolveStepModel,
+    range,
+    customStartMs,
+    customEndMs,
+    cycleStartMs: ctx.cycleStartMs,
+    nowMs,
+    hasDedicatedCarbonPool: ctx.hasDedicatedCarbonPool,
+    hasDedicatedArgonPool: ctx.hasDedicatedArgonPool,
+  });
+  const body = JSON.stringify(payload);
+  if (!efficiencyResponseMemo.has(memoKey) && efficiencyResponseMemo.size >= EFFICIENCY_MEMO_MAX_ENTRIES) {
+    efficiencyResponseMemo.delete(efficiencyResponseMemo.keys().next().value);
+  }
+  efficiencyResponseMemo.set(memoKey, { ts: nowMs, body });
+
+  const perfNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  recordBackendPerfSpan('efficiency.build', Math.max(0, perfNow - perfT0));
+
+  return {
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body,
+  };
+}
+
 export function executeRevealFileAction(data, opts = {}) {
   const result = revealLocalExportFile(data?.filePath, {
     ...(opts?.platform ? { platform: opts.platform } : {}),
@@ -961,6 +1067,9 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       if (isPlainObject(data) && data.__quotaReservationAction === 'log') {
         return executeQuotaReservationLogAction();
       }
+      if (isPlainObject(data) && data.__efficiencyAction === 'get') {
+        return executeEfficiencyAction(data.payload || data, opts);
+      }
       return executeSettingsAction(data);
     case 'accounts_get':
       return executeAccountCredentialAction(undefined, opts);
@@ -988,6 +1097,8 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       return executeRevealFileAction(data, opts);
     case 'quota_reservation_log':
       return executeQuotaReservationLogAction();
+    case 'efficiency':
+      return executeEfficiencyAction(data, opts);
     case 'prism_home_snapshot':
       return executePrismHomeSnapshotAction(data, opts);
     case 'prism_settings_sync':

@@ -12,7 +12,9 @@ import {
   MEASUREMENT_VERSION,
   accumulateSpeed,
   createSpeedAccumulator,
+  extractThinkingLevelFromLabel,
   finishSpeed,
+  inferThinkingLevelFromTokens,
   parseIsoMs,
 } from '../trajectory-metrics.mjs';
 import { roundMetric } from './config.mjs';
@@ -801,8 +803,11 @@ function buildQuotaPoolCycleMap(quotaPoolsMap, nowMs) {
         bWk: createUsageBucket(),
         modelCosts5h: new Map(),
         modelCostsWk: new Map(),
+        variantCosts5h: new Map(),
+        variantCostsWk: new Map(),
         lastActivityMs: 0,
         recent10mSessions: new Map(),
+        recent10mModes: new Set(),
       });
     }
   }
@@ -1583,8 +1588,28 @@ export function aggregateMultiWindowUsage({
           sessStat.costUsd += stepUsage.resolvedCost;
           sessStat.calls += 1;
           if (qMs > sessStat.lastActivityMs) sessStat.lastActivityMs = qMs;
+          const stepMode = entry.isSwarm || entry.swarmRole
+            ? 'swarm'
+            : entry.isSubagent
+              ? 'subagent'
+              : st.orchestratorRole || st.orchestratorMeta
+                ? 'orchestrator'
+                : 'single';
+          poolBucketEntry.recent10mModes.add(stepMode);
         }
         const quotaModelKey = mInfo.baseLabel || mInfo.label || '';
+        const stepThinkingLevel =
+          st.thinkingLevel ||
+          extractThinkingLevelFromLabel(
+            st.modelDisplayName,
+            mInfo.label,
+            st.responseModel,
+            st.modelKey
+          ) ||
+          inferThinkingLevelFromTokens(thinkTok, respTok);
+        const quotaVariantKey = quotaModelKey
+          ? `${quotaModelKey}::${stepThinkingLevel}`
+          : '';
         if (qMs >= poolBucketEntry.start5hMs) {
           accumulateStepIntoBucket(poolBucketEntry.b5h, stepUsage, cascadeId);
           if (quotaModelKey && stepUsage.resolvedCost > 0) {
@@ -1592,6 +1617,12 @@ export function aggregateMultiWindowUsage({
               quotaModelKey,
               (poolBucketEntry.modelCosts5h.get(quotaModelKey) || 0) + stepUsage.resolvedCost
             );
+            if (quotaVariantKey) {
+              poolBucketEntry.variantCosts5h.set(
+                quotaVariantKey,
+                (poolBucketEntry.variantCosts5h.get(quotaVariantKey) || 0) + stepUsage.resolvedCost
+              );
+            }
           }
         }
         if (qMs >= poolBucketEntry.startWkMs) {
@@ -1601,6 +1632,12 @@ export function aggregateMultiWindowUsage({
               quotaModelKey,
               (poolBucketEntry.modelCostsWk.get(quotaModelKey) || 0) + stepUsage.resolvedCost
             );
+            if (quotaVariantKey) {
+              poolBucketEntry.variantCostsWk.set(
+                quotaVariantKey,
+                (poolBucketEntry.variantCostsWk.get(quotaVariantKey) || 0) + stepUsage.resolvedCost
+              );
+            }
           }
         }
       }
@@ -1825,10 +1862,14 @@ export function aggregateMultiWindowUsage({
       exactCostWeeklyUsd: +entry.bWk.costUsd.toFixed(6),
       modelCosts5h: serializeModelCosts(entry.modelCosts5h),
       modelCostsWeekly: serializeModelCosts(entry.modelCostsWk),
+      variantCosts5h: serializeModelCosts(entry.variantCosts5h),
+      variantCostsWeekly: serializeModelCosts(entry.variantCostsWk),
       recent10m: {
         lastActivityMs: entry.lastActivityMs,
         activeSessionCount: entry.recent10mSessions.size,
         costUsd: +recent10mCostUsd.toFixed(4),
+        modes: Array.from(entry.recent10mModes),
+        cascadeIds: Array.from(entry.recent10mSessions.keys()).filter(Boolean),
       },
     });
     rawPoolsWeeklyCalls += entry.bWk.calls;

@@ -50,17 +50,25 @@ import { i18nStore, isEnglishLocale, t } from '../i18n/index.js';
 import { createSvgIcon } from '../icons/SvgIcon.js';
 import { ActionMenu } from '../components/ui/ActionMenu.js';
 import {
+  fetchEfficiency,
   getDefaultCtxInspectorAgentId,
   prefetchConsumptionPresets,
   selectConsumptionTimeRange,
   selectConversation,
   telemetryStore,
 } from '../store/telemetryStore.js';
-import { getVisibleMonitorView, uiStore } from '../store/uiStore.js';
+import {
+  getVisibleMonitorView,
+  setConsumptionTrendMode,
+  setEfficiencyLens,
+  setStrategyGroupBy,
+  uiStore,
+} from '../store/uiStore.js';
 import {
   createTrendAreaChart,
   HEATMAP_DAYS_THRESHOLD,
 } from '../components/charts/TrendAreaChart.js';
+import { createEfficiencyLineChart } from '../components/charts/EfficiencyLineChart.js';
 import { CustomDateTimePicker } from '../components/ui/CustomDateTimePicker.js';
 import { CustomScrollbar } from '../components/ui/CustomScrollbar.js';
 import { createFourSegmentBar } from '../components/ui/FourSegmentBar.js';
@@ -95,6 +103,103 @@ function ceilToEndOfMinuteMs(ms) {
   const d = new Date(n);
   d.setSeconds(59, 999);
   return d.getTime();
+}
+
+const EFF_COHORT_KEY_BY_GROUP = {
+  model: 'byModel',
+  thinking: 'byThinking',
+  mode: 'byMode',
+  hygiene: 'byHygiene',
+  combo: 'byCombo',
+};
+
+function getTrendModeOptions() {
+  return [
+    { value: 'usage', label: t('eff.trendModeUsage') },
+    { value: 'efficiency', label: t('eff.trendModeEfficiency') },
+  ];
+}
+
+function getEfficiencyLensOptions() {
+  return [
+    { value: 'score', label: t('eff.lensScore') },
+    { value: 'yield', label: t('eff.lensYield') },
+    { value: 'waste', label: t('eff.lensWaste') },
+  ];
+}
+
+function getStrategyGroupOptions() {
+  return [
+    { value: 'model', label: t('eff.groupModel') },
+    { value: 'thinking', label: t('eff.groupThinking') },
+    { value: 'mode', label: t('eff.groupMode') },
+    { value: 'hygiene', label: t('eff.groupHygiene') },
+    { value: 'combo', label: t('eff.groupCombo') },
+  ];
+}
+
+function resolveQuotaBasisLabel(basis) {
+  switch (basis) {
+    case '5h_observed':
+      return t('eff.basis5hObserved');
+    case '5h_mixed':
+      return t('eff.basis5hMixed');
+    case '5h_calibrated':
+      return t('eff.basis5hCalibrated');
+    case 'weekly_observed':
+      return t('eff.basisWeeklyObserved');
+    case 'weekly_calibrated':
+      return t('eff.basisWeeklyCalibrated');
+    case 'api_usd_est':
+      return t('eff.basisApiUsdEst');
+    default:
+      return '';
+  }
+}
+
+function resolveEfficiencyWasteCauseLabel(causeKey) {
+  const map = {
+    cache_break_idle_ttl: 'eff.wasteCauseIdleTtl',
+    cache_break_model_switch: 'eff.wasteCauseModelSwitch',
+    cache_break_post_compaction: 'eff.wasteCausePostCompaction',
+    cache_break_context_churn: 'eff.wasteCauseContextChurn',
+    compaction: 'eff.wasteCauseCompaction',
+    deep_context: 'eff.wasteCauseDeepContext',
+    static_overhead: 'eff.wasteCauseStaticOverhead',
+    canceled_turn: 'eff.wasteCauseCanceled',
+    step_error: 'eff.wasteCauseStepError',
+    anomaly_retry: 'eff.wasteCauseAnomaly',
+    tool_failed: 'eff.wasteCauseToolFailed',
+  };
+  const key = map[String(causeKey || '')];
+  return key ? t(key) : '';
+}
+
+function resolveEfficiencyScoreTone(score) {
+  if (score === null || score === undefined || !Number.isFinite(Number(score))) return '';
+  const n = Number(score);
+  if (n >= 65) return 'is-good';
+  if (n >= 42) return 'is-mid';
+  return 'is-low';
+}
+
+function formatStrategyPerTurnBurn(row) {
+  if (!row) return '--';
+  const q = Number(row.quotaPct || 0);
+  const cost = Number(row.costUsd || 0);
+  const turns = Math.max(1, Number(row.turns || 0));
+  if (!(q > 0) && !(cost > 0)) return '--';
+  if (row.quotaBasis === 'api_usd_est') {
+    const perTurnUsd = cost / turns;
+    return t('eff.stratPerTurnUsd', {
+      cost: formatUsd(perTurnUsd, { precise: perTurnUsd > 0 && perTurnUsd < 0.1 }),
+    });
+  }
+  const perTurnPct = Number(row.pct5hPerTurn || 0);
+  const pctStr = perTurnPct > 0 && perTurnPct < 0.1 ? perTurnPct.toFixed(2) : perTurnPct.toFixed(1);
+  return row.isWeeklyOnlyPool
+    ? t('eff.stratPerTurnWeekly', { pct: pctStr })
+    : t('eff.stratPerTurn5h', { pct: pctStr });
 }
 
 export const ConsumptionView = defineComponent({
@@ -367,14 +472,48 @@ export const ConsumptionView = defineComponent({
       });
     }
 
-    // --- Section 2: 历史趋势 (交互式 SVG 平滑曲线图 + 悬停精确日期/小时浮层 + 点击时段下钻) ---
-    const trendTitleSpan = h('span', { text: t('cons.trendTitle') });
+    // --- Section 2: 历史趋势 (交互式 SVG 平滑曲线图 / 配额效率单线图 + 点击时段下钻) ---
+    const initialUiState = uiStore.getState();
+    const initialIsEffMode = initialUiState.consumptionTrendMode === 'efficiency';
+
+    const trendTitleSpan = h('span', {
+      text: initialIsEffMode ? t('eff.trendTitle') : t('cons.trendTitle'),
+    });
     const trendRangeBadge = h('span', { className: 'cons-badge', text: t('cons.allTime') });
     const trendGranularityHint = h('span', {
       className: 'text-muted text-mono',
       style: 'font-size: var(--fs-sm);',
+      hidden: initialIsEffMode,
       text: t('cons.trendPointsHintHourly', { points: 0 }),
     });
+    const trendModeSwitch = SegmentedControl({
+      ariaLabel: t('eff.trendModeAria'),
+      modelValue: initialUiState.consumptionTrendMode,
+      options: getTrendModeOptions(),
+      onUpdateModelValue: (nextMode) => {
+        if (nextMode !== 'usage' && nextMode !== 'efficiency') return;
+        setConsumptionTrendMode(nextMode);
+      },
+    });
+    const effLensSwitch = SegmentedControl({
+      ariaLabel: t('eff.lensAria'),
+      modelValue: initialUiState.efficiencyLens,
+      options: getEfficiencyLensOptions(),
+      onUpdateModelValue: (nextLens) => {
+        if (!['score', 'yield', 'waste'].includes(nextLens)) return;
+        setEfficiencyLens(nextLens);
+      },
+    });
+    const effBasisPill = h('span', {
+      className: 'eff-basis-pill text-mono',
+      hidden: true,
+      text: '',
+    });
+    const effControlsBar = h('div', { className: 'eff-controls-bar', hidden: !initialIsEffMode }, [
+      effLensSwitch.el,
+      effBasisPill,
+    ]);
+
     const trendChart = createTrendAreaChart({
       onSelectSlot: (slot) => {
         if (slot && Number(slot.startMs) > 0 && Number(slot.endMs) > Number(slot.startMs)) {
@@ -382,30 +521,89 @@ export const ConsumptionView = defineComponent({
         }
       },
     });
+    patchAttr(trendChart.el, 'hidden', initialIsEffMode);
+
+    const efficiencyChart = createEfficiencyLineChart({
+      onSelectSlot: (slot) => {
+        if (slot && Number(slot.startMs) > 0 && Number(slot.endMs) > Number(slot.startMs)) {
+          drillDownToTimeRange(slot.startMs, slot.endMs);
+        }
+      },
+    });
+    patchAttr(efficiencyChart.el, 'hidden', !initialIsEffMode);
+
+    // 5h 消耗与浪费构成 4 段紧凑进度条（仅在 Efficiency 模式下显示）
+    const effWasteSegProd = h('div', { className: 'eff-waste-seg is-prod' });
+    const effWasteSegCache = h('div', { className: 'eff-waste-seg is-cache' });
+    const effWasteSegContext = h('div', { className: 'eff-waste-seg is-context' });
+    const effWasteSegAbort = h('div', { className: 'eff-waste-seg is-abort' });
+    const effWasteTrack = h('div', { className: 'eff-waste-track' }, [
+      effWasteSegProd,
+      effWasteSegCache,
+      effWasteSegContext,
+      effWasteSegAbort,
+    ]);
+    const effWasteLegProdText = h('span', { className: 'text-mono' });
+    const effWasteLegCacheText = h('span', { className: 'text-mono' });
+    const effWasteLegContextText = h('span', { className: 'text-mono' });
+    const effWasteLegAbortText = h('span', { className: 'text-mono' });
+    const effWasteLegProd = h('span', { className: 'eff-waste-leg-item' }, [
+      h('span', { className: 'dot-swatch eff-dot-prod' }),
+      effWasteLegProdText,
+    ]);
+    const effWasteLegCache = h('span', { className: 'eff-waste-leg-item' }, [
+      h('span', { className: 'dot-swatch eff-dot-cache' }),
+      effWasteLegCacheText,
+    ]);
+    const effWasteLegContext = h('span', { className: 'eff-waste-leg-item' }, [
+      h('span', { className: 'dot-swatch eff-dot-context' }),
+      effWasteLegContextText,
+    ]);
+    const effWasteLegAbort = h('span', { className: 'eff-waste-leg-item' }, [
+      h('span', { className: 'dot-swatch eff-dot-abort' }),
+      effWasteLegAbortText,
+    ]);
+    const effWasteBarWrap = h('div', { className: 'eff-waste-bar', hidden: true }, [
+      effWasteTrack,
+      h('div', { className: 'eff-waste-legend' }, [
+        effWasteLegProd,
+        effWasteLegCache,
+        effWasteLegContext,
+        effWasteLegAbort,
+      ]),
+    ]);
 
     const trendPanel = h('section', { className: 'panel' }, [
-      h('div', { className: 'panel-header' }, [
+      h('div', { className: 'panel-header eff-trend-header' }, [
         h('span', { className: 'panel-title' }, [
           trendTitleSpan,
           trendRangeBadge,
         ]),
-        trendGranularityHint,
+        h('div', { className: 'eff-trend-head-right' }, [
+          trendGranularityHint,
+          trendModeSwitch.el,
+        ]),
       ]),
+      effControlsBar,
       trendChart.el,
+      efficiencyChart.el,
+      effWasteBarWrap,
     ]);
 
-    // --- Section 3: 统一排行卡片（分段切换「模型排行 | 项目排行 | 会话排行」，右侧联动对应排序切换） ---
+    // --- Section 3: 统一排行卡片（分段切换「模型 | 项目 | 会话 | 策略」，右侧联动对应排序/分组切换） ---
     let activeRankingTab = 'models';
     let modelsSortBy = 'tokens';
     let topConvsSortBy = 'cost';
     let lastModelsCount = 0;
     let lastWorkspacesCount = 0;
     let lastConvsCount = 0;
+    let lastStrategiesCount = 0;
 
     function getRankingTabOptions(
       modelsCount = lastModelsCount,
       convsCount = lastConvsCount,
-      workspacesCount = lastWorkspacesCount
+      workspacesCount = lastWorkspacesCount,
+      strategiesCount = lastStrategiesCount
     ) {
       const opts = [
         {
@@ -429,6 +627,13 @@ export const ConsumptionView = defineComponent({
             ? t('cons.rankTabSessionsCount', { count: convsCount })
             : t('cons.rankTabSessions'),
       });
+      opts.push({
+        value: 'strategies',
+        label:
+          strategiesCount > 0
+            ? t('cons.rankTabStrategiesCount', { count: strategiesCount })
+            : t('cons.rankTabStrategies'),
+      });
       return opts;
     }
 
@@ -451,13 +656,25 @@ export const ConsumptionView = defineComponent({
     const rankingTabSwitch = SegmentedControl({
       ariaLabel: t('cons.rankTabAria'),
       modelValue: activeRankingTab,
-      options: getRankingTabOptions(0, 0, 0),
+      options: getRankingTabOptions(0, 0, 0, 0),
       onUpdateModelValue: (nextTab) => {
-        if (nextTab !== 'models' && nextTab !== 'sessions' && nextTab !== 'workspaces') return;
+        if (
+          nextTab !== 'models' &&
+          nextTab !== 'sessions' &&
+          nextTab !== 'workspaces' &&
+          nextTab !== 'strategies'
+        ) {
+          return;
+        }
         activeRankingTab = nextTab;
         rankingTabSwitch.setValue(nextTab);
         if (latestSlice) {
           renderConsumptionData(latestSlice);
+        } else {
+          renderEfficiencyUi();
+        }
+        if (nextTab === 'strategies') {
+          maybeFetchEfficiency();
         }
       },
     });
@@ -491,17 +708,35 @@ export const ConsumptionView = defineComponent({
     });
     patchAttr(topConvsSortSwitch.el, 'hidden', true);
 
+    const strategyGroupSwitch = SegmentedControl({
+      ariaLabel: t('eff.strategyGroupAria'),
+      modelValue: initialUiState.strategyGroupBy,
+      options: getStrategyGroupOptions(),
+      onUpdateModelValue: (nextGroup) => {
+        if (!EFF_COHORT_KEY_BY_GROUP[nextGroup]) return;
+        setStrategyGroupBy(nextGroup);
+      },
+    });
+    patchAttr(strategyGroupSwitch.el, 'hidden', true);
+
     const rankingSortWrap = h('div', { className: 'cons-ranking-sort-wrap' }, [
       modelsSortSwitch.el,
       topConvsSortSwitch.el,
+      strategyGroupSwitch.el,
     ]);
     const modelsListEl = h('div', { className: 'cons-item-list' });
     const topConvsListEl = h('div', { className: 'cons-item-list', hidden: true });
     const workspacesListEl = h('div', { className: 'cons-item-list', hidden: true });
+    const strategiesListEl = h('div', { className: 'cons-item-list eff-strat-list', hidden: true });
     const topConvsEmptyEl = h('div', {
       className: 'cons-ranking-empty text-muted',
       hidden: true,
       text: t('cons.topConvsEmpty'),
+    });
+    const strategiesEmptyEl = h('div', {
+      className: 'cons-ranking-empty text-muted',
+      hidden: true,
+      text: t('eff.strategiesEmpty'),
     });
     const rankingPanel = h('section', { className: 'panel cons-ranking-panel' }, [
       h('div', { className: 'panel-header cons-ranking-head' }, [
@@ -511,7 +746,9 @@ export const ConsumptionView = defineComponent({
       modelsListEl,
       topConvsListEl,
       workspacesListEl,
+      strategiesListEl,
       topConvsEmptyEl,
+      strategiesEmptyEl,
     ]);
 
     // --- Section 4: 客户端来源列表 ---
@@ -1978,7 +2215,7 @@ export const ConsumptionView = defineComponent({
       });
       trendChart.update(enrichedTrendSeries);
 
-      // 3. 同步统一排行卡片（分段切换「模型排行 | 项目排行 | 会话排行」及对应排序控制）
+      // 3. 同步统一排行卡片（分段切换「模型 | 项目 | 会话 | 策略」及对应排序/分组控制）
       const sortedTopConvs = [...topConvsWithModels].sort((a, b) =>
         topConvsSortBy === 'tokens'
           ? (b.totalTokens || 0) - (a.totalTokens || 0) || (b.costUsd || 0) - (a.costUsd || 0)
@@ -2001,20 +2238,24 @@ export const ConsumptionView = defineComponent({
         options: getRankingTabOptions(
           models.length,
           sortedTopConvs.length,
-          sortedTopWorkspaces.length
+          sortedTopWorkspaces.length,
+          lastStrategiesCount
         ),
       });
+      const showStrategiesTab = activeRankingTab === 'strategies';
       const showSessionsTab = activeRankingTab === 'sessions';
       const showWorkspacesTab = activeRankingTab === 'workspaces' && sortedTopWorkspaces.length > 0;
-      const showModelsTab = !showSessionsTab && !showWorkspacesTab;
+      const showModelsTab = !showSessionsTab && !showWorkspacesTab && !showStrategiesTab;
       patchAttr(modelsSortSwitch.el, 'hidden', !showModelsTab);
       patchAttr(
         topConvsSortSwitch.el,
         'hidden',
         showModelsTab ||
+          showStrategiesTab ||
           (showSessionsTab && sortedTopConvs.length === 0) ||
           (showWorkspacesTab && sortedTopWorkspaces.length === 0)
       );
+      patchAttr(strategyGroupSwitch.el, 'hidden', !showStrategiesTab);
       patchAttr(modelsListEl, 'hidden', !showModelsTab);
       patchAttr(topConvsListEl, 'hidden', !showSessionsTab || sortedTopConvs.length === 0);
       patchAttr(workspacesListEl, 'hidden', !showWorkspacesTab);
@@ -2191,7 +2432,233 @@ export const ConsumptionView = defineComponent({
         hideBreakdownPopover();
       }
 
+      renderEfficiencyUi();
       viewScrollbar.refresh();
+    }
+
+    /**
+     * 创建策略对比单行 DOM（策略名称 + 低样本徽章 + 0-100 效率分徽章 + 单轮 5h 消耗 + 紧凑分值条 + 脚标明细）。
+     */
+    function createStrategyCohortRow() {
+      const labelEl = h('span', { className: 'cons-row-title-text' });
+      const lowSampleEl = h('span', {
+        className: 'eff-low-sample-badge text-mono',
+        hidden: true,
+        text: t('eff.lowSample'),
+      });
+      const titleEl = h('strong', { className: 'cons-row-title' }, [labelEl, lowSampleEl]);
+      const scorePillEl = h('span', { className: 'eff-score-pill text-mono', text: '--' });
+      const burnEl = h('span', { className: 'eff-strat-burn text-mono', text: '--' });
+      const fillEl = h('div', { className: 'progress-seg eff-strat-fill' });
+      const barEl = h('div', { className: 'progress-track cons-seg-bar eff-strat-bar' }, [fillEl]);
+      const metaEl = h('span', { className: 'eff-strat-meta text-mono' });
+      const wasteEl = h('span', { className: 'eff-strat-waste text-mono', hidden: true });
+      const footEl = h('div', { className: 'cons-item-foot eff-strat-foot' }, [metaEl, wasteEl]);
+
+      const rowEl = h('div', { className: 'cons-item-row eff-strat-row' }, [
+        h('div', { className: 'panel-header' }, [
+          titleEl,
+          h('span', { className: 'cons-row-metrics' }, [scorePillEl, burnEl]),
+        ]),
+        barEl,
+        footEl,
+      ]);
+
+      return {
+        el: rowEl,
+        refs: {
+          labelEl,
+          lowSampleEl,
+          scorePillEl,
+          burnEl,
+          fillEl,
+          metaEl,
+          wasteEl,
+        },
+      };
+    }
+
+    function updateStrategyCohortRow(refs, row) {
+      patchText(refs.labelEl, row.label || row.key || '--');
+      patchAttr(refs.labelEl, 'title', row.label || row.key || '');
+      patchAttr(refs.lowSampleEl, 'hidden', !row.lowSample);
+      patchText(refs.lowSampleEl, t('eff.lowSample'));
+
+      const scoreNum =
+        row.score !== null && row.score !== undefined && Number.isFinite(Number(row.score))
+          ? Math.max(0, Math.min(100, Math.round(Number(row.score))))
+          : null;
+      const tone = resolveEfficiencyScoreTone(scoreNum);
+      patchText(refs.scorePillEl, scoreNum !== null ? String(scoreNum) : '--');
+      patchClasses(refs.scorePillEl, {
+        'is-good': tone === 'is-good',
+        'is-mid': tone === 'is-mid',
+        'is-low': tone === 'is-low',
+      });
+      patchText(refs.burnEl, formatStrategyPerTurnBurn(row));
+
+      patchStyleVar(refs.fillEl, '--seg-w', `${scoreNum ?? 0}%`);
+      patchClasses(refs.fillEl, {
+        'is-good': tone === 'is-good',
+        'is-mid': tone === 'is-mid',
+        'is-low': tone === 'is-low',
+      });
+
+      const turns = Number(row.turns || 0);
+      const cache = Number(row.cacheHitPct ?? 0);
+      const err = Number(row.abortErrorPct ?? 0);
+      const avgCtx = Number(row.avgContextTokens || 0);
+      patchText(
+        refs.metaEl,
+        avgCtx > 0
+          ? t('eff.stratFootMeta', {
+              turns,
+              cache,
+              ctx: formatTokensPrecise(avgCtx),
+              err,
+            })
+          : t('eff.stratFootMetaNoCtx', { turns, cache, err })
+      );
+
+      const causeLabel = row.topWasteCause?.key
+        ? resolveEfficiencyWasteCauseLabel(row.topWasteCause.key)
+        : '';
+      if (causeLabel && Number(row.topWasteCause?.pct || 0) > 0) {
+        patchAttr(refs.wasteEl, 'hidden', false);
+        patchText(refs.wasteEl, `${causeLabel} ${row.topWasteCause.pct}%`);
+      } else {
+        patchAttr(refs.wasteEl, 'hidden', true);
+      }
+    }
+
+    function isEfficiencyUiActive() {
+      return (
+        uiStore.getState().consumptionTrendMode === 'efficiency' ||
+        activeRankingTab === 'strategies'
+      );
+    }
+
+    function maybeFetchEfficiency({ force = false } = {}) {
+      if (getVisibleMonitorView() !== 'consumption') return;
+      if (!isEfficiencyUiActive()) return;
+      void fetchEfficiency({ force });
+    }
+
+    function renderEfficiencyUi() {
+      const uiState = uiStore.getState();
+      const telState = telemetryStore.getState();
+      const isEffMode = uiState.consumptionTrendMode === 'efficiency';
+      const lens = uiState.efficiencyLens || 'score';
+      const groupBy = uiState.strategyGroupBy || 'model';
+      const loading = Boolean(telState.efficiencyLoading);
+
+      // 若正在切换至新时间范围，避免用旧范围数据闪屏
+      const rawData = telState.efficiencyData || null;
+      const isMatchingRange =
+        rawData &&
+        (!loading ||
+          (rawData.range === telState.selectedTimeRange &&
+            (telState.selectedTimeRange !== 'custom' ||
+              (Math.abs(Number(rawData.startMs || 0) - Number(telState.customStartMs || 0)) <= 60_000 &&
+                Math.abs(Number(rawData.endMs || 0) - Number(telState.customEndMs || 0)) <= 60_000))));
+      const effData = isMatchingRange ? rawData : null;
+      const summary = effData?.summary || null;
+      const trend = Array.isArray(effData?.trend) ? effData.trend : [];
+
+      trendModeSwitch.setValue(isEffMode ? 'efficiency' : 'usage');
+      effLensSwitch.setValue(lens);
+      strategyGroupSwitch.setValue(groupBy);
+
+      // 1. 趋势卡片：切换 Usage 面积图 vs Efficiency 单线图
+      patchText(trendTitleSpan, isEffMode ? t('eff.trendTitle') : t('cons.trendTitle'));
+      patchAttr(trendGranularityHint, 'hidden', isEffMode);
+      patchAttr(trendChart.el, 'hidden', isEffMode);
+      patchAttr(effControlsBar, 'hidden', !isEffMode);
+      patchAttr(efficiencyChart.el, 'hidden', !isEffMode);
+
+      if (isEffMode) {
+        efficiencyChart.update({
+          trend,
+          summary,
+          lens,
+          loading,
+          error: telState.efficiencyError || '',
+        });
+        const basisText = resolveQuotaBasisLabel(summary?.quotaBasis);
+        patchAttr(effBasisPill, 'hidden', !basisText);
+        if (basisText) {
+          patchText(effBasisPill, basisText);
+          patchClasses(effBasisPill, {
+            'is-observed':
+              summary?.quotaBasis === '5h_observed' || summary?.quotaBasis === '5h_mixed',
+            'is-weekly':
+              summary?.quotaBasis === 'weekly_observed' ||
+              summary?.quotaBasis === 'weekly_calibrated',
+          });
+        }
+
+        const wb = summary?.wasteBreakdown;
+        const hasWasteBar = Boolean(summary && Number(summary.calls || 0) > 0 && wb);
+        patchAttr(effWasteBarWrap, 'hidden', !hasWasteBar);
+        if (hasWasteBar) {
+          const prodPct = Math.max(0, Math.min(100, Number(wb.productivePct || 0)));
+          const cachePct = Math.max(0, Math.min(100, Number(wb.cachePct || 0)));
+          const ctxPct = Math.max(0, Math.min(100, Number(wb.contextPct || 0)));
+          const abortPct = Math.max(0, Math.min(100, Number(wb.abortErrPct || 0)));
+          patchStyleVar(effWasteSegProd, '--seg-w', `${prodPct}%`);
+          patchStyleVar(effWasteSegCache, '--seg-w', `${cachePct}%`);
+          patchStyleVar(effWasteSegContext, '--seg-w', `${ctxPct}%`);
+          patchStyleVar(effWasteSegAbort, '--seg-w', `${abortPct}%`);
+          patchText(effWasteLegProdText, t('eff.wasteBarProd', { pct: prodPct }));
+          patchText(effWasteLegCacheText, t('eff.wasteBarCache', { pct: cachePct }));
+          patchText(effWasteLegContextText, t('eff.wasteBarContext', { pct: ctxPct }));
+          patchText(effWasteLegAbortText, t('eff.wasteBarAbort', { pct: abortPct }));
+          patchAttr(effWasteLegCache, 'hidden', cachePct <= 0);
+          patchAttr(effWasteLegContext, 'hidden', ctxPct <= 0);
+          patchAttr(effWasteLegAbort, 'hidden', abortPct <= 0);
+        }
+      } else {
+        patchAttr(effWasteBarWrap, 'hidden', true);
+      }
+
+      // 2. 排行卡片：Strategies 第 4 子页
+      const cohortKey = EFF_COHORT_KEY_BY_GROUP[groupBy] || 'byModel';
+      const cohortRows = Array.isArray(effData?.cohorts?.[cohortKey])
+        ? effData.cohorts[cohortKey]
+        : [];
+      const nextStratCount = cohortRows.length;
+      if (nextStratCount !== lastStrategiesCount) {
+        lastStrategiesCount = nextStratCount;
+        rankingTabSwitch.setProps({
+          ariaLabel: t('cons.rankTabAria'),
+          modelValue: activeRankingTab,
+          options: getRankingTabOptions(
+            lastModelsCount,
+            lastConvsCount,
+            lastWorkspacesCount,
+            lastStrategiesCount
+          ),
+        });
+      }
+
+      const showStrategiesTab = activeRankingTab === 'strategies';
+      patchAttr(strategyGroupSwitch.el, 'hidden', !showStrategiesTab);
+      patchAttr(strategiesListEl, 'hidden', !showStrategiesTab || cohortRows.length === 0);
+      patchAttr(strategiesEmptyEl, 'hidden', !showStrategiesTab || cohortRows.length > 0);
+      if (showStrategiesTab) {
+        patchText(
+          strategiesEmptyEl,
+          loading ? t('eff.loading') : t('eff.strategiesEmpty')
+        );
+        const localeSig = i18nStore.getState().locale;
+        patchKeyedList(strategiesListEl, cohortRows, {
+          keyFn: (row) => `${cohortKey}:${row.key}`,
+          sigFn: (row) =>
+            `${localeSig}:${cohortKey}:${row.key}:${row.label}:${row.score ?? ''}:${row.turns}:${row.pct5hPerTurn}:${row.quotaPct}:${row.quotaBasis}:${row.isWeeklyOnlyPool ? 1 : 0}:${row.cacheHitPct}:${row.avgContextTokens}:${row.abortErrorPct}:${row.lowSample ? 1 : 0}:${row.topWasteCause?.key || ''}:${row.topWasteCause?.pct || 0}`,
+          createRow: createStrategyCohortRow,
+          updateRow: updateStrategyCohortRow,
+        });
+      }
     }
 
     const unsub = telemetryStore.subscribe(
@@ -2226,6 +2693,51 @@ export const ConsumptionView = defineComponent({
       }
     );
 
+    const unsubEffUi = uiStore.subscribe(
+      (st) => ({
+        trendMode: st.consumptionTrendMode,
+        lens: st.efficiencyLens,
+        groupBy: st.strategyGroupBy,
+      }),
+      () => {
+        if (getVisibleMonitorView() !== 'consumption') return;
+        renderEfficiencyUi();
+        maybeFetchEfficiency();
+        viewScrollbar.refresh();
+      },
+      { immediate: false }
+    );
+
+    const unsubEffData = telemetryStore.subscribe(
+      (st) => ({
+        data: st.efficiencyData,
+        loading: st.efficiencyLoading,
+        error: st.efficiencyError || '',
+        rangeKey: st.efficiencyRangeKey,
+        range: st.selectedTimeRange,
+        customStartMs: st.customStartMs,
+        customEndMs: st.customEndMs,
+        usageRev: String(st.telemetry?.usageRevision ?? st.telemetry?.consumption?.revision ?? ''),
+      }),
+      (next, prev) => {
+        if (getVisibleMonitorView() !== 'consumption') return;
+        const rangeOrRevChanged =
+          Boolean(prev) &&
+          (next.range !== prev.range ||
+            next.customStartMs !== prev.customStartMs ||
+            next.customEndMs !== prev.customEndMs ||
+            next.usageRev !== prev.usageRev);
+        if (rangeOrRevChanged) {
+          maybeFetchEfficiency();
+        }
+        if (isEfficiencyUiActive()) {
+          renderEfficiencyUi();
+          viewScrollbar.refresh();
+        }
+      },
+      { immediate: false }
+    );
+
     const unsubView = uiStore.subscribe(
       getVisibleMonitorView,
       (activeView) => {
@@ -2240,6 +2752,8 @@ export const ConsumptionView = defineComponent({
             renderConsumptionData(latestSlice);
           }
         }
+        renderEfficiencyUi();
+        maybeFetchEfficiency();
         if (!prefetchedOnCurrentVisit && Number(latestSlice?.consumption?.revision || 0) > 0) {
           prefetchedOnCurrentVisit = true;
           void prefetchConsumptionPresets();
@@ -2265,7 +2779,24 @@ export const ConsumptionView = defineComponent({
         xlsx: { label: t('cons.exportXlsx'), title: t('cons.exportXlsxTip') },
         md: { label: t('cons.exportMd'), title: t('cons.exportMdTip') },
       });
-      patchText(trendTitleSpan, t('cons.trendTitle'));
+      trendModeSwitch.setProps({
+        ariaLabel: t('eff.trendModeAria'),
+        options: getTrendModeOptions(),
+      });
+      effLensSwitch.setProps({
+        ariaLabel: t('eff.lensAria'),
+        options: getEfficiencyLensOptions(),
+      });
+      strategyGroupSwitch.setProps({
+        ariaLabel: t('eff.strategyGroupAria'),
+        options: getStrategyGroupOptions(),
+      });
+      patchText(
+        trendTitleSpan,
+        uiStore.getState().consumptionTrendMode === 'efficiency'
+          ? t('eff.trendTitle')
+          : t('cons.trendTitle')
+      );
       rankingTabSwitch.setProps({
         ariaLabel: t('cons.rankTabAria'),
         modelValue: activeRankingTab,
@@ -2280,6 +2811,7 @@ export const ConsumptionView = defineComponent({
         options: getTopConvsSortOptions(),
       });
       patchText(topConvsEmptyEl, t('cons.topConvsEmpty'));
+      patchText(strategiesEmptyEl, t('eff.strategiesEmpty'));
       patchText(sourcesTitleSpan, t('cons.clientSources'));
       patchText(sourcesHoverHint, t('cons.hoverModelsHint'));
       patchText(monthlyTitleSpan, t('cons.monthlyTitle'));
@@ -2287,6 +2819,7 @@ export const ConsumptionView = defineComponent({
       for (let i = 0; i < 12; i++) {
         patchText(monthlyCols[i].monthLabel, t('cons.monthLabel', { m: i + 1 }));
       }
+      renderEfficiencyUi();
     }
 
     const unsubI18n = i18nStore.subscribe(
@@ -2305,10 +2838,16 @@ export const ConsumptionView = defineComponent({
     onCleanup(() => {
       hideBreakdownPopover();
       unsub();
+      unsubEffUi();
+      unsubEffData();
       unsubView();
       unsubI18n();
       consExportMenu.destroy();
       trendChart.destroy?.();
+      efficiencyChart.destroy?.();
+      trendModeSwitch.destroy();
+      effLensSwitch.destroy();
+      strategyGroupSwitch.destroy();
       rankingTabSwitch.destroy();
       modelsSortSwitch.destroy();
       topConvsSortSwitch.destroy();

@@ -14,6 +14,30 @@ export function getViewTabs() {
   ];
 }
 
+function readLocalUiPref(key, allowed, fallback) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    return allowed.includes(raw) ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalUiPref(key, value) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, String(value));
+    }
+  } catch {
+    // 忽略沙盒或无痕模式下的 localStorage 写入失败
+  }
+}
+
+const VALID_TREND_MODES = ['usage', 'efficiency'];
+const VALID_EFF_LENSES = ['score', 'yield', 'waste'];
+const VALID_STRATEGY_GROUPS = ['model', 'thinking', 'mode', 'hygiene', 'combo'];
+
 export const uiStore = createReactiveStore({
   activeView: 'overview',
   monitorVisible: true,
@@ -22,8 +46,29 @@ export const uiStore = createReactiveStore({
   settingsStructureTab: 'mount', // 'mount' | 'hover' | 'overview' | 'steps'
   selectedAgentScope: 'all', // 'all' | 'main' | <subagent cascadeId>
   ctxInspectorAgentId: 'main', // 'main' | 'auto' | <subagent cascadeId>
+  consumptionTrendMode: readLocalUiPref('ag_um_trend_mode', VALID_TREND_MODES, 'usage'),
+  efficiencyLens: readLocalUiPref('ag_um_eff_lens', VALID_EFF_LENSES, 'score'),
+  strategyGroupBy: readLocalUiPref('ag_um_strategy_group', VALID_STRATEGY_GROUPS, 'model'),
   toast: null, // { id, message, detail, actionLabel, onAction, tone, durationMs }
 });
+
+export function setConsumptionTrendMode(mode) {
+  const next = VALID_TREND_MODES.includes(mode) ? mode : 'usage';
+  writeLocalUiPref('ag_um_trend_mode', next);
+  uiStore.setState({ consumptionTrendMode: next });
+}
+
+export function setEfficiencyLens(lens) {
+  const next = VALID_EFF_LENSES.includes(lens) ? lens : 'score';
+  writeLocalUiPref('ag_um_eff_lens', next);
+  uiStore.setState({ efficiencyLens: next });
+}
+
+export function setStrategyGroupBy(group) {
+  const next = VALID_STRATEGY_GROUPS.includes(group) ? group : 'model';
+  writeLocalUiPref('ag_um_strategy_group', next);
+  uiStore.setState({ strategyGroupBy: next });
+}
 
 let toastSeq = 0;
 

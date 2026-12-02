@@ -16,6 +16,7 @@ import {
   lsRuntimeEndpoint,
   saveJson,
 } from './config.mjs';
+import { recordQuotaLedgerDelta } from './quota-ledger.mjs';
 
 export const QR_LEASE_TTL_MS = 45 * 60 * 1000;
 export const QR_LEASE_GRACE_MS = 15 * 60 * 1000;
@@ -42,6 +43,7 @@ export const QR_CONSUME_SHORTFALL_RATIO = 0.35;
 export const QR_MODEL_RATE_MIN_UI_SAMPLES = 3;
 export const QR_MODEL_SINGLE_DOMINANCE_RATIO = 0.95;
 const QR_MAX_MODELS_PER_BUCKET = 16;
+const QR_MAX_VARIANTS_PER_BUCKET = 32;
 const QR_MAX_TRACKED_BUCKETS = 128;
 const QR_MAX_ACTIVE_LEASES = 16;
 const QR_MAX_EVENT_LOG = 500;
@@ -266,10 +268,13 @@ function qrSanitizeModelCosts(raw) {
   return out;
 }
 
-function qrSanitizePersistedModelRates(raw, { preserveRate = true } = {}) {
+function qrSanitizePersistedModelRates(
+  raw,
+  { preserveRate = true, maxEntries = QR_MAX_MODELS_PER_BUCKET } = {}
+) {
   const out = {};
   if (!preserveRate || !raw || typeof raw !== 'object') return out;
-  const entries = Object.entries(raw).slice(-QR_MAX_MODELS_PER_BUCKET);
+  const entries = Object.entries(raw).slice(-maxEntries);
   for (const [k, item] of entries) {
     const cleanKey = String(k || '').trim();
     if (!cleanKey || !item || typeof item !== 'object') continue;
@@ -298,11 +303,10 @@ function qrSanitizePersistedModelRates(raw, { preserveRate = true } = {}) {
   return out;
 }
 
-function qrGetOrCreateModelRate(st, modelKey, nowMs) {
-  const map = st.modelRates && typeof st.modelRates === 'object' ? st.modelRates : (st.modelRates = {});
-  if (map[modelKey]) return map[modelKey];
+function qrGetOrCreateRateEntry(map, key, maxEntries, nowMs) {
+  if (map[key]) return map[key];
   const keys = Object.keys(map);
-  if (keys.length >= QR_MAX_MODELS_PER_BUCKET) {
+  if (keys.length >= maxEntries) {
     let oldestKey = keys[0];
     let oldestMs = Number(map[oldestKey]?.lastSeenMs || 0);
     for (let i = 1; i < keys.length; i += 1) {
@@ -322,8 +326,19 @@ function qrGetOrCreateModelRate(st, modelKey, nowMs) {
     rateOutlierBuf: [],
     lastSeenMs: nowMs,
   };
-  map[modelKey] = entry;
+  map[key] = entry;
   return entry;
+}
+
+function qrGetOrCreateModelRate(st, modelKey, nowMs) {
+  const map = st.modelRates && typeof st.modelRates === 'object' ? st.modelRates : (st.modelRates = {});
+  return qrGetOrCreateRateEntry(map, modelKey, QR_MAX_MODELS_PER_BUCKET, nowMs);
+}
+
+function qrGetOrCreateVariantRate(st, variantKey, nowMs) {
+  const map =
+    st.variantRates && typeof st.variantRates === 'object' ? st.variantRates : (st.variantRates = {});
+  return qrGetOrCreateRateEntry(map, variantKey, QR_MAX_VARIANTS_PER_BUCKET, nowMs);
 }
 
 function qrEstimateModelWeightedPct(st, deltaModelCosts, totalDeltaCostUsd, fallbackRate) {
@@ -468,31 +483,46 @@ function qrSanitizePersistedBucket(raw, { preserveRate = true } = {}) {
     lastOfficialUsedPct: lastOfficial,
     lastCycleCostUsd: Math.max(0, Number(raw.lastCycleCostUsd) || 0),
     lastModelCostsUsd: qrSanitizeModelCosts(raw.lastModelCostsUsd),
+    lastVariantCostsUsd: qrSanitizeModelCosts(raw.lastVariantCostsUsd),
     lastUnpricedCalls: Math.max(0, Number(raw.lastUnpricedCalls) || 0),
     pendingCostUsd: 0,
     pendingCostAtMs: 0,
     pendingCostSinceMs: 0,
     pendingModelCostsUsd: {},
+    pendingVariantCostsUsd: {},
     ratePctPerUsd: rate,
     rateSamples: preserveRate ? Math.max(rateWindow.length, Math.floor(Number(raw.rateSamples) || 0)) : 0,
     rateWindow,
     rateOutlierSide: 0,
     rateOutlierBuf: [],
     modelRates: qrSanitizePersistedModelRates(raw.modelRates, { preserveRate }),
+    variantRates: qrSanitizePersistedModelRates(raw.variantRates, {
+      preserveRate,
+      maxEntries: QR_MAX_VARIANTS_PER_BUCKET,
+    }),
     activeLeases: qrSanitizePersistedLeases(raw.activeLeases),
     pendingDrop: preserveRate ? qrSanitizePersistedPendingDrop(raw.pendingDrop) : null,
     lastBounceAtMs: Math.max(0, Number(raw.lastBounceAtMs) || 0),
     lastRefundAtMs: Math.max(0, Number(raw.lastRefundAtMs) || 0),
     lastRefundPct: Math.max(0, Number(raw.lastRefundPct) || 0),
+    lastSettledTs: Math.max(0, Number(raw.lastSettledTs) || 0),
   };
 }
 
 /**
  * 创建独立的配额预占状态追踪器（支持可选持久化钩子及单元测试隔离）。
  *
- * @param {{ loadState?: () => object|null, saveState?: (payload: object) => void }} [options]
+ * @param {{
+ *   loadState?: () => object|null,
+ *   saveState?: (payload: object) => void,
+ *   onSettledDelta?: (entry: object) => void,
+ * }} [options]
  */
-export function createQuotaReservationTracker({ loadState = null, saveState = null } = {}) {
+export function createQuotaReservationTracker({
+  loadState = null,
+  saveState = null,
+  onSettledDelta = null,
+} = {}) {
   const buckets = new Map();
   const eventLog = [];
   let hydrated = typeof loadState !== 'function';
@@ -539,22 +569,35 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
           lastSeenMs: mr.lastSeenMs,
         };
       }
+      const serializedVariantRates = {};
+      for (const [vKey, vr] of Object.entries(st.variantRates || {})) {
+        if (!vr || vr.ratePctPerUsd === null) continue;
+        serializedVariantRates[vKey] = {
+          ratePctPerUsd: vr.ratePctPerUsd,
+          rateSamples: vr.rateSamples,
+          rateWindow: vr.rateWindow,
+          lastSeenMs: vr.lastSeenMs,
+        };
+      }
       serializedBuckets[k] = {
         resetTimeMs: st.resetTimeMs,
         lastQuotaTs: st.lastQuotaTs,
         lastOfficialUsedPct: st.lastOfficialUsedPct,
         lastCycleCostUsd: st.lastCycleCostUsd,
         lastModelCostsUsd: st.lastModelCostsUsd || {},
+        lastVariantCostsUsd: st.lastVariantCostsUsd || {},
         lastUnpricedCalls: st.lastUnpricedCalls,
         ratePctPerUsd: st.ratePctPerUsd,
         rateSamples: st.rateSamples,
         rateWindow: st.rateWindow,
         modelRates: serializedModelRates,
+        variantRates: serializedVariantRates,
         activeLeases: st.activeLeases,
         pendingDrop: st.pendingDrop,
         lastBounceAtMs: st.lastBounceAtMs,
         lastRefundAtMs: st.lastRefundAtMs,
         lastRefundPct: st.lastRefundPct,
+        lastSettledTs: st.lastSettledTs || 0,
       };
     }
     return {
@@ -617,22 +660,26 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       lastOfficialUsedPct: null,
       lastCycleCostUsd: 0,
       lastModelCostsUsd: {},
+      lastVariantCostsUsd: {},
       lastUnpricedCalls: 0,
       pendingCostUsd: 0,
       pendingCostAtMs: 0,
       pendingCostSinceMs: 0,
       pendingModelCostsUsd: {},
+      pendingVariantCostsUsd: {},
       ratePctPerUsd: null,
       rateSamples: 0,
       rateWindow: [],
       rateOutlierSide: 0,
       rateOutlierBuf: [],
       modelRates: {},
+      variantRates: {},
       activeLeases: [],
       pendingDrop: null,
       lastBounceAtMs: 0,
       lastRefundAtMs: 0,
       lastRefundPct: 0,
+      lastSettledTs: 0,
     };
     buckets.set(bucketKey, st);
     return st;
@@ -642,15 +689,21 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
     bucketKey,
     poolKey = '',
     win = '',
+    endpointId = '',
+    accountScope = '',
     officialUsedPct,
     resetTimeMs = 0,
     quotaFetchedAtMs = 0,
     cycleCostUsd = 0,
     modelCostsUsd = null,
+    variantCostsUsd = null,
     unpricedCalls = 0,
     poolLastActivityMs = 0,
     activeSessionCount10m = 0,
     recent10mCostUsd = 0,
+    recentModes = null,
+    recentCascadeIds = null,
+    recordLedger = false,
     nowMs = Date.now(),
   }) {
     if (officialUsedPct === null || !Number.isFinite(officialUsedPct)) {
@@ -660,12 +713,15 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
     const safeUsed = qrClamp(Number(officialUsedPct), 0, 100);
     const safeCost = Math.max(0, Number(cycleCostUsd) || 0);
     const safeModelCosts = qrSanitizeModelCosts(modelCostsUsd);
+    const safeVariantCosts = qrSanitizeModelCosts(variantCostsUsd);
     const safeUnpriced = Math.max(0, Number(unpricedCalls) || 0);
     const safeResetMs = Number(resetTimeMs) > 0 ? Number(resetTimeMs) : 0;
     const safeFetchTs = Number(quotaFetchedAtMs) > 0 ? Number(quotaFetchedAtMs) : nowMs;
     const safeSess10m = Math.max(0, Number(activeSessionCount10m) || 0);
     const safeCost10m = Math.max(0, Number(recent10mCostUsd) || 0);
     const parsedParts = String(bucketKey || '').split('::');
+    const logEndpoint = endpointId || parsedParts[0] || 'local';
+    const logAccountScope = accountScope || parsedParts[1] || '';
     const logPool = poolKey || parsedParts[2] || '';
     const logWin = win || parsedParts[3] || '';
     const st = getOrCreateBucket(bucketKey);
@@ -713,6 +769,7 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       st.lastOfficialUsedPct = safeUsed;
       st.lastCycleCostUsd = safeCost;
       st.lastModelCostsUsd = safeModelCosts;
+      st.lastVariantCostsUsd = safeVariantCosts;
       st.lastUnpricedCalls = safeUnpriced;
       if (isIdleZeroDrift) {
         return qrFormatOutput(st, safeUsed);
@@ -721,8 +778,10 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       st.pendingCostAtMs = 0;
       st.pendingCostSinceMs = 0;
       st.pendingModelCostsUsd = {};
+      st.pendingVariantCostsUsd = {};
       st.activeLeases = [];
       st.pendingDrop = null;
+      st.lastSettledTs = nowMs;
       const out = qrFormatOutput(st, safeUsed);
       recordLog('reset', { deltaOfficial: safeUsed - prevUsed, ...out });
       return out;
@@ -735,7 +794,9 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       st.lastOfficialUsedPct = safeUsed;
       st.lastCycleCostUsd = safeCost;
       st.lastModelCostsUsd = safeModelCosts;
+      st.lastVariantCostsUsd = safeVariantCosts;
       st.lastUnpricedCalls = safeUnpriced;
+      st.lastSettledTs = nowMs;
       if (safeCost >= 0.5 && safeUsed >= 0.3) {
         st.ratePctPerUsd = qrClampRate(safeUsed / safeCost);
         st.rateSamples = 1;
@@ -758,6 +819,12 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
         Object.keys(safeModelCosts).length > 0
       ) {
         st.lastModelCostsUsd = safeModelCosts;
+      }
+      if (
+        Object.keys(st.lastVariantCostsUsd || {}).length === 0 &&
+        Object.keys(safeVariantCosts).length > 0
+      ) {
+        st.lastVariantCostsUsd = safeVariantCosts;
       }
       const beforeCachePrune = st.activeLeases.length;
       qrPruneExpiredLeases(st, nowMs);
@@ -800,6 +867,39 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
         dominantModelDeltaUsd / totalModelDeltaUsd >= QR_MODEL_SINGLE_DOMINANCE_RATIO &&
         dominantModelDeltaUsd >= 0.04
     );
+    const prevVariantCosts =
+      st.lastVariantCostsUsd && typeof st.lastVariantCostsUsd === 'object'
+        ? st.lastVariantCostsUsd
+        : {};
+    const hasValidPrevVariantBaseline =
+      st.lastCycleCostUsd <= 1e-6 || Object.keys(prevVariantCosts).length > 0;
+    const rawDeltaVariantCosts = {};
+    let totalVariantDeltaUsd = 0;
+    let dominantVariantKey = '';
+    let dominantVariantDeltaUsd = 0;
+    if (hasValidPrevVariantBaseline) {
+      for (const [vKey, curVariantCost] of Object.entries(safeVariantCosts)) {
+        const prevVariantCost = Number(prevVariantCosts[vKey]) || 0;
+        const dVar = curVariantCost - prevVariantCost;
+        if (dVar > 1e-6) {
+          rawDeltaVariantCosts[vKey] = dVar;
+          totalVariantDeltaUsd += dVar;
+          if (dVar > dominantVariantDeltaUsd) {
+            dominantVariantDeltaUsd = dVar;
+            dominantVariantKey = vKey;
+          }
+        }
+      }
+    }
+    const variantDeltaMatchesTotal =
+      totalVariantDeltaUsd > 0 && totalVariantDeltaUsd <= rawDeltaCost * 1.15 + 0.01;
+    const isPureSingleVariantStep = Boolean(
+      hasValidPrevVariantBaseline &&
+        variantDeltaMatchesTotal &&
+        dominantVariantKey &&
+        dominantVariantDeltaUsd / totalVariantDeltaUsd >= QR_MODEL_SINGLE_DOMINANCE_RATIO &&
+        dominantVariantDeltaUsd >= 0.04
+    );
     const deltaUnpriced = Math.max(0, safeUnpriced - st.lastUnpricedCalls);
     const pendingValid =
       st.pendingCostUsd > 0 && nowMs - st.pendingCostAtMs <= QR_PENDING_COST_TTL_MS;
@@ -809,6 +909,14 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       for (const [mKey, pCost] of Object.entries(st.pendingModelCostsUsd)) {
         if (Number.isFinite(pCost) && pCost > 0) {
           effectiveDeltaModelCosts[mKey] = (effectiveDeltaModelCosts[mKey] || 0) + pCost;
+        }
+      }
+    }
+    const effectiveDeltaVariantCosts = { ...rawDeltaVariantCosts };
+    if (pendingValid && st.pendingVariantCostsUsd && typeof st.pendingVariantCostsUsd === 'object') {
+      for (const [vKey, pCost] of Object.entries(st.pendingVariantCostsUsd)) {
+        if (Number.isFinite(pCost) && pCost > 0) {
+          effectiveDeltaVariantCosts[vKey] = (effectiveDeltaVariantCosts[vKey] || 0) + pCost;
         }
       }
     }
@@ -829,6 +937,7 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       st.pendingCostAtMs = 0;
       st.pendingCostSinceMs = 0;
       st.pendingModelCostsUsd = {};
+      st.pendingVariantCostsUsd = {};
     };
 
     const confirmRefund = (refundedPct, { keepPendingCost = false } = {}) => {
@@ -995,12 +1104,17 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
           deltaOfficial > 0.005 &&
           deltaOfficial < QR_MIN_JUMP_EXCESS_PCT
         ) {
-          // 纯净未租约且无近期副本抖动的单步消耗：进入滚动中位数费率校准池；纯单模型步同步校准该模型费率
+          // 纯净未租约且无近期副本抖动的单步消耗：进入滚动中位数费率校准池；纯单模型步与纯单变体步同步校准各自费率
           qrRecordRateSample(st, deltaOfficial / rawDeltaCost);
           if (isPureSingleModelStep) {
             const mr = qrGetOrCreateModelRate(st, dominantModelKey, nowMs);
             qrRecordRateSample(mr, deltaOfficial / dominantModelDeltaUsd);
             mr.lastSeenMs = nowMs;
+          }
+          if (isPureSingleVariantStep) {
+            const vr = qrGetOrCreateVariantRate(st, dominantVariantKey, nowMs);
+            qrRecordRateSample(vr, deltaOfficial / dominantVariantDeltaUsd);
+            vr.lastSeenMs = nowMs;
           }
         }
         eventKind = 'normal';
@@ -1016,6 +1130,18 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
           for (const [mKey, pCost] of Object.entries(st.pendingModelCostsUsd)) {
             if (Number.isFinite(pCost) && pCost > 0) {
               accModelCosts[mKey] = (accModelCosts[mKey] || 0) + pCost;
+            }
+          }
+        }
+        const accVariantCosts = { ...rawDeltaVariantCosts };
+        if (
+          hasBufferedLeaseCost &&
+          st.pendingVariantCostsUsd &&
+          typeof st.pendingVariantCostsUsd === 'object'
+        ) {
+          for (const [vKey, pCost] of Object.entries(st.pendingVariantCostsUsd)) {
+            if (Number.isFinite(pCost) && pCost > 0) {
+              accVariantCosts[vKey] = (accVariantCosts[vKey] || 0) + pCost;
             }
           }
         }
@@ -1037,6 +1163,7 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
           st.pendingCostAtMs = nowMs;
           st.pendingCostSinceMs = sinceMs;
           st.pendingModelCostsUsd = accModelCosts;
+          st.pendingVariantCostsUsd = accVariantCosts;
           eventKind = 'lag_pending';
         }
       } else {
@@ -1046,6 +1173,7 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
         st.pendingCostSinceMs =
           pendingValid && st.pendingCostSinceMs > 0 ? st.pendingCostSinceMs : nowMs;
         st.pendingModelCostsUsd = effectiveDeltaModelCosts;
+        st.pendingVariantCostsUsd = effectiveDeltaVariantCosts;
         eventKind = 'lag_pending';
       }
     } else if (
@@ -1073,11 +1201,54 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
       eventKind = 'consume';
     }
 
+    const prevSettledTs = st.lastSettledTs || 0;
     st.lastQuotaTs = safeFetchTs;
     st.lastOfficialUsedPct = safeUsed;
     st.lastCycleCostUsd = safeCost;
     st.lastModelCostsUsd = safeModelCosts;
+    st.lastVariantCostsUsd = safeVariantCosts;
     st.lastUnpricedCalls = safeUnpriced;
+
+    // 4D. 仅将已剔除租约跳变与双副本抖动的干净结算增量（normal / consume / refund）写入配额效率账本
+    if (
+      recordLedger &&
+      typeof onSettledDelta === 'function' &&
+      (eventKind === 'normal' || eventKind === 'consume' || eventKind === 'refund')
+    ) {
+      const settledDeltaPct =
+        eventKind === 'refund'
+          ? -Math.max(0, Number(st.lastRefundPct) || 0)
+          : eventKind === 'consume'
+            ? Math.max(deltaOfficial, expectedDeltaPct)
+            : Math.max(0, deltaOfficial);
+      const settledCostUsd = eventKind === 'refund' ? 0 : effectiveDeltaCost;
+      if (Math.abs(settledDeltaPct) > 1e-4 || settledCostUsd > 1e-4) {
+        try {
+          onSettledDelta({
+            ts: nowMs,
+            prevTs: prevSettledTs,
+            endpointId: logEndpoint,
+            accountScope: logAccountScope,
+            pool: logPool,
+            win: logWin,
+            event: eventKind,
+            netDeltaPct: settledDeltaPct,
+            deltaCostUsd: settledCostUsd,
+            variantCostsUsd:
+              eventKind === 'refund'
+                ? {}
+                : Object.keys(effectiveDeltaVariantCosts).length > 0
+                  ? effectiveDeltaVariantCosts
+                  : effectiveDeltaModelCosts,
+            modes: Array.isArray(recentModes) ? recentModes : [],
+            cascadeIds: Array.isArray(recentCascadeIds) ? recentCascadeIds : [],
+          });
+        } catch {
+          // 账本回调异常不影响主预占状态机
+        }
+      }
+      st.lastSettledTs = nowMs;
+    }
 
     // 5. 租约 TTL 超时兜底（租约本身超过 60 分钟无实质扣减或满 90 分钟自动清理）
     const beforePrune = st.activeLeases.length;
@@ -1127,15 +1298,21 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
               bucketKey: key5h,
               poolKey,
               win: '5h',
+              endpointId,
+              accountScope: normalizedAccountScope,
               officialUsedPct: used5hExact,
               resetTimeMs: parseIsoMs(poolObj.resetTime),
               quotaFetchedAtMs,
               cycleCostUsd: pStats?.exactCost5hUsd ?? pStats?.cycle5h?.costUsd ?? 0,
               modelCostsUsd: pStats?.modelCosts5h || null,
+              variantCostsUsd: pStats?.variantCosts5h || null,
               unpricedCalls: pStats?.cycle5h?.unpricedCalls || 0,
               poolLastActivityMs,
               activeSessionCount10m,
               recent10mCostUsd,
+              recentModes: recent10m?.modes || [],
+              recentCascadeIds: recent10m?.cascadeIds || [],
+              recordLedger: true,
               nowMs,
             })
           : { reservedPct: 0, reservedLeaseCount: 0, reservedExpiresAtMs: null };
@@ -1148,15 +1325,21 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
               bucketKey: keyWk,
               poolKey,
               win: 'weekly',
+              endpointId,
+              accountScope: normalizedAccountScope,
               officialUsedPct: usedWkExact,
               resetTimeMs: parseIsoMs(poolObj.weeklyResetTime),
               quotaFetchedAtMs,
               cycleCostUsd: pStats?.exactCostWeeklyUsd ?? pStats?.cycleWeekly?.costUsd ?? 0,
               modelCostsUsd: pStats?.modelCostsWeekly || null,
+              variantCostsUsd: pStats?.variantCostsWeekly || null,
               unpricedCalls: pStats?.cycleWeekly?.unpricedCalls || 0,
               poolLastActivityMs,
               activeSessionCount10m,
               recent10mCostUsd,
+              recentModes: recent10m?.modes || [],
+              recentCascadeIds: recent10m?.cascadeIds || [],
+              recordLedger: !poolObj.has5h,
               nowMs,
             })
           : { reservedPct: 0, reservedLeaseCount: 0, reservedExpiresAtMs: null };
@@ -1208,6 +1391,99 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
     };
   }
 
+  function getCalibratedRateMap(endpointId = 'local', accountScope = '') {
+    ensureHydrated();
+    const normEp = String(endpointId || 'local').trim() || 'local';
+    const normScope = String(accountScope || '').trim().toLowerCase();
+    const targetPrefix = `${normEp}::${normScope}::`;
+    const fallbackPrefix = `${normEp}::::`;
+
+    const matchedByPool = new Map();
+    const collectFromPrefix = (prefix) => {
+      for (const [key, st] of buckets.entries()) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length);
+        const sep = rest.lastIndexOf('::');
+        if (sep <= 0) continue;
+        const pool = rest.slice(0, sep);
+        const win = rest.slice(sep + 2);
+        if (win !== '5h' && win !== 'weekly') continue;
+        let pair = matchedByPool.get(pool);
+        if (!pair) {
+          pair = { b5h: null, bWk: null };
+          matchedByPool.set(pool, pair);
+        }
+        if (win === '5h') pair.b5h = st;
+        else pair.bWk = st;
+      }
+    };
+
+    collectFromPrefix(targetPrefix);
+    if (matchedByPool.size === 0 && normScope) {
+      collectFromPrefix(fallbackPrefix);
+    }
+    if (matchedByPool.size === 0 && !normScope) {
+      // 冷启动尚未获知 accountScope 时，回退匹配该端点下任意已校准账号作用域
+      const epPrefix = `${normEp}::`;
+      let bestScope = '';
+      let bestTs = -1;
+      for (const [key, st] of buckets.entries()) {
+        if (!key.startsWith(epPrefix)) continue;
+        const rest = key.slice(epPrefix.length);
+        const sep = rest.indexOf('::');
+        if (sep <= 0) continue;
+        const candScope = rest.slice(0, sep);
+        const ts = Number(st?.lastQuotaTs || 0);
+        if (ts > bestTs) {
+          bestTs = ts;
+          bestScope = candScope;
+        }
+      }
+      if (bestScope) {
+        collectFromPrefix(`${normEp}::${bestScope}::`);
+      }
+    }
+
+    const extractRateDict = (rawMap) => {
+      const out = {};
+      if (!rawMap || typeof rawMap !== 'object') return out;
+      for (const [k, item] of Object.entries(rawMap)) {
+        if (!item || !Number.isFinite(item.ratePctPerUsd) || item.ratePctPerUsd <= 0) continue;
+        out[k] = {
+          ratePctPerUsd: +item.ratePctPerUsd.toFixed(4),
+          samples: Number(item.rateSamples) || 0,
+        };
+      }
+      return out;
+    };
+
+    const pools = {};
+    for (const [pool, pair] of matchedByPool.entries()) {
+      const st5h = pair.b5h;
+      const stWk = pair.bWk;
+      const rate5h =
+        st5h && Number.isFinite(st5h.ratePctPerUsd) && st5h.ratePctPerUsd > 0
+          ? +st5h.ratePctPerUsd.toFixed(4)
+          : null;
+      const rateWk =
+        stWk && Number.isFinite(stWk.ratePctPerUsd) && stWk.ratePctPerUsd > 0
+          ? +stWk.ratePctPerUsd.toFixed(4)
+          : null;
+      pools[pool] = {
+        rate5hPctPerUsd: rate5h,
+        rateWeeklyPctPerUsd: rateWk,
+        samples5h: st5h?.rateSamples || 0,
+        samplesWeekly: stWk?.rateSamples || 0,
+        modelRates5h: extractRateDict(st5h?.modelRates),
+        modelRatesWeekly: extractRateDict(stWk?.modelRates),
+        variantRates5h: extractRateDict(st5h?.variantRates),
+        variantRatesWeekly: extractRateDict(stWk?.variantRates),
+        isWeeklyOnly: !st5h && Boolean(stWk),
+      };
+    }
+    return { endpointId: normEp, accountScope: normScope, pools };
+  }
+
   function reset() {
     buckets.clear();
     eventLog.length = 0;
@@ -1219,6 +1495,7 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
     observeBucket,
     updatePools,
     getLogSnapshot,
+    getCalibratedRateMap,
     reset,
     _buckets: buckets,
   };
@@ -1240,6 +1517,10 @@ const defaultQuotaReservationTracker = createQuotaReservationTracker({
     if (qrIsTestRuntime()) return;
     saveJson(QUOTA_RESERVATION_STATE_FILE, payload);
   },
+  onSettledDelta: (entry) => {
+    if (qrIsTestRuntime()) return;
+    recordQuotaLedgerDelta(entry);
+  },
 });
 
 /**
@@ -1254,6 +1535,13 @@ export function updatePoolQuotaReservationEstimates(params) {
  */
 export function getQuotaReservationLogSnapshot() {
   return defaultQuotaReservationTracker.getLogSnapshot();
+}
+
+/**
+ * 读取指定端点与账号下已校准的 5h（及周限回退）配额消耗费率映射表（只读，供效率分析引擎使用）。
+ */
+export function getCalibratedRateMap(endpointId = 'local', accountScope = '') {
+  return defaultQuotaReservationTracker.getCalibratedRateMap(endpointId, accountScope);
 }
 
 /**

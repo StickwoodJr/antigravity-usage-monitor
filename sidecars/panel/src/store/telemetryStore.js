@@ -153,6 +153,10 @@ export const telemetryStore = createReactiveStore({
   syncState: 'idle', // 'idle' | 'syncing' | 'synced' | 'error'
   minuteTick: 0,
   telemetry: null,
+  efficiencyData: null,
+  efficiencyLoading: false,
+  efficiencyError: '',
+  efficiencyRangeKey: '',
 });
 
 let pollTimer = null;
@@ -199,8 +203,19 @@ function makeConsumptionRangeCacheKey(range, customStartMs = 0, customEndMs = 0)
   return key;
 }
 
+const efficiencyRangeCache = new Map();
+const inFlightEfficiencyRequests = new Map();
+const EFFICIENCY_CLIENT_TTL_MS = 20_000;
+let efficiencyReqSeq = 0;
+
+export function clearEfficiencyCache() {
+  efficiencyRangeCache.clear();
+  inFlightEfficiencyRequests.clear();
+}
+
 export function clearConsumptionRangeCache() {
   consumptionRangeCache.clear();
+  clearEfficiencyCache();
   lastPrefetchedUsageRevision = 0;
   inFlightPresetsPrefetch = null;
 }
@@ -1276,6 +1291,7 @@ async function requestTelemetry(params, force) {
 
   if (force) {
     activeForceCount += 1;
+    clearEfficiencyCache();
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
@@ -2135,6 +2151,159 @@ export async function fetchQuotaReservationLog() {
       body: { __quotaReservationAction: 'log' },
     });
   }
+}
+
+/**
+ * 懒加载拉取配额效率与策略对比数据（`GET /api/efficiency`）。
+ * 仅在用户切换到 Efficiency 曲线或 Strategies 拆解子页时调用，零主轮询开销。
+ */
+export async function fetchEfficiency({
+  range = null,
+  customStartMs = null,
+  customEndMs = null,
+  force = false,
+} = {}) {
+  const st = telemetryStore.getState();
+  const resolvedRange = String(range || st.selectedTimeRange || 'cycle').trim().toLowerCase() || 'cycle';
+  const resolvedStartMs =
+    resolvedRange === 'custom'
+      ? Math.max(0, Number(customStartMs ?? st.customStartMs) || 0)
+      : 0;
+  const resolvedEndMs =
+    resolvedRange === 'custom'
+      ? Math.max(0, Number(customEndMs ?? st.customEndMs) || 0)
+      : 0;
+  const usageRev = String(
+    st.telemetry?.usageRevision ?? st.telemetry?.consumption?.revision ?? ''
+  );
+  const rangeKey =
+    resolvedRange === 'custom'
+      ? `custom:${resolvedStartMs}:${resolvedEndMs}`
+      : resolvedRange;
+  const cacheKey = `${rangeKey}::${usageRev}`;
+
+  const now = Date.now();
+  if (!force) {
+    const cached = efficiencyRangeCache.get(cacheKey);
+    if (cached && now - cached.ts < EFFICIENCY_CLIENT_TTL_MS) {
+      if (
+        st.efficiencyData !== cached.data ||
+        st.efficiencyRangeKey !== rangeKey ||
+        st.efficiencyLoading
+      ) {
+        telemetryStore.setState({
+          efficiencyData: cached.data,
+          efficiencyLoading: false,
+          efficiencyError: '',
+          efficiencyRangeKey: rangeKey,
+        });
+      }
+      return cached.data;
+    }
+  }
+
+  if (inFlightEfficiencyRequests.has(cacheKey)) {
+    return inFlightEfficiencyRequests.get(cacheKey);
+  }
+
+  const seq = ++efficiencyReqSeq;
+  telemetryStore.setState({
+    efficiencyLoading: true,
+    efficiencyError: '',
+    efficiencyRangeKey: rangeKey,
+  });
+
+  const params = new URLSearchParams({ range: resolvedRange });
+  if (resolvedRange === 'custom') {
+    if (resolvedStartMs > 0) params.set('customStartMs', String(resolvedStartMs));
+    if (resolvedEndMs > 0) params.set('customEndMs', String(resolvedEndMs));
+  }
+  if (force) params.set('force', '1');
+
+  const queryStr = params.toString();
+  const isValidEfficiencyPayload = (p) =>
+    Boolean(p && typeof p === 'object' && p.summary && Array.isArray(p.trend) && p.cohorts);
+
+  const requestViaFallback = async () => {
+    const telParams = new URLSearchParams(params);
+    telParams.set('scope', 'efficiency');
+    try {
+      const viaTel = await callSidecarApi(`/api/telemetry?${telParams.toString()}`, {
+        method: 'GET',
+      });
+      if (isValidEfficiencyPayload(viaTel)) {
+        return viaTel;
+      }
+    } catch {
+      // Fall through to POST /api/settings bridge fallback
+    }
+    const viaSettings = await callSidecarApi('/api/settings', {
+      method: 'POST',
+      body: {
+        __efficiencyAction: 'get',
+        payload: {
+          range: resolvedRange,
+          ...(resolvedRange === 'custom'
+            ? { customStartMs: resolvedStartMs, customEndMs: resolvedEndMs }
+            : {}),
+          ...(force ? { force: true } : {}),
+        },
+      },
+    });
+    if (isValidEfficiencyPayload(viaSettings)) {
+      return viaSettings;
+    }
+    throw new Error('Efficiency endpoint unavailable (restart plugin to register /api/efficiency)');
+  };
+
+  const runFetch = async () => {
+    try {
+      const direct = await callSidecarApi(`/api/efficiency?${queryStr}`, {
+        method: 'GET',
+      });
+      if (isValidEfficiencyPayload(direct)) {
+        return direct;
+      }
+    } catch {
+      // Hot-reloaded worker under an older main.mjs process returns 404 for newly added routes;
+      // transparently fall back to /api/telemetry?scope=efficiency (already registered in main.mjs).
+    }
+    return requestViaFallback();
+  };
+
+  const task = runFetch()
+    .then((payload) => {
+      if (payload && typeof payload === 'object') {
+        if (efficiencyRangeCache.size >= 12) {
+          efficiencyRangeCache.delete(efficiencyRangeCache.keys().next().value);
+        }
+        efficiencyRangeCache.set(cacheKey, { ts: Date.now(), data: payload });
+      }
+      if (seq === efficiencyReqSeq) {
+        telemetryStore.setState({
+          efficiencyData: payload || null,
+          efficiencyLoading: false,
+          efficiencyError: '',
+          efficiencyRangeKey: rangeKey,
+        });
+      }
+      return payload;
+    })
+    .catch((err) => {
+      if (seq === efficiencyReqSeq) {
+        telemetryStore.setState({
+          efficiencyLoading: false,
+          efficiencyError: String(err?.message || 'Failed to load efficiency'),
+        });
+      }
+      return null;
+    })
+    .finally(() => {
+      inFlightEfficiencyRequests.delete(cacheKey);
+    });
+
+  inFlightEfficiencyRequests.set(cacheKey, task);
+  return task;
 }
 
 export async function executeSessionMigration(payload) {
