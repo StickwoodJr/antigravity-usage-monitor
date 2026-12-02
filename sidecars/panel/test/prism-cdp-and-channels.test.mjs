@@ -733,3 +733,428 @@ test('sidebar blur discipline never pauses entrance animations and ignores blur 
     else globalThis.document = prevDocument;
   }
 });
+
+test('smooth-caret tracks bottom-anchored line wraps, layout shifts, same-length edits, text-node fallbacks, host scroll clipping, and window blur', () => {
+  const { window: mockWin, document: mockDoc } = createMockDom();
+  let hasFocusFlag = true;
+  let hostBox = { left: 300, top: 433, right: 900, bottom: 489, width: 600, height: 56 };
+  let edBox = { left: 306, top: 435, right: 894, bottom: 487, width: 588, height: 52 };
+  let currentRect = { left: 640, top: 462, right: 640, bottom: 480, width: 0, height: 18 };
+  let collapseRectsEmpty = false;
+  let charProbeRect = { left: 500, top: 462, right: 508, bottom: 480, width: 8, height: 18 };
+  let moCallback = null;
+
+  const inputBox = mockDoc.createElement('div');
+  inputBox.setAttribute('data-testid', 'agent-input-box');
+  const host = mockDoc.createElement('div');
+  const ed = mockDoc.createElement('div');
+  ed.setAttribute('contenteditable', 'true');
+  ed.isContentEditable = true;
+  const p = mockDoc.createElement('p');
+  const span = mockDoc.createElement('span');
+  const textNode = {
+    nodeType: 3,
+    nodeName: '#text',
+    nodeValue: 'hello world',
+    parentNode: span,
+    parentElement: span,
+    previousSibling: null,
+    nextSibling: null,
+  };
+  span.childNodes = [textNode];
+  p.appendChild(span);
+  p.childNodes = p.children;
+  ed.appendChild(p);
+  ed.childNodes = ed.children;
+  host.appendChild(ed);
+  inputBox.appendChild(host);
+  mockDoc.body.appendChild(inputBox);
+  ed.textContent = 'hello world';
+
+  ed.contains = (node) => node === ed || node === p || node === span || node === textNode;
+  ed.getBoundingClientRect = () => edBox;
+  host.getBoundingClientRect = () => hostBox;
+  host.clientLeft = 0;
+  host.clientTop = 0;
+  host.scrollLeft = 0;
+  host.scrollTop = 0;
+  host.scrollHeight = 56;
+  host.clientHeight = 56;
+  host.scrollWidth = 600;
+  host.clientWidth = 600;
+  ed.scrollLeft = 0;
+  ed.scrollTop = 0;
+  ed.scrollHeight = 52;
+  ed.clientHeight = 52;
+  ed.scrollWidth = 588;
+  ed.clientWidth = 588;
+
+  const selectionRange = {
+    collapsed: true,
+    startContainer: textNode,
+    startOffset: 11,
+    endContainer: textNode,
+    endOffset: 11,
+    getClientRects: () => (collapseRectsEmpty ? [] : [currentRect]),
+    getBoundingClientRect: () => (collapseRectsEmpty ? { left: 0, top: 0, width: 0, height: 0 } : currentRect),
+  };
+
+  mockDoc.activeElement = ed;
+  mockDoc.hasFocus = () => hasFocusFlag;
+  mockDoc.getSelection = () => ({
+    rangeCount: 1,
+    isCollapsed: selectionRange.collapsed,
+    anchorNode: selectionRange.startContainer,
+    anchorOffset: selectionRange.startOffset,
+    focusNode: selectionRange.endContainer,
+    focusOffset: selectionRange.endOffset,
+    getRangeAt: () => selectionRange,
+  });
+  mockDoc.createRange = () => ({
+    setStart() {},
+    setEnd() {},
+    getClientRects: () => [charProbeRect],
+    getBoundingClientRect: () => charProbeRect,
+  });
+
+  class FakeMutationObserver {
+    constructor(cb) {
+      moCallback = cb;
+    }
+    observe() {}
+    disconnect() {}
+  }
+
+  let rafQueue = [];
+  const flushRaf = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const fn of batch) fn();
+  };
+
+  const sandbox = {
+    window: mockWin,
+    document: mockDoc,
+    getComputedStyle: () => ({ paddingLeft: '6px', paddingTop: '4px', fontSize: '14px', lineHeight: '22px', direction: 'ltr', display: 'block' }),
+    MutationObserver: FakeMutationObserver,
+    performance: { now: () => 1000 },
+    requestAnimationFrame: (fn) => {
+      rafQueue.push(fn);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame: () => {},
+    setTimeout,
+    clearTimeout,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Set,
+    Map,
+    WeakMap,
+    WeakSet,
+    Date,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../prism/smooth-caret.js'), 'utf8'), sandbox);
+
+  const ctl = sandbox.__agPrismSmoothCaret.createSmoothCaretController({
+    isDestroyed: () => false,
+    isEnabled: () => true,
+    setAttrIfChanged: (el, k, v) => {
+      if (el && el.getAttribute(k) !== v) el.setAttribute(k, v);
+    },
+    runGuardedMut: (fn) => fn(),
+  });
+
+  try {
+    // 1. Initial sync on line 2
+    ctl.sync(true, false, false);
+    const caret = host.querySelector('.ag-cs-smooth-caret');
+    assert.ok(caret, 'caret node should be created inside host');
+    assert.equal(caret.getAttribute('data-ag-cs-caret-visible'), '1');
+    assert.equal(caret.style.transform, 'translate3d(340px, 29px, 0)');
+
+    // 2. Soft-wrap to line 3 in bottom-anchored composer: hostRect.top moves UP 22px while measured.top stays 462
+    hostBox = { left: 300, top: 411, right: 900, bottom: 489, width: 600, height: 78 };
+    edBox = { left: 306, top: 413, right: 894, bottom: 487, width: 588, height: 74 };
+    currentRect = { left: 452, top: 462, right: 452, bottom: 480, width: 0, height: 18 };
+    textNode.nodeValue = 'hello world wrapped';
+    selectionRange.startOffset = textNode.nodeValue.length;
+    selectionRange.endOffset = textNode.nodeValue.length;
+    ctl.sync(true, false, false);
+    assert.equal(caret.style.transform, 'translate3d(152px, 51px, 0)', 'must use fresh hostRect.top on wrap instead of stale -22px cache');
+
+    // 3. Same-length text replacement (narrow -> wide) notified via MutationObserver must NOT be skipped by sameSelection
+    currentRect = { left: 530, top: 462, right: 530, bottom: 480, width: 0, height: 18 };
+    textNode.nodeValue = 'hello world WWWWWWW';
+    assert.ok(typeof moCallback === 'function');
+    moCallback([]);
+    flushRaf();
+    assert.equal(caret.style.transform, 'translate3d(230px, 51px, 0)', 'same-length edit must reposition caret');
+
+    // 4. Non-empty text node when collapsed range.getClientRects() returns empty [] must probe char rect instead of jumping to (0, 0)
+    collapseRectsEmpty = true;
+    charProbeRect = { left: 540, top: 462, right: 548, bottom: 480, width: 8, height: 18 };
+    moCallback([]);
+    flushRaf();
+    assert.equal(caret.style.transform, 'translate3d(248px, 51px, 0)', 'empty collapsed rect on text node must fall back to character edge');
+    collapseRectsEmpty = false;
+
+    // 5. Host scroll clipping hides caret when scrolled below host bottom
+    host.scrollHeight = 140;
+    host.clientHeight = 78;
+    currentRect = { left: 452, top: 510, right: 452, bottom: 528, width: 0, height: 18 };
+    ctl.sync(false, false, true, true);
+    assert.equal(caret.getAttribute('data-ag-cs-caret-visible'), null, 'caret scrolled outside host bounds must hide');
+
+    // Restore inside view
+    currentRect = { left: 452, top: 462, right: 452, bottom: 480, width: 0, height: 18 };
+    ctl.sync(false, false, true, true);
+    assert.equal(caret.getAttribute('data-ag-cs-caret-visible'), '1');
+
+    // 6. Window blur hides caret cleanly even while activeElement remains ed
+    hasFocusFlag = false;
+    ctl.sync(false, false, false);
+    assert.equal(caret.getAttribute('data-ag-cs-caret-visible'), null, 'window blur must hide smooth caret');
+    assert.equal(ed.hasAttribute('data-ag-cs-smooth-caret'), false, 'window blur must clear smooth-caret attribute');
+  } finally {
+    ctl.teardown();
+  }
+});
+
+test('smooth-caret places cursor and selection after inserted quote blocks while respecting manual navigation', () => {
+  const { window: mockWin, document: mockDoc } = createMockDom();
+  const hostBox = { left: 100, top: 200, right: 700, bottom: 320, width: 600, height: 120 };
+  const edBox = { left: 106, top: 204, right: 694, bottom: 316, width: 588, height: 112 };
+  let moCallback = null;
+
+  const inputBox = mockDoc.createElement('div');
+  inputBox.setAttribute('data-testid', 'agent-input-box');
+  const host = mockDoc.createElement('div');
+  const ed = mockDoc.createElement('div');
+  ed.setAttribute('contenteditable', 'true');
+  ed.isContentEditable = true;
+  host.appendChild(ed);
+  inputBox.appendChild(host);
+  mockDoc.body.appendChild(inputBox);
+
+  ed.getBoundingClientRect = () => edBox;
+  host.getBoundingClientRect = () => hostBox;
+  host.clientLeft = 0;
+  host.clientTop = 0;
+  host.scrollLeft = 0;
+  host.scrollTop = 0;
+  host.scrollHeight = 120;
+  host.clientHeight = 120;
+  host.scrollWidth = 600;
+  host.clientWidth = 600;
+  ed.scrollLeft = 0;
+  ed.scrollTop = 0;
+  ed.scrollHeight = 112;
+  ed.clientHeight = 112;
+  ed.scrollWidth = 588;
+  ed.clientWidth = 588;
+
+  const wireTree = (parent, kids) => {
+    parent.children = kids.filter((k) => k.nodeType === 1);
+    parent.childNodes = kids;
+    for (let i = 0; i < kids.length; i += 1) {
+      const k = kids[i];
+      k.parentNode = parent;
+      k.parentElement = parent.nodeType === 1 ? parent : null;
+      if (k.nodeType === 3) {
+        k.previousSibling = i > 0 ? kids[i - 1] : null;
+        k.nextSibling = i + 1 < kids.length ? kids[i + 1] : null;
+      } else {
+        Object.defineProperty(k, 'previousSibling', { configurable: true, value: i > 0 ? kids[i - 1] : null });
+        Object.defineProperty(k, 'nextSibling', { configurable: true, value: i + 1 < kids.length ? kids[i + 1] : null });
+      }
+    }
+    Object.defineProperty(parent, 'firstChild', { configurable: true, value: kids[0] || null });
+    Object.defineProperty(parent, 'firstElementChild', { configurable: true, value: parent.children[0] || null });
+  };
+
+  const makeContains = (root) => (node) => {
+    let cur = node;
+    while (cur) {
+      if (cur === root) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  };
+  ed.contains = makeContains(ed);
+
+  const selectionRange = {
+    collapsed: true,
+    startContainer: ed,
+    startOffset: 0,
+    endContainer: ed,
+    endOffset: 0,
+    getClientRects: () => [],
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }),
+  };
+
+  const mockSel = {
+    rangeCount: 1,
+    isCollapsed: true,
+    get anchorNode() { return selectionRange.startContainer; },
+    get anchorOffset() { return selectionRange.startOffset; },
+    get focusNode() { return selectionRange.endContainer; },
+    get focusOffset() { return selectionRange.endOffset; },
+    getRangeAt: () => selectionRange,
+    collapse: (node, offset) => {
+      selectionRange.collapsed = true;
+      selectionRange.startContainer = node;
+      selectionRange.startOffset = offset;
+      selectionRange.endContainer = node;
+      selectionRange.endOffset = offset;
+      mockSel.rangeCount = 1;
+      mockSel.isCollapsed = true;
+    },
+  };
+
+  mockDoc.activeElement = ed;
+  mockDoc.hasFocus = () => true;
+  mockDoc.getSelection = () => mockSel;
+
+  class FakeMutationObserver {
+    constructor(cb) { moCallback = cb; }
+    observe() {}
+    disconnect() {}
+  }
+
+  let rafQueue = [];
+  const flushRaf = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const fn of batch) fn();
+  };
+
+  const sandbox = {
+    window: mockWin,
+    document: mockDoc,
+    getComputedStyle: (el) => ({
+      paddingLeft: '6px',
+      paddingTop: '4px',
+      fontSize: '14px',
+      lineHeight: '22px',
+      direction: 'ltr',
+      display: el?.nodeName === 'SPAN' ? 'inline-flex' : 'block',
+    }),
+    MutationObserver: FakeMutationObserver,
+    performance: { now: () => 1000 },
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    setTimeout,
+    clearTimeout,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Set,
+    Map,
+    WeakMap,
+    WeakSet,
+    Date,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../prism/smooth-caret.js'), 'utf8'), sandbox);
+
+  const ctl = sandbox.__agPrismSmoothCaret.createSmoothCaretController({
+    isDestroyed: () => false,
+    isEnabled: () => true,
+    setAttrIfChanged: (el, k, v) => {
+      if (el && el.getAttribute(k) !== v) el.setAttribute(k, v);
+    },
+    runGuardedMut: (fn) => fn(),
+  });
+
+  try {
+    // Initial attach
+    wireTree(ed, []);
+    ctl.sync(false, true, false, true);
+    assert.ok(typeof moCallback === 'function');
+
+    // 1. Block quote decorator + trailing <p><br></p> with selection stuck at (ed, 0)
+    const card = mockDoc.createElement('div');
+    card.setAttribute('data-lexical-decorator', 'true');
+    card.setAttribute('contenteditable', 'false');
+    card.isContentEditable = false;
+    card.textContent = 'Quoted block';
+    card.getBoundingClientRect = () => ({ left: 112, top: 208, right: 688, bottom: 256, width: 576, height: 48 });
+    const pAfter = mockDoc.createElement('p');
+    const brAfter = mockDoc.createElement('br');
+    brAfter.getBoundingClientRect = () => ({ left: 112, top: 262, right: 112, bottom: 280, width: 0, height: 18 });
+    pAfter.getBoundingClientRect = () => ({ left: 112, top: 262, right: 688, bottom: 284, width: 576, height: 22 });
+    wireTree(pAfter, [brAfter]);
+    wireTree(ed, [card, pAfter]);
+    mockSel.collapse(ed, 0);
+    moCallback([{ type: 'childList', addedNodes: [card, pAfter] }]);
+    flushRaf();
+    assert.equal(selectionRange.startContainer, pAfter, 'selection must move into <p> after block quote card');
+    assert.equal(selectionRange.startOffset, 0);
+    const caret = host.querySelector('.ag-cs-smooth-caret');
+    assert.equal(caret.getAttribute('data-ag-cs-caret-visible'), '1');
+    assert.equal(caret.style.transform, 'translate3d(12px, 62px, 0)', 'caret must render on trailing <p><br></p> below card');
+
+    // 2. Standalone block quote decorator without trailing <p>: moves to (ed, 1) and renders below card
+    wireTree(ed, [card]);
+    mockSel.collapse(ed, 0);
+    moCallback([{ type: 'childList', addedNodes: [card] }]);
+    flushRaf();
+    assert.equal(selectionRange.startContainer, ed);
+    assert.equal(selectionRange.startOffset, 1, 'standalone block decorator must advance selection to (ed, 1)');
+    assert.equal(caret.style.transform, 'translate3d(12px, 58px, 0)', 'caret after standalone block card must render below card.bottom');
+
+    // 3. Inline quote chip inside <p>: moves to (p, 1) at chip.right, then manual pointer at (p, 0) stays at chip.left
+    const pChip = mockDoc.createElement('p');
+    const chip = mockDoc.createElement('span');
+    chip.setAttribute('data-lexical-decorator', 'true');
+    chip.setAttribute('contenteditable', 'false');
+    chip.isContentEditable = false;
+    chip.textContent = 'Chip';
+    const chipRect = { left: 112, top: 210, right: 210, bottom: 228, width: 98, height: 18 };
+    chip.getBoundingClientRect = () => chipRect;
+    chip.getClientRects = () => [chipRect];
+    wireTree(pChip, [chip]);
+    wireTree(ed, [pChip]);
+    mockSel.collapse(pChip, 0);
+    moCallback([{ type: 'childList', addedNodes: [pChip] }]);
+    flushRaf();
+    assert.equal(selectionRange.startContainer, pChip);
+    assert.equal(selectionRange.startOffset, 1, 'inline chip must advance selection to (p, 1)');
+    assert.equal(caret.style.transform, 'translate3d(110px, 10px, 0)', 'caret after inline chip must render at chip.right');
+
+    // Manual pointer click before chip must NOT be overridden
+    ctl.notifyUserInteraction(ed, 'pointer');
+    mockSel.collapse(pChip, 0);
+    ctl.sync(false, false, false, true);
+    assert.equal(selectionRange.startOffset, 0, 'manual pointer placement before chip must stay at offset 0');
+    assert.equal(caret.style.transform, 'translate3d(12px, 10px, 0)', 'caret before inline chip must render at chip.left');
+
+    // 4. Markdown quote triggered via quote button moves cursor from start of "> quoted" to trailing <p>
+    const pMd = mockDoc.createElement('p');
+    const mdText = { nodeType: 3, nodeName: '#text', nodeValue: '> quoted text', textContent: '> quoted text' };
+    pMd._text = '> quoted text';
+    wireTree(pMd, [mdText]);
+    pMd.contains = makeContains(pMd);
+    wireTree(ed, [pMd, pAfter]);
+    ctl.markQuoteTrigger();
+    mockSel.collapse(mdText, 0);
+    moCallback([{ type: 'childList', addedNodes: [pMd, pAfter] }]);
+    flushRaf();
+    assert.equal(selectionRange.startContainer, pAfter, 'markdown quote after trigger must move caret to trailing <p>');
+    assert.equal(selectionRange.startOffset, 0);
+
+    // 5. Transient focus when selection is still outside non-empty quote editor must not teleport to top-left
+    const outsideText = { nodeType: 3, nodeName: '#text', nodeValue: 'chat text', parentNode: mockDoc.body };
+    mockSel.collapse(outsideText, 2);
+    ctl.sync(false, false, false, true);
+    assert.equal(caret.style.transform, 'translate3d(12px, 62px, 0)', 'transient out-of-editor selection must not jump to (0, 0)');
+  } finally {
+    ctl.teardown();
+  }
+});

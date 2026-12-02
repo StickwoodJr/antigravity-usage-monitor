@@ -1918,6 +1918,7 @@
     if (had) runGuardedMut(() => ra(h, RESIZE_ATTR));
     if (had && triggerSync && !destroyed) {
       prismRimCtl.markDirty();
+      smoothCaretCtl.queue(false, false, true);
       dirtyFlags.a = true;
       scheduleSync();
     }
@@ -2412,7 +2413,7 @@
               streamChoreoCtl.syncHeroCCaustics();
             });
             scheduleHostEnhancerSync(false, { f: true });
-            smoothCaretCtl.queue(false, false, false);
+            smoothCaretCtl.queue(false, false, true);
             return true;
           },
           140,
@@ -2534,6 +2535,7 @@
         try { convAuraCtl.sync(true); } catch {}
         try { W.__agPrismTelemetry?.refresh?.(); } catch {}
       }
+      if (cfg.smoothCaret !== false) smoothCaretCtl.queue(false, false, false);
     } catch {}
   };
   const wakeWinBlur = () => {
@@ -2553,6 +2555,7 @@
         splitDragActive = false;
         scheduleResizingEnd();
       }
+      if (cfg.smoothCaret !== false) smoothCaretCtl.queue(false, false, false);
       if (destroyed || blurTm) return;
       lbr = performance.now();
       blurTm = ST(() => {
@@ -2665,11 +2668,21 @@
   };
 
   const isPulseHostNode = (n) => !!(n && (n.id === 'ag-prism-pulse-bar' || n.id === 'ag-pulse-status-bar' || ha(n, 'data-ag-prism-pulse-bar') || ga(n, 'data-ag-prism-fallback') === '1' || ga(n, 'data-ag-pulse-bar') === 'true'));
+  const QUOTE_BTN_TEXT_RE = /^(?:quote|引用|reply|quote selection|add quote)$/i;
+  const isQuoteTriggerTarget = (t) => {
+    if (!t || !t.closest || cl(t, S_IB)) return false;
+    if (cl(t, '.agy-selection-pill, [data-testid*="quote" i], [aria-label*="quote" i], [title*="quote" i]')) return true;
+    const btn = cl(t, 'button, [role="button"], [role="menuitem"]');
+    if (!btn) return false;
+    const label = String(btn[K_TC] || '').trim();
+    return label.length > 0 && label.length <= 24 && QUOTE_BTN_TEXT_RE.test(label);
+  };
 
   const onWinClick = (ev) => {
     try {
       if (destroyed || !ev?.target?.closest || isThoughtIsolatedNode(ev.target)) return;
       const t = ev.target;
+      if (cfg.smoothCaret !== false && isQuoteTriggerTarget(t)) smoothCaretCtl.markQuoteTrigger?.();
       const hitPulse = isPulseHostNode(t) ? t : cl(t, PULSE_HOST_SEL) || (isFn(ev.composedPath) ? ev.composedPath().find(isPulseHostNode) : null);
       if (hitPulse) {
         try { W.__agPrismTelemetry?.setActiveBar?.(hitPulse); } catch {}
@@ -2744,7 +2757,14 @@
         }
       }
       notifyMascot('activity', {});
-      if (cfg.smoothCaret !== false && (cl(ev?.target, S_IB) || cl(D.activeElement, S_IB))) smoothCaretCtl.queue(false);
+      if (cfg.smoothCaret !== false) {
+        if (t?.closest) {
+          const edHit = cl(t, `${S_IB} [contenteditable="true"]`);
+          if (edHit) smoothCaretCtl.notifyUserInteraction?.(edHit, 'pointer');
+          else if (isQuoteTriggerTarget(t)) smoothCaretCtl.markQuoteTrigger?.();
+        }
+        if (cl(ev?.target, S_IB) || cl(D.activeElement, S_IB)) smoothCaretCtl.queue(false);
+      }
     } catch {}
   };
 
@@ -2778,11 +2798,19 @@
     try {
       const type = ev?.type || '';
       if (type === 'focusin') trackActivePaneFromTarget(ev?.target, true);
+      if (type === 'keydown' && ev?.key && !MODIFIER_ONLY_KEYS.has(ev.key) && ev.isTrusted !== false) {
+        const edTgt = cl(ev?.target, `${S_IB} [contenteditable="true"]`) || cl(D.activeElement, `${S_IB} [contenteditable="true"]`);
+        if (edTgt) {
+          const k = ev.key.toLowerCase();
+          const isUndoRedo = (ev.ctrlKey || ev.metaKey) && !ev.altKey && (k === 'z' || k === 'y');
+          smoothCaretCtl.notifyUserInteraction?.(edTgt, isUndoRedo ? 'undo' : 'key');
+        }
+      }
       if ((type === 'keydown' || type === 'keyup') && ev?.key) {
         if (MODIFIER_ONLY_KEYS.has(ev.key)) return;
         if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) return;
       }
-      if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup' || type === 'mouseup') {
+      if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup' || type === 'mouseup' || type === 'paste' || type === 'cut') {
         const ae = D.activeElement;
         if (!cl(ae, S_IB) && (type !== 'mouseup' || !cl(ev?.target, S_IB))) return;
         if (type === 'scroll') {
@@ -2790,9 +2818,16 @@
           if (st && st !== ae && !ae.contains?.(st) && (st === D || st === de() || st === D.body || tidOf(st) === 'autoscroll-viewport' || !st.contains?.(ae))) return;
         }
       }
-      const isTyping = type === 'input' || type === 'keyup' || type === 'compositionupdate' || type === 'compositionend';
-      const immediate = type === 'focusin';
-      smoothCaretCtl.queue(isTyping, immediate, type === 'focusin', type === 'scroll');
+      const isTyping =
+        type === 'input' ||
+        type === 'keydown' ||
+        type === 'keyup' ||
+        type === 'paste' ||
+        type === 'cut' ||
+        type === 'compositionupdate' ||
+        type === 'compositionend';
+      const refreshMetrics = type === 'focusin' || type === 'paste' || type === 'cut';
+      smoothCaretCtl.queue(isTyping, false, refreshMetrics, type === 'scroll');
       if (type === 'input' && msRig?.onUserType && cl(ev?.target, S_IB)) {
         scheduleMascotUserType(typeof ev.data === 'string' ? ev.data : '');
       }
@@ -2810,7 +2845,7 @@
         CARET_LAYOUT_TRANSITION_RE.test(ev?.propertyName || '') &&
         cl(tgt, S_IB)
       ) {
-        smoothCaretCtl.queue(false, false, false);
+        smoothCaretCtl.queue(false, false, true);
       }
     } catch {}
   };
@@ -2972,7 +3007,7 @@
 
   // Strict test contract: NEVER register 'click' or 'mousedown' on D!
   const CAP_PASSIVE = { capture: true, passive: true };
-  const CARET_LISTENERS = 'keyup:1|mouseup:0|input:1|selectionchange:1|focusin:0|focusout:0|scroll:0|compositionupdate:1|compositionend:1'.split('|');
+  const CARET_LISTENERS = 'keydown:1|keyup:1|mouseup:0|input:1|paste:1|cut:1|selectionchange:1|focusin:0|focusout:0|scroll:0|compositionupdate:1|compositionend:1'.split('|');
   const DOC_LISTENERS = [
     ['pointerdown', onDocPointerDown, CAP_PASSIVE],
     ['transitionend', onDocTransitionEnd, CAP_PASSIVE],
