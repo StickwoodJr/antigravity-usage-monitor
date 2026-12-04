@@ -10,6 +10,7 @@
  */
 
 import { defineComponent } from '../core/component.js';
+import { postEfficiencyCompareOpenRequest } from '../core/appearance.js';
 import {
   h,
   patchAttr,
@@ -516,7 +517,10 @@ export const ConsumptionView = defineComponent({
       text: t('eff.compareActionBtn'),
       onClick: (e) => {
         e?.stopPropagation?.();
-        uiStore.setState({ activeView: 'efficiency' });
+        const items = uiStore.getState().efficiencyCompareItems || [];
+        if (!postEfficiencyCompareOpenRequest({ items })) {
+          uiStore.setState({ activeView: 'efficiency' });
+        }
       },
     });
     const effControlsBar = h('div', { className: 'eff-controls-bar', hidden: !initialIsEffMode }, [
@@ -1723,11 +1727,18 @@ export const ConsumptionView = defineComponent({
             e?.stopPropagation?.();
             if (!rowState.cascadeId) return;
             hideBreakdownPopover();
-            addEfficiencyCompareConversation(
+            const nextItems = addEfficiencyCompareConversation(
               { id: rowState.cascadeId, title: rowState.title || '' },
               { activateTab: false }
             );
-            uiStore.setState({ activeView: 'efficiency' });
+            if (
+              !postEfficiencyCompareOpenRequest({
+                items: nextItems,
+                activeId: rowState.cascadeId,
+              })
+            ) {
+              uiStore.setState({ activeView: 'efficiency' });
+            }
           },
         },
         [createSvgIcon('trend-line', { size: 12 })]

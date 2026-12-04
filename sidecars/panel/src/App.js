@@ -297,6 +297,7 @@ export const App = defineComponent({
         } else if (activeView === 'settings') {
           settingsView.refs?.viewScrollbar?.refresh();
         } else if (activeView === 'efficiency') {
+          convEfficiencyView.refs?.viewScrollbar?.refresh();
           convEfficiencyView.refresh?.(false);
         }
         syncStepsBadge();

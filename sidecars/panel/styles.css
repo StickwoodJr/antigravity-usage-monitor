@@ -831,6 +831,11 @@ input[type="number"]::-webkit-outer-spin-button {
   outline: none;
 }
 
+.app-shell.eff-standalone-shell {
+  padding: 0;
+  gap: 0;
+}
+
 html[data-standalone="true"] .app-shell {
   max-width: 960px;
   margin: 0 auto;
@@ -5043,15 +5048,34 @@ html[data-standalone="true"] .app-shell {
 }
 
 /* Multi-conversation Usage Efficiency Comparison View */
+.eff-cmp-scroll-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
 .eff-cmp-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  container-type: inline-size;
+}
+
+.eff-cmp-inner {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px 24px;
+  padding: 12px 10px 22px 12px;
   max-width: 1120px;
   width: 100%;
   margin: 0 auto;
-  overflow-y: auto;
+}
+
+.viewport-stage .eff-cmp-inner {
+  padding: 2px 2px 20px;
 }
 
 .eff-cmp-header {
@@ -5059,7 +5083,12 @@ html[data-standalone="true"] .app-shell {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px 16px;
+  gap: 10px 14px;
+}
+
+.eff-cmp-header-text {
+  min-width: 0;
+  flex: 1 1 200px;
 }
 
 .eff-cmp-title-row {
@@ -5136,12 +5165,16 @@ html[data-standalone="true"] .app-shell {
 
 .eff-cmp-strip-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-left: auto;
+  min-width: 0;
 }
 
 .eff-cmp-add-select {
+  flex: 1 1 150px;
+  min-width: 0;
   max-width: 240px;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
@@ -5154,7 +5187,7 @@ html[data-standalone="true"] .app-shell {
 
 .eff-cmp-chip-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -5163,6 +5196,7 @@ html[data-standalone="true"] .app-shell {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 7px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
@@ -5332,8 +5366,8 @@ html[data-standalone="true"] .app-shell {
 }
 
 .eff-multi-tooltip {
-  min-width: 224px;
-  max-width: 276px;
+  min-width: min(200px, calc(100% - 12px));
+  max-width: min(268px, calc(100% - 12px));
 }
 
 .eff-multi-tip-head {
@@ -5438,11 +5472,12 @@ html[data-standalone="true"] .app-shell {
 
 .eff-cmp-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 12px;
 }
 
 .eff-cmp-card {
+  min-width: 0;
   padding: 13px 14px;
   display: flex;
   flex-direction: column;
@@ -5545,6 +5580,7 @@ html[data-standalone="true"] .app-shell {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   font-size: var(--fs-md);
 }
 
@@ -5554,12 +5590,58 @@ html[data-standalone="true"] .app-shell {
 }
 
 .eff-cmp-kv-v {
+  min-width: 0;
   color: var(--text-primary);
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 560px) {
+  .eff-cmp-inner {
+    padding: 10px 8px 20px 10px;
+    gap: 10px;
+  }
+
+  .viewport-stage .eff-cmp-inner {
+    padding: 2px 2px 18px;
+  }
+
+  .eff-cmp-header {
+    gap: 8px;
+  }
+
+  .eff-cmp-controls {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .eff-cmp-strip-card,
+  .eff-cmp-chart-card,
+  .eff-cmp-card {
+    padding: 10px 11px;
+  }
+
+  .eff-cmp-strip-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .eff-cmp-add-select {
+    max-width: 100%;
+  }
+
+  .eff-multi-stage {
+    min-height: 204px;
+  }
+}
+
+@container (max-width: 340px) {
+  .eff-cmp-sub-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .eff-cmp-kv-v.is-warn {
@@ -9082,29 +9164,6 @@ html[data-standalone="true"] .app-shell {
   max-width: none;
 }
 
-.wm-efficiency-stage {
-  position: fixed;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  background: var(--surface-bg);
-  color: var(--text-primary);
-  border-top: 1px solid var(--border-hairline);
-  pointer-events: auto;
-  overflow-x: hidden;
-  overflow-y: auto;
-  -webkit-app-region: no-drag;
-  animation: wm-popover-in var(--dur-fast) var(--ag-ease-out, var(--ease-fast));
-}
-
-.wm-efficiency-stage[hidden] {
-  display: none !important;
-}
-
-.wm-efficiency-stage.is-instant {
-  animation: none !important;
-}
-
 /* 顶栏胶囊悬停全景概览浮层（复用实时概览三卡片架构，全槽位预占，仅就地更新节点不跳动） */
 .wm-hover-tip {
   position: fixed;
@@ -10049,7 +10108,6 @@ html[data-standalone="true"] .app-shell {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wm-efficiency-stage,
   .wm-ts-body,
   .wm-ts-pulse {
     animation: none !important;

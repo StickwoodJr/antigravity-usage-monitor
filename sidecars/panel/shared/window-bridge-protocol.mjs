@@ -7,6 +7,14 @@ export const WINDOW_OVERLAY_KEY = '__AGUsageMonitorOverlay';
 export const CONTEXT_WINDOWS_GLOBAL_KEY = '__AGUsageMonitorContextWindows';
 export const EFFICIENCY_COMPARE_EVENT = 'ag-usage:efficiency-compare-change';
 
+export const EFFICIENCY_COMPARE_MSG_TYPES = Object.freeze({
+  command: 'ag-usage:efficiency-compare-command',
+  sync: 'ag-usage:efficiency-compare-sync',
+  ack: 'ag-usage:efficiency-compare-ack',
+  ready: 'ag-usage-monitor:efficiency-ready',
+  openRequest: 'ag-usage:efficiency-compare-open-request',
+});
+
 export const PERF_TELEMETRY_MSG_TYPES = Object.freeze({
   push: 'ag-usage:perf-telemetry-push'.replace('ag-usage:', 'ag-usage-monitor:'),
   ack: 'ag-usage-monitor:perf-telemetry-ack',

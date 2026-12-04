@@ -979,10 +979,6 @@ html[data-ag-cs-style][data-ag-cs-pinned-tabs="on"]{
   }
   & [data-testid="conversation-row-sidebar"]:hover .ag-pt-star-btn,& [data-testid="conversation-row-sidebar"]:focus-within .ag-pt-star-btn{opacity:.85;}
   &[data-ag-cs-sidebar-compact="on"] [data-testid="conversation-row-sidebar"] .ag-pt-star-btn{width:18px;height:18px;}
-  & .ag-pt-tab[data-eff-tab="1"]{flex:0 1 auto;min-width:140px;max-width:210px;}
-  & .ag-pt-eff-icon{display:inline-flex;align-items:center;justify-content:center;color:var(--success,#50A37B);flex-shrink:0;}
-  & .ag-pt-eff-count{font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted-foreground);flex-shrink:0;}
-  & .ag-pt-tab[data-eff-tab="1"][data-active="1"] .ag-pt-eff-count{color:var(--foreground);opacity:.82;}
 }
 /* Usage Efficiency Host Menu & Sidebar Dot */
 html[data-ag-cs-style]{

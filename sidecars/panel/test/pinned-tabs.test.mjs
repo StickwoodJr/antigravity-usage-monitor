@@ -347,7 +347,7 @@ test('pinned-tabs manages pin/unpin/reorder, Option A behavior, in-place sidebar
   }
 });
 
-test('efficiency-compare-bridge: injects sidebar context menu action, renders dot markers, and drives virtual Usage efficiency tab', () => {
+test('efficiency-compare-bridge: injects sidebar context menu action, renders dot markers, opens right-sidebar tab, and syncs via postMessage without touching pinned-tabs', () => {
   const { body, document } = createMockDom({
     onCreateElement(node) {
       node.dataset = {};
@@ -380,6 +380,52 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
   hostCol.appendChild(convView);
   body.appendChild(hostCol);
 
+  // Mock right-sidebar tablist with Usage Monitor (active) + Usage Efficiency (inactive) and two sidecar iframes
+  const rightPane = document.createElement('div');
+  const rightTablist = document.createElement('div');
+  rightTablist.setAttribute('role', 'tablist');
+  const monitorTab = document.createElement('button');
+  monitorTab.setAttribute('role', 'tab');
+  monitorTab.setAttribute('aria-selected', 'true');
+  monitorTab.textContent = 'Usage Monitor';
+  const effSidebarTab = document.createElement('button');
+  effSidebarTab.setAttribute('role', 'tab');
+  effSidebarTab.setAttribute('aria-selected', 'false');
+  effSidebarTab.textContent = 'Usage Efficiency';
+  let effSidebarTabClicks = 0;
+  effSidebarTab.addEventListener('click', () => {
+    effSidebarTabClicks += 1;
+    monitorTab.setAttribute('aria-selected', 'false');
+    effSidebarTab.setAttribute('aria-selected', 'true');
+  });
+  rightTablist.appendChild(monitorTab);
+  rightTablist.appendChild(effSidebarTab);
+  rightPane.appendChild(rightTablist);
+
+  const effIframeMsgs = [];
+  const monitorIframeMsgs = [];
+  const effIframeWin = {
+    postMessage(payload, targetOrigin) {
+      effIframeMsgs.push({ payload, targetOrigin });
+    },
+  };
+  const monitorIframeWin = {
+    postMessage(payload, targetOrigin) {
+      monitorIframeMsgs.push({ payload, targetOrigin });
+    },
+  };
+  const effIframe = document.createElement('iframe');
+  effIframe.setAttribute('data-testid', 'sidecar-iframe');
+  effIframe.setAttribute('src', 'plugin://usage-monitor/efficiency');
+  effIframe.contentWindow = effIframeWin;
+  const monitorIframe = document.createElement('iframe');
+  monitorIframe.setAttribute('data-testid', 'sidecar-iframe');
+  monitorIframe.setAttribute('src', 'plugin://usage-monitor/');
+  monitorIframe.contentWindow = monitorIframeWin;
+  rightPane.appendChild(monitorIframe);
+  rightPane.appendChild(effIframe);
+  body.appendChild(rightPane);
+
   const sidebarSplit = document.createElement('div');
   sidebarSplit.setAttribute('data-testid', 'sidebar-split');
   const makeRow = (id, title) => {
@@ -405,6 +451,8 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
   const winListeners = new Map();
   const overlayCalls = [];
   const mutObservers = [];
+  const pendingTimeouts = new Map();
+  let nextTimerId = 1;
   const locationObj = {
     host: '127.0.0.1:45929',
     pathname: '/c/11111111-1111-4111-8111-111111111111',
@@ -444,6 +492,7 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
     __AGUsageMonitorOverlay: {
       openEfficiencyComparison(payload) {
         overlayCalls.push({ fn: 'open', payload });
+        return true;
       },
       closeEfficiencyComparison(payload) {
         overlayCalls.push({ fn: 'close', payload });
@@ -475,8 +524,18 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
     KeyboardEvent: MockKeyboardEvent,
     MutationObserver: TrackedObserver,
     PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
-    setTimeout: (fn) => { fn(); return 1; },
-    clearTimeout() {},
+    setTimeout: (fn, delay = 0) => {
+      if (delay <= 80) {
+        fn();
+        return 0;
+      }
+      const id = nextTimerId++;
+      pendingTimeouts.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      pendingTimeouts.delete(id);
+    },
     setInterval: () => 1,
     clearInterval() {},
   };
@@ -515,35 +574,91 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
     assert.ok(injectedBtn, 'Context menu must receive Usage efficiency item');
     assert.equal(injectedBtn.getAttribute('data-ag-eff-cid'), '22222222-2222-4222-8222-222222222222');
 
-    // Click Usage efficiency -> adds row 2, marks sidebar dot, mounts virtual tab, opens overlay
+    // Click Usage efficiency -> adds row 2, marks sidebar dot, focuses right-sidebar tab, posts command, never touches #ag-prism-pinned-tabs
     injectedBtn.click();
     ptApi.refresh();
 
     assert.equal(effApi.getItems().length, 1);
     assert.equal(effApi.getTabState().open, true);
     assert.equal(effApi.getTabState().active, true);
-    assert.equal(overlayCalls[0].fn, 'open');
+    assert.equal(effSidebarTabClicks, 1, 'Must click/focus right-sidebar Usage Efficiency tab');
     assert.ok(r2.row.querySelector('.ag-eff-compare-dot'), 'Row 2 must show compare color dot');
 
     const bar = document.getElementById('ag-prism-pinned-tabs');
-    assert.equal(bar.getAttribute('data-empty'), '0');
-    const effTab = bar.querySelector('.ag-pt-tab[data-eff-tab="1"]');
-    assert.ok(effTab, 'Virtual Usage efficiency tab should render in #ag-prism-pinned-tabs');
-    assert.equal(effTab.getAttribute('data-active'), '1');
-    assert.equal(effTab.querySelector('.ag-pt-label').textContent, 'Usage efficiency');
-    assert.equal(effTab.querySelector('.ag-pt-eff-count').textContent, '(1)');
+    assert.equal(bar.getAttribute('data-empty'), '1', 'Pinned-tabs bar must remain empty when no conversations are pinned');
+    assert.equal(bar.querySelector('.ag-pt-tab[data-eff-tab="1"]'), null, 'Must never render virtual Usage efficiency tab in pinned-tabs');
 
-    // Add row 1 as well -> tab count updates to (2)
-    effApi.addConversationAndOpen({ id: '11111111-1111-4111-8111-111111111111', title: 'Alpha Conversation' });
-    ptApi.refresh();
-    assert.equal(bar.querySelector('.ag-pt-tab[data-eff-tab="1"] .ag-pt-eff-count').textContent, '(2)');
+    assert.equal(effIframeMsgs.length, 1, 'Efficiency sidecar iframe must receive compare command');
+    assert.equal(effIframeMsgs[0].payload.type, 'ag-usage:efficiency-compare-command');
+    assert.equal(effIframeMsgs[0].payload.action, 'open');
+    assert.equal(effIframeMsgs[0].payload.items.length, 1);
+    assert.equal(effIframeMsgs[0].payload.items[0].id, '22222222-2222-4222-8222-222222222222');
+    assert.ok(pendingTimeouts.size >= 1, 'Retry timers should be queued before ack');
 
-    // Clicking virtual tab close button closes overlay & collapses empty bar
-    bar.querySelector('.ag-pt-tab[data-eff-tab="1"] .ag-pt-close').click();
-    ptApi.refresh();
-    assert.equal(effApi.getTabState().open, false);
-    assert.equal(overlayCalls.at(-1).fn, 'close');
-    assert.equal(bar.getAttribute('data-empty'), '1');
+    // Ack from efficiency iframe clears pending retries
+    windowObj.dispatchEvent({
+      type: 'message',
+      source: effIframeWin,
+      data: { type: 'ag-usage:efficiency-compare-ack', view: 'efficiency', count: 1 },
+    });
+    assert.equal(pendingTimeouts.size, 0, 'Ack from efficiency view must clear retry timers');
+
+    // Ready message from newly booted iframe triggers host state replay
+    const lateIframeMsgs = [];
+    const lateIframeWin = {
+      postMessage(payload) {
+        lateIframeMsgs.push(payload);
+      },
+    };
+    windowObj.dispatchEvent({
+      type: 'message',
+      source: lateIframeWin,
+      data: { type: 'ag-usage-monitor:efficiency-ready', view: 'efficiency', items: [] },
+    });
+    assert.equal(lateIframeMsgs.length, 1);
+    assert.equal(lateIframeMsgs[0].type, 'ag-usage:efficiency-compare-command');
+    assert.equal(lateIframeMsgs[0].items.length, 1);
+
+    // Reverse sync from efficiency iframe updates host localStorage, sidebar dots, and other iframes (without echoing to sender)
+    const effMsgsBeforeSync = effIframeMsgs.length;
+    const monMsgsBeforeSync = monitorIframeMsgs.length;
+    windowObj.dispatchEvent({
+      type: 'message',
+      source: effIframeWin,
+      data: {
+        type: 'ag-usage:efficiency-compare-sync',
+        view: 'efficiency',
+        items: [
+          { id: '11111111-1111-4111-8111-111111111111', title: 'Alpha Conversation', enabled: true, color: '#3b82f6' },
+        ],
+      },
+    });
+    assert.equal(effApi.getItems().length, 1);
+    assert.equal(effApi.getItems()[0].id, '11111111-1111-4111-8111-111111111111');
+    assert.ok(r1.row.querySelector('.ag-eff-compare-dot'), 'Row 1 must now show compare dot');
+    assert.equal(r2.row.querySelector('.ag-eff-compare-dot'), null, 'Row 2 dot must be removed after sync');
+    assert.equal(effIframeMsgs.length, effMsgsBeforeSync, 'Must not echo sync back to originating iframe');
+    assert.equal(monitorIframeMsgs.length, monMsgsBeforeSync + 1, 'Must fan out sync to sibling monitor iframe');
+
+    // Open request from monitor iframe re-focuses Usage Efficiency tab and broadcasts open command
+    monitorTab.setAttribute('aria-selected', 'true');
+    effSidebarTab.setAttribute('aria-selected', 'false');
+    windowObj.dispatchEvent({
+      type: 'message',
+      source: monitorIframeWin,
+      data: {
+        type: 'ag-usage:efficiency-compare-open-request',
+        activeId: '22222222-2222-4222-8222-222222222222',
+        items: [
+          { id: '11111111-1111-4111-8111-111111111111', title: 'Alpha Conversation', enabled: true, color: '#3b82f6' },
+          { id: '22222222-2222-4222-8222-222222222222', title: 'Beta Conversation', enabled: true, color: '#10b981' },
+        ],
+      },
+    });
+    assert.equal(effSidebarTabClicks, 2, 'open-request must re-focus Usage Efficiency tab');
+    assert.equal(effApi.getItems().length, 2);
+    assert.equal(effIframeMsgs.at(-1).payload.action, 'open');
+    assert.equal(effIframeMsgs.at(-1).payload.items.length, 2);
   } finally {
     effApi.destroy();
     ptApi.destroy();

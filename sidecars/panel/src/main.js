@@ -5,22 +5,39 @@
  */
 
 import { App } from './App.js';
+import { ConversationEfficiencyView } from './views/ConversationEfficiencyView.js';
 import { mountWindowOverlay } from './components/layout/WindowOverlayShell.js';
+import { h } from './core/domPatch.js';
 import {
   applyAppearanceToRoot,
   installPrismHostMessageThemeSync,
+  installSidecarEfficiencyCompareMessageBridge,
   installSidecarHomeSnapshotMessageBridge,
   installSidecarPerfTelemetryMessageBridge,
 } from './core/appearance.js';
 import { isWindowOverlayMode } from './core/httpClient.js';
 import { setI18nLanguage } from './i18n/index.js';
-import { fetchTelemetry, startAsyncTelemetryLoop, telemetryStore } from './store/telemetryStore.js';
+import {
+  fetchConversationEfficiency,
+  fetchTelemetry,
+  startAsyncTelemetryLoop,
+  telemetryStore,
+} from './store/telemetryStore.js';
+import { setEfficiencyCompareItems, uiStore } from './store/uiStore.js';
 
-async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
-  if (!mountTarget) return null;
-  const appInstance = App();
-  mountTarget.appendChild(appInstance.el);
+function isEfficiencySidebarRoute() {
+  try {
+    if (typeof window === 'undefined' || !window.location) return false;
+    const pathname = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
+    if (pathname === '/efficiency') return true;
+    const params = new URLSearchParams(window.location.search || '');
+    return params.get('view') === 'efficiency';
+  } catch {
+    return false;
+  }
+}
 
+function attachSharedThemeSync() {
   const syncDocAppearance = (settings) => {
     setI18nLanguage(settings?.language);
     if (typeof document !== 'undefined' && document.documentElement) {
@@ -73,7 +90,93 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
   const stopThemeMessageSync = installPrismHostMessageThemeSync(
     () => telemetryStore.getState().telemetry?.settings
   );
+
+  return () => {
+    hostThemeObserver?.disconnect?.();
+    colorSchemeMql?.removeEventListener?.('change', onHostThemeChange);
+    stopThemeMessageSync();
+    unsubAppearance();
+  };
+}
+
+async function bootstrapEfficiencySidebarApp(mountTarget = document.getElementById('app-root')) {
+  if (!mountTarget) return null;
+  if (typeof document !== 'undefined') {
+    document.title = 'Usage Efficiency';
+  }
+  const convEfficiencyView = ConversationEfficiencyView({
+    showBackButton: false,
+    deferInitialFetch: false,
+  });
+  const shellEl = h('main', { className: 'app-shell eff-standalone-shell', tabIndex: -1 }, [
+    convEfficiencyView.el,
+  ]);
+  mountTarget.appendChild(shellEl);
+
+  const stopThemeSync = attachSharedThemeSync();
+  const stopEfficiencyBridge = installSidecarEfficiencyCompareMessageBridge({
+    view: 'efficiency',
+    getItems: () => uiStore.getState().efficiencyCompareItems || [],
+    subscribeItems: (cb) =>
+      uiStore.subscribe((st) => st.efficiencyCompareItems, (items) => cb(items), {
+        immediate: false,
+      }),
+    onCommand: ({ items }) => {
+      const applied = setEfficiencyCompareItems(items, { persist: true });
+      const ids = applied.map((it) => it.id);
+      void fetchConversationEfficiency({ conversationIds: ids, force: false });
+      return applied;
+    },
+  });
+
+  void fetchTelemetry({ force: false });
+  const onSidebarVisible = () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    void fetchTelemetry({ force: false });
+    convEfficiencyView.refresh?.(false);
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onSidebarVisible);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', onSidebarVisible);
+  }
+
+  return {
+    appInstance: convEfficiencyView,
+    stopPolling: () => {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onSidebarVisible);
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', onSidebarVisible);
+      }
+      stopEfficiencyBridge();
+      stopThemeSync();
+      convEfficiencyView.destroy?.();
+    },
+  };
+}
+
+async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
+  if (!mountTarget) return null;
+  if (isEfficiencySidebarRoute()) {
+    return bootstrapEfficiencySidebarApp(mountTarget);
+  }
+  const appInstance = App();
+  mountTarget.appendChild(appInstance.el);
+
+  const stopThemeSync = attachSharedThemeSync();
   const stopSidecarHomeBridge = installSidecarHomeSnapshotMessageBridge();
+  const stopEfficiencyBridge = installSidecarEfficiencyCompareMessageBridge({
+    view: 'monitor',
+    getItems: () => uiStore.getState().efficiencyCompareItems || [],
+    subscribeItems: (cb) =>
+      uiStore.subscribe((st) => st.efficiencyCompareItems, (items) => cb(items), {
+        immediate: false,
+      }),
+    onCommand: ({ items }) => setEfficiencyCompareItems(items, { persist: true }),
+  });
   const stopSidecarPerfBridge = installSidecarPerfTelemetryMessageBridge({
     getSidebarPerfStats: () => ({
       domNodes: typeof document !== 'undefined' ? document.getElementsByTagName('*').length : 0,
@@ -101,12 +204,10 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('focus', onSidebarVisible);
       }
-      hostThemeObserver?.disconnect?.();
-      colorSchemeMql?.removeEventListener?.('change', onHostThemeChange);
-      stopThemeMessageSync();
+      stopThemeSync();
       stopSidecarHomeBridge();
+      stopEfficiencyBridge();
       stopSidecarPerfBridge();
-      unsubAppearance();
       stopPolling();
     },
   };

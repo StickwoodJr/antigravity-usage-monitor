@@ -197,6 +197,15 @@ app.page(
 );
 
 app.page(
+  '/efficiency',
+  async () =>
+    new Response(await readLocalAsync('index.html'), {
+      contentType: 'text/html; charset=utf-8',
+      headers: NO_STORE_HEADERS,
+    })
+);
+
+app.page(
   '/app.js',
   async () =>
     new Response(await readLocalAsync('app.js'), {

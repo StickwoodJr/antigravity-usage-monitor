@@ -6,6 +6,16 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const STORAGE_KEY = 'ag-um:eff-compare.v1';
   const COMPARE_EVENT = 'ag-usage:efficiency-compare-change';
+  const MSG_COMMAND = 'ag-usage:efficiency-compare-command';
+  const MSG_SYNC = 'ag-usage:efficiency-compare-sync';
+  const MSG_ACK = 'ag-usage:efficiency-compare-ack';
+  const MSG_READY = 'ag-usage-monitor:efficiency-ready';
+  const MSG_SIDECAR_READY = 'ag-usage-monitor:sidecar-ready';
+  const MSG_OPEN_REQUEST = 'ag-usage:efficiency-compare-open-request';
+  const SIDECAR_IFRAME_SEL =
+    'iframe[data-testid="sidecar-iframe"], iframe[src*="usage-monitor"], iframe[src*="/efficiency"], iframe[src^="plugin://"]';
+  const EFFICIENCY_TAB_LABEL_RE = /^usage\s*efficiency$/i;
+  const PLUGINS_MENU_ITEM_RE = /^plugins\b/i;
   const PALETTE = ['#10b981', '#3b82f6', '#f59e0b', '#a855f7', '#f43f5e', '#06b6d4'];
   const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const CONV_MENU_TEXT_RE = /\b(?:Rename|Pin|Unpin|Mark Unread|Mark Read|Archive|Unarchive|Delete)\b/i;
@@ -16,11 +26,9 @@
   let menuObserver = null;
   let decorateTimer = 0;
   let lastRowCtx = null; // { id, title, workspaceName, ts }
-
-  const tabState = {
-    open: false,
-    active: false,
-  };
+  let pendingCommand = null; // { action, items, activeId, ts, ackedByEfficiency }
+  let retryTimers = [];
+  let sidebarMenuTimers = [];
 
   const docOf = () => G.document || null;
   const winOf = () => (G.window && typeof G.window === 'object' ? G.window : G);
@@ -33,6 +41,7 @@
   };
 
   const normalizeId = (raw) => String(raw || '').trim().toLowerCase();
+  const normalizeLabel = (raw) => String(raw || '').replace(/\s+/g, ' ').trim();
 
   const pickNextColor = (items) => {
     const used = new Set((items || []).map((it) => it && it.color).filter(Boolean));
@@ -42,6 +51,38 @@
     return PALETTE[(items ? items.length : 0) % PALETTE.length];
   };
 
+  const sanitizeItems = (list) => {
+    const src = Array.isArray(list) ? list : [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < src.length; i += 1) {
+      const it = src[i];
+      const id = normalizeId(it && (it.id || it.cascadeId));
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        title: String((it && it.title) || '').trim() || ('Conversation ' + id.slice(0, 8)),
+        workspaceName: String((it && (it.workspaceName || it.project)) || '').trim(),
+        enabled: !it || it.enabled !== false,
+        color: it && typeof it.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(it.color)
+          ? it.color
+          : PALETTE[out.length % PALETTE.length],
+      });
+      if (out.length >= 12) break;
+    }
+    return out;
+  };
+
+  const hasStoredKey = () => {
+    try {
+      const s = storeOf();
+      return Boolean(s && s.getItem(STORAGE_KEY) !== null);
+    } catch {
+      return false;
+    }
+  };
+
   const readItems = () => {
     try {
       const s = storeOf();
@@ -49,25 +90,7 @@
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed && parsed.items) ? parsed.items : [];
-      const seen = new Set();
-      const out = [];
-      for (let i = 0; i < list.length; i += 1) {
-        const it = list[i];
-        const id = normalizeId(it && (it.id || it.cascadeId));
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        out.push({
-          id,
-          title: String((it && it.title) || '').trim() || ('Conversation ' + id.slice(0, 8)),
-          workspaceName: String((it && (it.workspaceName || it.project)) || '').trim(),
-          enabled: !it || it.enabled !== false,
-          color: it && typeof it.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(it.color)
-            ? it.color
-            : PALETTE[out.length % PALETTE.length],
-        });
-        if (out.length >= 12) break;
-      }
-      return out;
+      return sanitizeItems(list);
     } catch {
       return [];
     }
@@ -76,28 +99,276 @@
   const writeItems = (items) => {
     try {
       const s = storeOf();
-      if (s) s.setItem(STORAGE_KEY, JSON.stringify({ v: 1, items }));
+      if (s) s.setItem(STORAGE_KEY, JSON.stringify({ v: 1, items: sanitizeItems(items) }));
     } catch {}
   };
 
-  const emitCompareChange = () => {
+  const clearRetryTimers = () => {
+    for (let i = 0; i < retryTimers.length; i += 1) {
+      try { clearTimeout(retryTimers[i]); } catch {}
+    }
+    retryTimers = [];
+  };
+
+  const clearSidebarMenuTimers = () => {
+    for (let i = 0; i < sidebarMenuTimers.length; i += 1) {
+      try { clearTimeout(sidebarMenuTimers[i]); } catch {}
+    }
+    sidebarMenuTimers = [];
+  };
+
+  const isVisibleElement = (el) => {
+    if (!el || el.hidden === true || el.isConnected === false) return false;
+    if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+    const st = el.style;
+    if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
+    return true;
+  };
+
+  const triggerElementClick = (el) => {
+    if (!el) return false;
+    try {
+      if (typeof el.click === 'function') {
+        el.click();
+        return true;
+      }
+      if (typeof el.dispatchEvent === 'function') {
+        el.dispatchEvent({ type: 'click', bubbles: true, cancelable: true });
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+
+  const findEfficiencySidebarTab = () => {
+    const D = docOf();
+    if (!D || typeof D.querySelectorAll !== 'function') return null;
+    try {
+      const tabs = D.querySelectorAll('[role="tab"]');
+      for (const el of tabs) {
+        if (!el || !isVisibleElement(el)) continue;
+        if (el.closest && el.closest('#ag-prism-pinned-tabs, #ag-usage-monitor-portal')) continue;
+        const aria = normalizeLabel(el.getAttribute && el.getAttribute('aria-label'));
+        const title = normalizeLabel(el.getAttribute && el.getAttribute('title'));
+        const text = normalizeLabel(el.textContent);
+        if (
+          EFFICIENCY_TAB_LABEL_RE.test(aria) ||
+          EFFICIENCY_TAB_LABEL_RE.test(title) ||
+          EFFICIENCY_TAB_LABEL_RE.test(text)
+        ) {
+          return el;
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const isTabActive = (el) => {
+    if (!el || !el.getAttribute) return false;
+    return (
+      el.getAttribute('aria-selected') === 'true' ||
+      el.getAttribute('data-state') === 'active' ||
+      el.getAttribute('data-active') === '1'
+    );
+  };
+
+  const findAuxPaneAddButton = () => {
+    const D = docOf();
+    if (!D || typeof D.querySelectorAll !== 'function') return null;
+    try {
+      const tabs = Array.from(D.querySelectorAll('[role="tab"]')).filter(
+        (el) =>
+          el &&
+          isVisibleElement(el) &&
+          !(el.closest && el.closest('#ag-prism-pinned-tabs, #ag-usage-monitor-portal'))
+      );
+      for (const tab of tabs) {
+        const tablist = (tab.closest && tab.closest('[role="tablist"]')) || tab.parentElement;
+        if (!tablist) continue;
+        const scope = tablist.parentElement || tablist;
+        const btns = Array.from(scope.querySelectorAll('button, [role="button"]')).filter(
+          (b) => b && isVisibleElement(b) && (b.getAttribute && b.getAttribute('role')) !== 'tab'
+        );
+        for (const b of btns) {
+          const label = normalizeLabel(
+            `${(b.getAttribute && b.getAttribute('aria-label')) || ''} ${(b.getAttribute && b.getAttribute('title')) || ''} ${(b.getAttribute && b.getAttribute('data-testid')) || ''} ${b.textContent || ''}`
+          );
+          if (/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) continue;
+          if (/(?:add|new|open|plugin|panel|tab|more|\+)/i.test(label) || (b.getAttribute && b.getAttribute('aria-haspopup'))) {
+            return b;
+          }
+        }
+        const nextSib = tablist.nextElementSibling;
+        if (nextSib && isVisibleElement(nextSib)) {
+          const btn =
+            (nextSib.tagName && nextSib.tagName.toLowerCase() === 'button') ||
+            (nextSib.getAttribute && nextSib.getAttribute('role') === 'button')
+              ? nextSib
+              : nextSib.querySelector && nextSib.querySelector('button, [role="button"]');
+          if (btn && isVisibleElement(btn)) {
+            const label = normalizeLabel(
+              `${(btn.getAttribute && btn.getAttribute('aria-label')) || ''} ${(btn.getAttribute && btn.getAttribute('title')) || ''}`
+            );
+            if (!/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) return btn;
+          }
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const findOpenMenuCandidate = (pattern) => {
+    const D = docOf();
+    if (!D || typeof D.querySelectorAll !== 'function') return null;
+    try {
+      const items = D.querySelectorAll('[role="menuitem"], [role="option"], [data-radix-collection-item]');
+      for (const el of items) {
+        if (!el || !isVisibleElement(el)) continue;
+        if (el.closest && el.closest('#ag-usage-monitor-portal')) continue;
+        const text = normalizeLabel(el.textContent);
+        const aria = normalizeLabel(el.getAttribute && el.getAttribute('aria-label'));
+        if (pattern.test(text) || pattern.test(aria)) return el;
+      }
+    } catch {}
+    return null;
+  };
+
+  const focusOrOpenEfficiencySidebarTab = (items, activeId) => {
+    const existingTab = findEfficiencySidebarTab();
+    if (existingTab) {
+      if (!isTabActive(existingTab)) {
+        triggerElementClick(existingTab);
+      }
+      return true;
+    }
+
+    const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
+    if (ov && typeof ov.openEfficiencyComparison === 'function') {
+      try {
+        if (ov.openEfficiencyComparison({ items, activeId })) {
+          return true;
+        }
+      } catch {}
+    }
+
+    const immediateItem = findOpenMenuCandidate(EFFICIENCY_TAB_LABEL_RE);
+    if (immediateItem) {
+      triggerElementClick(immediateItem);
+      return true;
+    }
+
+    const addBtn = findAuxPaneAddButton();
+    if (addBtn) {
+      clearSidebarMenuTimers();
+      triggerElementClick(addBtn);
+      let attempts = 0;
+      const poll = () => {
+        attempts += 1;
+        const targetItem = findOpenMenuCandidate(EFFICIENCY_TAB_LABEL_RE);
+        if (targetItem) {
+          triggerElementClick(targetItem);
+          clearSidebarMenuTimers();
+          return;
+        }
+        const pluginsItem = findOpenMenuCandidate(PLUGINS_MENU_ITEM_RE);
+        if (pluginsItem && attempts >= 2) {
+          triggerElementClick(pluginsItem);
+        }
+        if (attempts < 10) {
+          const id = setTimeout(poll, 30);
+          sidebarMenuTimers.push(id);
+        }
+      };
+      const firstId = setTimeout(poll, 25);
+      sidebarMenuTimers.push(firstId);
+      return true;
+    }
+
+    return false;
+  };
+
+  const getSidecarFrames = () => {
+    const D = docOf();
+    if (!D || typeof D.querySelectorAll !== 'function') return [];
+    try {
+      return Array.from(D.querySelectorAll(SIDECAR_IFRAME_SEL));
+    } catch {
+      return [];
+    }
+  };
+
+  const postCommandToTarget = (targetWin, payload) => {
+    if (!targetWin || typeof targetWin.postMessage !== 'function') return false;
+    try {
+      targetWin.postMessage(payload, '*');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const broadcastCompareCommand = ({ action = 'sync', items = readItems(), activeId = '', excludeSource = null } = {}) => {
+    const frames = getSidecarFrames();
+    const payload = {
+      type: MSG_COMMAND,
+      action,
+      items: sanitizeItems(items),
+      activeId: normalizeId(activeId),
+    };
+    let sent = 0;
+    for (let i = 0; i < frames.length; i += 1) {
+      const cw = frames[i] && frames[i].contentWindow;
+      if (!cw || (excludeSource && cw === excludeSource)) continue;
+      if (postCommandToTarget(cw, payload)) sent += 1;
+    }
+    return sent;
+  };
+
+  const emitCompareChange = (items) => {
     const W = winOf();
-    const items = readItems();
+    const list = Array.isArray(items) ? items : readItems();
     try {
       if (W && typeof W.dispatchEvent === 'function' && typeof G.CustomEvent === 'function') {
+        const existingTab = findEfficiencySidebarTab();
         W.dispatchEvent(new G.CustomEvent(COMPARE_EVENT, {
           detail: {
-            items,
-            tabOpen: tabState.open,
-            tabActive: tabState.active,
+            items: list,
+            tabOpen: Boolean(existingTab),
+            tabActive: Boolean(existingTab && isTabActive(existingTab)),
           },
         }));
       }
     } catch {}
-    try {
-      G.__agPrismPinnedTabs?.refresh?.();
-      winOf()?.__agPrismPinnedTabs?.refresh?.();
-    } catch {}
+  };
+
+  const openRightSidebarWithItems = (items, activeId = '') => {
+    const clean = sanitizeItems(items);
+    const normActiveId = normalizeId(activeId);
+    pendingCommand = {
+      action: 'open',
+      items: clean,
+      activeId: normActiveId,
+      ts: Date.now(),
+      ackedByEfficiency: false,
+    };
+    clearRetryTimers();
+    broadcastCompareCommand({ action: 'open', items: clean, activeId: normActiveId });
+    focusOrOpenEfficiencySidebarTab(clean, normActiveId);
+
+    const retryDelays = [180, 550, 1300];
+    for (let i = 0; i < retryDelays.length; i += 1) {
+      const id = setTimeout(() => {
+        if (destroyed || !enabled) return;
+        if (!pendingCommand || pendingCommand.ackedByEfficiency) return;
+        if (Date.now() - pendingCommand.ts > 15000) return;
+        broadcastCompareCommand({
+          action: 'open',
+          items: readItems(),
+          activeId: pendingCommand.activeId,
+        });
+      }, retryDelays[i]);
+      retryTimers.push(id);
+    }
   };
 
   const extractRowIdFromFiber = (row) => {
@@ -228,7 +499,7 @@
         dot.setAttribute('data-eff-state', nextState);
       }
       dot.style && dot.style.setProperty && dot.style.setProperty('--ag-eff-dot-color', entry.color);
-      dot.setAttribute('title', entry.enabled ? 'Plotted on Usage efficiency' : 'In Usage efficiency (toggled off)');
+      dot.setAttribute('title', entry.enabled ? 'Plotted on Usage Efficiency' : 'In Usage Efficiency (toggled off)');
     }
   };
 
@@ -273,46 +544,18 @@
       ];
     }
     writeItems(next);
-    tabState.open = true;
-    tabState.active = true;
-    emitCompareChange();
     decorateSidebarDots();
-    const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
-    try {
-      ov && typeof ov.openEfficiencyComparison === 'function' && ov.openEfficiencyComparison({ items: next, activeId: id });
-    } catch {}
+    emitCompareChange(next);
+    openRightSidebarWithItems(next, id);
     return next;
   };
 
   const activateTab = () => {
-    tabState.open = true;
-    tabState.active = true;
-    emitCompareChange();
-    const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
-    try {
-      ov && typeof ov.openEfficiencyComparison === 'function' && ov.openEfficiencyComparison({ items: readItems() });
-    } catch {}
+    openRightSidebarWithItems(readItems(), '');
   };
 
-  const deactivateTab = () => {
-    if (!tabState.active) return;
-    tabState.active = false;
-    emitCompareChange();
-    const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
-    try {
-      ov && typeof ov.closeEfficiencyComparison === 'function' && ov.closeEfficiencyComparison({ keepTab: true });
-    } catch {}
-  };
-
-  const closeTab = () => {
-    tabState.open = false;
-    tabState.active = false;
-    emitCompareChange();
-    const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
-    try {
-      ov && typeof ov.closeEfficiencyComparison === 'function' && ov.closeEfficiencyComparison({ keepTab: false });
-    } catch {}
-  };
+  const deactivateTab = () => {};
+  const closeTab = () => {};
 
   const closeHostMenu = (menuEl) => {
     const D = docOf();
@@ -339,7 +582,6 @@
     const meta = expandedRow ? extractRowMeta(expandedRow) : null;
     if (meta) return { ...meta, ts: Date.now() };
     if (menuEl && CONV_MENU_TEXT_RE.test(String(menuEl.textContent || ''))) {
-      // Fallback: match active route if user right-clicked currently selected chat without row marker
       const m = String((winOf().location && winOf().location.pathname) || '').match(/\/c\/([a-f0-9-]{36})/i);
       if (m) return { id: m[1].toLowerCase(), title: '', workspaceName: '', ts: Date.now() };
     }
@@ -406,7 +648,6 @@
       if (ev && (ev.key === 'Enter' || ev.key === ' ')) triggerAction(ev);
     });
 
-    // Prefer inserting cleanly before Copy/Archive/Delete if located
     const menuItems = menuEl.querySelectorAll ? menuEl.querySelectorAll('[role="menuitem"]') : [];
     let anchor = null;
     for (const mi of menuItems) {
@@ -443,14 +684,6 @@
       if (meta) {
         lastRowCtx = { ...meta, ts: Date.now() };
       }
-      // If clicking directly on a row title (not its 3-dots trigger button or star) while efficiency tab is active, return to chat
-      const isTrigger = Boolean(
-        t.closest &&
-        t.closest('button, [aria-haspopup="menu"], .ag-pt-star-btn, [data-testid*="more"], [data-testid*="menu"]')
-      );
-      if (!isTrigger && ev.type === 'pointerdown' && ev.button === 0 && tabState.active) {
-        deactivateTab();
-      }
     }
   };
 
@@ -458,16 +691,62 @@
     if (!enabled || destroyed) return;
     if (!ev || ev.key === null || ev.key === STORAGE_KEY) {
       scheduleDecorate();
-      try { G.__agPrismPinnedTabs?.refresh?.(); } catch {}
+      broadcastCompareCommand({ action: 'sync', items: readItems() });
     }
   };
 
-  const onCompareEventSync = (ev) => {
-    if (!enabled || destroyed) return;
-    const detail = (ev && ev.detail) || {};
-    if (typeof detail.tabOpen === 'boolean') tabState.open = detail.tabOpen;
-    if (typeof detail.tabActive === 'boolean') tabState.active = detail.tabActive;
-    scheduleDecorate();
+  const onWindowMessage = (ev) => {
+    if (!enabled || destroyed || !ev) return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === MSG_READY || msg.type === MSG_SIDECAR_READY) {
+      const hasFreshPending = Boolean(pendingCommand && Date.now() - pendingCommand.ts < 15000);
+      if (hasFreshPending || hasStoredKey()) {
+        const items = readItems();
+        postCommandToTarget(ev.source, {
+          type: MSG_COMMAND,
+          action: hasFreshPending ? 'open' : 'sync',
+          items,
+          activeId: hasFreshPending ? pendingCommand.activeId : '',
+        });
+      } else if (Array.isArray(msg.items) && msg.items.length > 0) {
+        const adopted = sanitizeItems(msg.items);
+        if (adopted.length > 0) {
+          writeItems(adopted);
+          decorateSidebarDots();
+          emitCompareChange(adopted);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === MSG_ACK) {
+      if (msg.view === 'efficiency' && pendingCommand) {
+        pendingCommand.ackedByEfficiency = true;
+        clearRetryTimers();
+      }
+      return;
+    }
+
+    if (msg.type === MSG_SYNC && Array.isArray(msg.items)) {
+      const next = sanitizeItems(msg.items);
+      writeItems(next);
+      decorateSidebarDots();
+      emitCompareChange(next);
+      broadcastCompareCommand({ action: 'sync', items: next, excludeSource: ev.source });
+      return;
+    }
+
+    if (msg.type === MSG_OPEN_REQUEST) {
+      const next = Array.isArray(msg.items) ? sanitizeItems(msg.items) : readItems();
+      if (Array.isArray(msg.items)) {
+        writeItems(next);
+        decorateSidebarDots();
+        emitCompareChange(next);
+      }
+      openRightSidebarWithItems(next, msg.activeId || '');
+    }
   };
 
   const attach = () => {
@@ -479,7 +758,7 @@
       W.addEventListener('pointerdown', onPointerCapture, true);
       W.addEventListener('contextmenu', onPointerCapture, true);
       W.addEventListener('storage', onStorageSync);
-      W.addEventListener(COMPARE_EVENT, onCompareEventSync);
+      W.addEventListener('message', onWindowMessage);
     }
     if (!menuObserver && typeof G.MutationObserver === 'function' && D.body) {
       menuObserver = new G.MutationObserver((muts) => {
@@ -514,6 +793,9 @@
       clearTimeout(decorateTimer);
       decorateTimer = 0;
     }
+    clearRetryTimers();
+    clearSidebarMenuTimers();
+    pendingCommand = null;
     try { menuObserver && menuObserver.disconnect(); } catch {}
     menuObserver = null;
     const W = winOf();
@@ -521,7 +803,7 @@
       W.removeEventListener('pointerdown', onPointerCapture, true);
       W.removeEventListener('contextmenu', onPointerCapture, true);
       W.removeEventListener('storage', onStorageSync);
-      W.removeEventListener(COMPARE_EVENT, onCompareEventSync);
+      W.removeEventListener('message', onWindowMessage);
       listenersBound = false;
     }
     const D = docOf();
@@ -545,9 +827,10 @@
 
   const getTabState = () => {
     const items = readItems();
+    const existingTab = findEfficiencySidebarTab();
     return {
-      open: tabState.open,
-      active: tabState.active,
+      open: Boolean(existingTab),
+      active: Boolean(existingTab && isTabActive(existingTab)),
       activeCount: items.filter((i) => i.enabled).length,
       totalCount: items.length,
     };

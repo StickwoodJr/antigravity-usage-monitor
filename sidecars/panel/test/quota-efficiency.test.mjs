@@ -1365,4 +1365,132 @@ test('ConversationEfficiencyView + MultiEfficiencyChart UI: multi-series curves,
   assert.equal(backCalls, 1);
 });
 
+test('sidecar.json registers dedicated /efficiency right-sidebar view & sidecar efficiency message bridge syncs bidirectionally', async (t) => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const { dirname, resolve } = await import('node:path');
+  const {
+    installSidecarEfficiencyCompareMessageBridge,
+    postEfficiencyCompareOpenRequest,
+  } = await import('../src/core/appearance.js');
+  const {
+    clearEfficiencyCompareConversations,
+    removeEfficiencyCompareConversation,
+    setEfficiencyCompareItems,
+    toggleEfficiencyCompareConversation,
+    uiStore,
+  } = await import('../src/store/uiStore.js');
+
+  const panelDir = dirname(dirname(fileURLToPath(import.meta.url)));
+  const manifest = JSON.parse(readFileSync(resolve(panelDir, 'sidecar.json'), 'utf8'));
+  const effView = (manifest.ui_config?.views || []).find((v) => v.path === '/efficiency');
+  assert.ok(effView, 'sidecar.json must declare /efficiency view');
+  assert.equal(effView.entrypoint, 'SIDECAR_UI_ENTRYPOINT_AUX_PANE');
+  assert.equal(effView.title, 'Usage Efficiency');
+
+  const prevWin = globalThis.window;
+  const parentMessages = [];
+  const winListeners = new Map();
+  const mockParent = {
+    postMessage(payload, origin) {
+      parentMessages.push({ payload, origin });
+    },
+  };
+  globalThis.window = {
+    parent: mockParent,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
+  };
+
+  let stopBridge = null;
+  t.after(() => {
+    stopBridge?.();
+    clearEfficiencyCompareConversations();
+    globalThis.window = prevWin;
+  });
+
+  clearEfficiencyCompareConversations();
+  stopBridge = installSidecarEfficiencyCompareMessageBridge({
+    view: 'efficiency',
+    getItems: () => uiStore.getState().efficiencyCompareItems || [],
+    subscribeItems: (cb) =>
+      uiStore.subscribe((st) => st.efficiencyCompareItems, (items) => cb(items), {
+        immediate: false,
+      }),
+    onCommand: ({ items }) => setEfficiencyCompareItems(items, { persist: false }),
+  });
+
+  // Boot emits ready announcement to parent
+  assert.equal(parentMessages.length, 1);
+  assert.equal(parentMessages[0].payload.type, 'ag-usage-monitor:efficiency-ready');
+  assert.equal(parentMessages[0].payload.view, 'efficiency');
+
+  const dispatchHostMsg = (ev) => {
+    for (const fn of [...(winListeners.get('message') || [])]) fn(ev);
+  };
+
+  // Untrusted origin is ignored
+  dispatchHostMsg({
+    source: mockParent,
+    origin: 'https://evil.example.com',
+    data: {
+      type: 'ag-usage:efficiency-compare-command',
+      action: 'open',
+      items: [{ id: 'conv-bad', title: 'Bad', enabled: true, color: '#10b981' }],
+    },
+  });
+  assert.equal(uiStore.getState().efficiencyCompareItems.length, 0);
+
+  // Trusted local/Electron host origin applies items, sends ack, and does not echo sync
+  dispatchHostMsg({
+    source: mockParent,
+    origin: 'http://127.0.0.1:45929',
+    data: {
+      type: 'ag-usage:efficiency-compare-command',
+      action: 'open',
+      activeId: 'conv-one',
+      items: [
+        { id: 'conv-one', title: 'Conv One', enabled: true, color: '#10b981' },
+        { id: 'conv-two', title: 'Conv Two', enabled: true, color: '#3b82f6' },
+      ],
+    },
+  });
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(uiStore.getState().efficiencyCompareItems.length, 2);
+  assert.equal(parentMessages.length, 2, 'Should send ack without echoing sync back to host');
+  assert.equal(parentMessages[1].payload.type, 'ag-usage:efficiency-compare-ack');
+  assert.equal(parentMessages[1].payload.view, 'efficiency');
+  assert.equal(parentMessages[1].payload.count, 2);
+
+  // Local user toggle / removal pushes reverse sync to parent
+  toggleEfficiencyCompareConversation('conv-two', false);
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(parentMessages.at(-1).payload.type, 'ag-usage:efficiency-compare-sync');
+  assert.equal(parentMessages.at(-1).payload.items.find((i) => i.id === 'conv-two').enabled, false);
+
+  removeEfficiencyCompareConversation('conv-one');
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(parentMessages.at(-1).payload.type, 'ag-usage:efficiency-compare-sync');
+  assert.equal(parentMessages.at(-1).payload.items.length, 1);
+
+  // Open request helper posts to window.parent
+  assert.equal(
+    postEfficiencyCompareOpenRequest({
+      activeId: 'conv-two',
+      items: uiStore.getState().efficiencyCompareItems,
+    }),
+    true
+  );
+  assert.equal(parentMessages.at(-1).payload.type, 'ag-usage:efficiency-compare-open-request');
+  assert.equal(parentMessages.at(-1).payload.activeId, 'conv-two');
+});
+
 

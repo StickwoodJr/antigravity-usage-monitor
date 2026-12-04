@@ -19,6 +19,7 @@ import {
 } from '../core/domPatch.js';
 import { formatTokensPrecise, formatUsd } from '../core/formatters.js';
 import { i18nStore, t } from '../i18n/index.js';
+import { CustomScrollbar } from '../components/ui/CustomScrollbar.js';
 import { SegmentedControl } from '../components/ui/SegmentedControl.js';
 import { createMultiEfficiencyChart } from '../components/charts/MultiEfficiencyChart.js';
 import {
@@ -402,7 +403,7 @@ export const ConversationEfficiencyView = defineComponent({
     let lastRequestedIdsKey = '';
     let lastCatalogSig = '';
 
-    const rootEl = h('section', { className: 'view-panel eff-cmp-view' }, [
+    const innerEl = h('div', { className: 'eff-cmp-inner' }, [
       h('header', { className: 'eff-cmp-header' }, [
         h('div', { className: 'eff-cmp-header-text' }, [
           h('div', { className: 'eff-cmp-title-row' }, [titleEl, backBtn]),
@@ -428,6 +429,12 @@ export const ConversationEfficiencyView = defineComponent({
       ]),
       breakdownSectionEl,
     ]);
+
+    const scrollContentEl = h('section', { className: 'eff-cmp-view' }, [innerEl]);
+    const viewScrollbar = CustomScrollbar({
+      contentEl: scrollContentEl,
+      className: 'view-pane eff-cmp-scroll-host',
+    });
 
     addSelectEl.addEventListener('change', () => {
       const selectedCid = String(addSelectEl.value || '').trim().toLowerCase();
@@ -610,6 +617,7 @@ export const ConversationEfficiencyView = defineComponent({
           card.update(item, seriesById.get(item.id) || null, lens);
         },
       });
+      viewScrollbar.refresh();
     }
 
     const unsubUi = uiStore.subscribe(
@@ -644,12 +652,13 @@ export const ConversationEfficiencyView = defineComponent({
       unsubTel();
       unsubLocale();
       multiChart.destroy();
+      viewScrollbar.destroy();
     });
 
     const refresh = (force = false) => refreshComparisonDataIfNeeded(force);
     return {
-      el: rootEl,
-      refs: { refresh },
+      el: viewScrollbar.el,
+      refs: { refresh, viewScrollbar },
       methods: { refresh },
       onPropsChange: syncAll,
     };

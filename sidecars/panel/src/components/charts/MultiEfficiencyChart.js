@@ -250,11 +250,16 @@ export function createMultiEfficiencyChart() {
     const stageRect = stageEl.getBoundingClientRect ? stageEl.getBoundingClientRect() : null;
     if (stageRect && stageRect.width > 0) {
       const ratio = snapX / Math.max(1, viewW);
+      const measuredW = Number(tooltipEl.offsetWidth || 0);
+      const tipW =
+        measuredW > 0
+          ? Math.min(measuredW, Math.max(120, stageRect.width - 12))
+          : Math.min(260, Math.max(160, stageRect.width - 12));
       let px = ratio * stageRect.width + 14;
-      const tipW = Math.min(268, stageRect.width * 0.6);
-      if (px + tipW > stageRect.width - 8) {
-        px = Math.max(8, ratio * stageRect.width - tipW - 14);
+      if (px + tipW > stageRect.width - 6) {
+        px = ratio * stageRect.width - tipW - 14;
       }
+      px = Math.max(6, Math.min(Math.max(6, stageRect.width - tipW - 6), px));
       tooltipEl.style.left = `${Math.round(px)}px`;
       tooltipEl.style.top = '10px';
     } else if (clientX !== null) {
@@ -272,7 +277,7 @@ export function createMultiEfficiencyChart() {
       align = 'turn',
     } = lastState;
 
-    const plotW = Math.max(220, viewW - PAD_LEFT - PAD_RIGHT);
+    const plotW = Math.max(120, viewW - PAD_LEFT - PAD_RIGHT);
     const plotH = Math.max(110, VIEW_H - PAD_TOP - PAD_BOTTOM);
 
     patchAttr(svgEl, 'viewBox', `0 0 ${viewW} ${VIEW_H}`);
@@ -583,7 +588,7 @@ export function createMultiEfficiencyChart() {
   if (typeof window !== 'undefined' && typeof window.ResizeObserver === 'function') {
     resizeObs = new window.ResizeObserver((entries) => {
       const w = entries?.[0]?.contentRect?.width;
-      if (w && w > 240) {
+      if (w && w >= 180) {
         const rounded = Math.round(w);
         if (Math.abs(rounded - viewW) >= 8) {
           viewW = rounded;

@@ -4,7 +4,10 @@
  * while strictly isolating `#ag-usage-monitor-capsule` from font scaling.
  */
 
-import { PERF_TELEMETRY_MSG_TYPES } from '../../shared/window-bridge-protocol.mjs';
+import {
+  EFFICIENCY_COMPARE_MSG_TYPES,
+  PERF_TELEMETRY_MSG_TYPES,
+} from '../../shared/window-bridge-protocol.mjs';
 
 export const THEME_ACCENT_PRESETS = Object.freeze([
   { key: 'host', labelKey: 'settings.gen.accentHost', cssColor: '' },
@@ -809,5 +812,154 @@ export function installSidecarPerfTelemetryMessageBridge({ getSidebarPerfStats }
   window.addEventListener('message', onMessage);
   return () => {
     window.removeEventListener?.('message', onMessage);
+  };
+}
+
+/**
+ * Ask the Antigravity host window to open or focus the dedicated right-sidebar
+ * `Usage Efficiency` tab and sync the active compare selection.
+ *
+ * @param {{ items?: Array<object>, activeId?: string }} [payload]
+ * @returns {boolean}
+ */
+export function postEfficiencyCompareOpenRequest(payload = {}) {
+  if (
+    typeof window === 'undefined' ||
+    !window.parent ||
+    window.parent === window ||
+    typeof window.parent.postMessage !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    window.parent.postMessage(
+      {
+        type: EFFICIENCY_COMPARE_MSG_TYPES.openRequest,
+        items: Array.isArray(payload.items) ? payload.items : undefined,
+        activeId: String(payload.activeId || '').trim().toLowerCase(),
+      },
+      '*'
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Installs a bidirectional `window` `message` bridge between the Antigravity host window
+ * (`prism/efficiency-compare-bridge.js`) and the right-sidebar sidecar iframe so compare
+ * selections work reliably both locally and over SSH (where host `localStorage` and the
+ * `plugin://` sidecar origin are isolated).
+ *
+ * @param {{
+ *   view?: 'efficiency' | 'monitor',
+ *   onCommand?: (cmd: { action: string, items: Array<object>, activeId: string }) => Array<object> | void,
+ *   getItems?: () => Array<object>,
+ *   subscribeItems?: (cb: (items: Array<object>) => void) => (() => void),
+ * }} [options]
+ * @returns {() => void}
+ */
+export function installSidecarEfficiencyCompareMessageBridge({
+  view = 'monitor',
+  onCommand = null,
+  getItems = null,
+  subscribeItems = null,
+} = {}) {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    !window.parent ||
+    window.parent === window
+  ) {
+    return () => {};
+  }
+
+  let applyingFromHost = false;
+  let lastSyncedSig = '';
+
+  const serializeSig = (items) => {
+    try {
+      return JSON.stringify(Array.isArray(items) ? items : []);
+    } catch {
+      return '';
+    }
+  };
+
+  if (typeof getItems === 'function') {
+    lastSyncedSig = serializeSig(getItems());
+  }
+
+  const onMessage = (event) => {
+    if (!event || event.source !== window.parent) return;
+    if (!isTrustedSidecarParentOrigin(event.origin)) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.type !== EFFICIENCY_COMPARE_MSG_TYPES.command) {
+      return;
+    }
+    const items = Array.isArray(msg.items) ? msg.items : [];
+    const activeId = String(msg.activeId || '').trim().toLowerCase();
+    const action = String(msg.action || 'sync');
+    applyingFromHost = true;
+    try {
+      const applied =
+        typeof onCommand === 'function' ? onCommand({ action, items, activeId }) : items;
+      lastSyncedSig = serializeSig(Array.isArray(applied) ? applied : items);
+    } finally {
+      applyingFromHost = false;
+    }
+    const replyTarget = event.origin && event.origin !== 'null' ? event.origin : '*';
+    const ackPayload = {
+      type: EFFICIENCY_COMPARE_MSG_TYPES.ack,
+      view,
+      activeId,
+      count: items.length,
+    };
+    try {
+      event.source.postMessage(ackPayload, replyTarget);
+    } catch {
+      try {
+        event.source.postMessage(ackPayload, '*');
+      } catch {}
+    }
+  };
+
+  window.addEventListener('message', onMessage);
+
+  let unsubItems = null;
+  if (typeof subscribeItems === 'function') {
+    unsubItems = subscribeItems((items) => {
+      if (applyingFromHost) return;
+      const list = Array.isArray(items) ? items : [];
+      const sig = serializeSig(list);
+      if (sig === lastSyncedSig) return;
+      lastSyncedSig = sig;
+      try {
+        window.parent.postMessage(
+          {
+            type: EFFICIENCY_COMPARE_MSG_TYPES.sync,
+            view,
+            items: list,
+          },
+          '*'
+        );
+      } catch {}
+    });
+  }
+
+  try {
+    window.parent.postMessage(
+      {
+        type: EFFICIENCY_COMPARE_MSG_TYPES.ready,
+        view,
+        items: typeof getItems === 'function' ? getItems() : [],
+      },
+      '*'
+    );
+  } catch {}
+
+  return () => {
+    window.removeEventListener?.('message', onMessage);
+    if (typeof unsubItems === 'function') unsubItems();
   };
 }

@@ -61,6 +61,30 @@ function pickNextCompareColor(existingItems) {
   return EFFICIENCY_COMPARE_PALETTE[(existingItems?.length || 0) % EFFICIENCY_COMPARE_PALETTE.length];
 }
 
+export function sanitizeEfficiencyCompareItems(list) {
+  const src = Array.isArray(list) ? list : [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < src.length; i += 1) {
+    const item = src[i];
+    const id = normalizeCompareId(item?.id || item?.cascadeId);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
+      workspaceName: String(item?.workspaceName || item?.project || '').trim(),
+      enabled: item?.enabled !== false,
+      color:
+        typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+          ? item.color
+          : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+    });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 export function readEfficiencyCompareItems() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
@@ -68,26 +92,7 @@ export function readEfficiencyCompareItems() {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
-    const out = [];
-    const seen = new Set();
-    for (let i = 0; i < list.length; i += 1) {
-      const item = list[i];
-      const id = normalizeCompareId(item?.id || item?.cascadeId);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      out.push({
-        id,
-        title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
-        workspaceName: String(item?.workspaceName || item?.project || '').trim(),
-        enabled: item?.enabled !== false,
-        color:
-          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
-            ? item.color
-            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
-      });
-      if (out.length >= 12) break;
-    }
-    return out;
+    return sanitizeEfficiencyCompareItems(list);
   } catch {
     return [];
   }
@@ -236,6 +241,15 @@ export function syncEfficiencyCompareFromStorage() {
   const items = readEfficiencyCompareItems();
   uiStore.setState({ efficiencyCompareItems: items });
   return items;
+}
+
+export function setEfficiencyCompareItems(items, { persist = true } = {}) {
+  const cleaned = sanitizeEfficiencyCompareItems(items);
+  if (persist) {
+    writeEfficiencyCompareItems(cleaned);
+  }
+  uiStore.setState({ efficiencyCompareItems: cleaned });
+  return cleaned;
 }
 
 let toastSeq = 0;

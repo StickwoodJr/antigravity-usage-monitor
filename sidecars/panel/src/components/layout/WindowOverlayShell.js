@@ -15,10 +15,8 @@ import {
   WINDOW_OVERLAY_KEY,
   WINDOW_OVERLAY_METHODS,
   readInjectedWindowBridge,
-  EFFICIENCY_COMPARE_EVENT,
 } from '../../../shared/window-bridge-protocol.mjs';
 import { App } from '../../App.js';
-import { ConversationEfficiencyView } from '../../views/ConversationEfficiencyView.js';
 import {
   PANEL_SCALE_FACTORS,
   applyAppearanceToRoot,
@@ -73,7 +71,7 @@ import {
   triggerPluginUpdate,
 } from '../../store/telemetryStore.js';
 import {
-  setEfficiencyTabState,
+  setEfficiencyCompareItems,
   syncEfficiencyCompareFromStorage,
   uiStore,
 } from '../../store/uiStore.js';
@@ -1234,6 +1232,7 @@ function findNativeTopRightAnchor() {
 
 const SIDEBAR_EXTENSION_LABEL_RE =
   /^usage\s*(?:&\s*speed\s*)?monitor$/i;
+const EFFICIENCY_SIDEBAR_LABEL_RE = /^usage\s*efficiency$/i;
 const SWARM_SIDEBAR_LABEL_RE = /^swarm(?:\s+ui)?$/i;
 const PLUGINS_MENU_ITEM_RE = /^plugins\b/i;
 let activeSidebarOpenTimers = [];
@@ -1567,6 +1566,7 @@ function findSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
     const candidates = document.querySelectorAll('[role="tab"]');
     for (const el of candidates) {
       if (!el || isInsideOwnOverlay(el) || !isHostElementVisible(el)) continue;
+      if (el.closest?.('#ag-prism-pinned-tabs')) continue;
       const aria = normalizeMenuLabel(el.getAttribute?.('aria-label'));
       const title = normalizeMenuLabel(el.getAttribute?.('title'));
       const text = normalizeMenuLabel(el.textContent);
@@ -1582,6 +1582,112 @@ function findSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
     return null;
   }
   return null;
+}
+
+function findAuxPaneAddTabButton() {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+    return null;
+  }
+  try {
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]')).filter(
+      (el) =>
+        el &&
+        !isInsideOwnOverlay(el) &&
+        isHostElementVisible(el) &&
+        !el.closest?.('#ag-prism-pinned-tabs')
+    );
+    for (const tab of tabs) {
+      const tablist = tab.closest?.('[role="tablist"]') || tab.parentElement;
+      if (!tablist) continue;
+      const scope = tablist.parentElement || tablist;
+      const btns = Array.from(scope.querySelectorAll('button, [role="button"]')).filter(
+        (b) =>
+          b &&
+          !isInsideOwnOverlay(b) &&
+          isHostElementVisible(b) &&
+          b.getAttribute?.('role') !== 'tab'
+      );
+      for (const b of btns) {
+        const label = `${b.getAttribute?.('aria-label') || ''} ${b.getAttribute?.('title') || ''} ${b.getAttribute?.('data-testid') || ''} ${b.textContent || ''}`.trim();
+        if (/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) continue;
+        if (/(?:add|new|open|plugin|panel|tab|more|\+)/i.test(label) || b.getAttribute?.('aria-haspopup')) {
+          return b;
+        }
+      }
+      const nextSib = tablist.nextElementSibling;
+      if (nextSib && !isInsideOwnOverlay(nextSib) && isHostElementVisible(nextSib)) {
+        const btn =
+          nextSib.tagName?.toLowerCase() === 'button' || nextSib.getAttribute?.('role') === 'button'
+            ? nextSib
+            : nextSib.querySelector?.('button, [role="button"]');
+        if (btn && !isInsideOwnOverlay(btn) && isHostElementVisible(btn)) {
+          const label = `${btn.getAttribute?.('aria-label') || ''} ${btn.getAttribute?.('title') || ''}`;
+          if (!/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) return btn;
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function focusOrOpenSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+  const existingTab = findSidebarExtensionTab(labelPattern);
+  if (existingTab) {
+    if (!isSidebarTabActive(existingTab)) {
+      triggerHostElementClick(existingTab);
+    }
+    return true;
+  }
+
+  const immediateMenuItem = findOpenMenuItem(labelPattern, null, null);
+  if (immediateMenuItem) {
+    triggerHostElementClick(immediateMenuItem);
+    return true;
+  }
+
+  const addBtn = findAuxPaneAddTabButton();
+  if (addBtn) {
+    clearPendingSidebarOpenTimers();
+    const beforeBodyChildren =
+      typeof document !== 'undefined' && document.body?.children
+        ? new Set(Array.from(document.body.children))
+        : null;
+    const beforeTargetEls = new Set(findAllExactMenuCandidates(labelPattern, document));
+    const beforePluginsEls = new Set(findAllExactMenuCandidates(PLUGINS_MENU_ITEM_RE, document));
+    triggerHostElementClick(addBtn);
+
+    let attempts = 0;
+    let pluginsHoverAttempts = 0;
+    const pollAddMenu = () => {
+      attempts += 1;
+      const targetItem = findOpenMenuItem(labelPattern, beforeTargetEls, beforeBodyChildren);
+      if (targetItem) {
+        triggerHostElementClick(targetItem);
+        clearPendingSidebarOpenTimers();
+        return;
+      }
+      const pluginsItem = findOpenMenuItem(
+        PLUGINS_MENU_ITEM_RE,
+        beforePluginsEls,
+        beforeBodyChildren
+      );
+      if (pluginsItem) {
+        openPluginsSubmenuElement(pluginsItem, pluginsHoverAttempts);
+        pluginsHoverAttempts += 1;
+      }
+      if (attempts < 10) {
+        scheduleSidebarOpenTimer(pollAddMenu, 25);
+      } else {
+        openSidebarExtension(capsuleHostEl, labelPattern);
+      }
+    };
+    scheduleSidebarOpenTimer(pollAddMenu, 20);
+    return true;
+  }
+
+  return openSidebarExtension(capsuleHostEl, labelPattern);
 }
 
 function isMenuTriggerCurrentlyOpen(trigger) {
@@ -2310,16 +2416,6 @@ export function mountWindowOverlay() {
   // 完整四标签悬浮容器（首次打开主弹窗时按需懒挂载 App，彻底消除宿主窗口冷启动开销）
   uiStore.setState({ monitorVisible: false });
   let appInstance = null;
-  const efficiencyStageEl = h(
-    'div',
-    {
-      className: 'wm-efficiency-stage',
-      role: 'region',
-      'aria-label': t('eff.compareTitle'),
-      hidden: true,
-    },
-    []
-  );
 
   const popoverEl = h(
     'div',
@@ -2364,7 +2460,7 @@ export function mountWindowOverlay() {
     for (const entry of turnSummaryHosts.values()) {
       applyAppearanceToRoot(entry.host, settings, { includeFontScale: true, colorScheme });
     }
-    for (const el of [popoverEl, hoverTipEl, multiPanelEl, efficiencyStageEl]) {
+    for (const el of [popoverEl, hoverTipEl, multiPanelEl]) {
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
         el.setAttribute?.('data-font-scale', scaleKey);
       }
@@ -2381,7 +2477,6 @@ export function mountWindowOverlay() {
     }
   }
 
-  portalShadow.appendChild(efficiencyStageEl);
   portalShadow.appendChild(multiPanelEl);
   portalShadow.appendChild(hoverTipEl);
   portalShadow.appendChild(popoverEl);
@@ -3515,85 +3610,6 @@ export function mountWindowOverlay() {
     }
   }
 
-  let efficiencyStageOpen = false;
-  let efficiencyViewInstance = null;
-  let effApplyingExternalSync = false;
-
-  function positionEfficiencyStage() {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 800;
-    const ptBar = document.getElementById?.('ag-prism-pinned-tabs') || null;
-    const titlebar = document.querySelector?.('[class*="@container/titlebar"]') || null;
-    const convView = document.querySelector?.('[data-testid="conversation-view"]') || null;
-    const ptRect = ptBar?.getBoundingClientRect?.();
-    const tbRect = titlebar?.getBoundingClientRect?.();
-    const mainEl =
-      (ptRect && ptRect.width > 200 ? ptBar.parentElement : null) ||
-      (tbRect && tbRect.width > 200 ? titlebar.parentElement?.parentElement || titlebar : null) ||
-      convView;
-    const mainRect = mainEl?.getBoundingClientRect?.();
-    let left = mainRect && mainRect.width > 200 ? Math.round(mainRect.left) : 0;
-    const right = mainRect && mainRect.width > 200 ? Math.round(mainRect.right) : vw;
-    if (left < 40) {
-      const sampleRow = document.querySelector?.('[data-testid="conversation-row-sidebar"]');
-      const rowRect = sampleRow?.getBoundingClientRect?.();
-      if (rowRect && rowRect.width > 80 && rowRect.right < vw * 0.55) {
-        left = Math.max(left, Math.round(rowRect.right + 8));
-      }
-    }
-    const barBottom = Math.max(
-      ptRect && ptRect.height > 0 ? ptRect.bottom : 0,
-      tbRect && tbRect.height > 0 ? tbRect.bottom : 0
-    );
-    const top = Math.max(0, Math.min(vh - 180, Math.round(barBottom || 40)));
-    const width = Math.max(280, Math.min(vw - left, right - left));
-    const height = Math.max(220, vh - top);
-    efficiencyStageEl.style.left = `${left}px`;
-    efficiencyStageEl.style.top = `${top}px`;
-    efficiencyStageEl.style.width = `${width}px`;
-    efficiencyStageEl.style.height = `${height}px`;
-  }
-
-  function ensureEfficiencyViewMounted() {
-    if (efficiencyViewInstance || disposed) return efficiencyViewInstance;
-    efficiencyViewInstance = ConversationEfficiencyView({
-      showBackButton: true,
-      onBack: () => setEfficiencyStageOpen(false, { keepTab: true }),
-    });
-    if (efficiencyViewInstance?.el) {
-      efficiencyStageEl.appendChild(efficiencyViewInstance.el);
-    }
-    return efficiencyViewInstance;
-  }
-
-  function setEfficiencyStageOpen(
-    nextOpen,
-    { keepTab = true, skipUiSync = false, instant = false } = {}
-  ) {
-    if (disposed) return;
-    const targetOpen = Boolean(nextOpen);
-    efficiencyStageOpen = targetOpen;
-    if (targetOpen) {
-      ensureEfficiencyViewMounted();
-      positionEfficiencyStage();
-    }
-    patchClasses(efficiencyStageEl, { 'is-instant': Boolean(instant && targetOpen) });
-    patchAttr(efficiencyStageEl, 'hidden', !targetOpen);
-    if (!skipUiSync) {
-      setEfficiencyTabState({
-        open: targetOpen ? true : Boolean(keepTab),
-        active: targetOpen,
-      });
-    }
-    if (targetOpen) {
-      efficiencyViewInstance?.refresh?.(false);
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => positionEfficiencyStage());
-      }
-    }
-  }
-
   function setMultiOpen(nextOpen, { pinned = false, instant = false } = {}) {
     const targetOpen = Boolean(nextOpen);
     if (targetOpen && multiLeaveTimer) {
@@ -3958,7 +3974,6 @@ export function mountWindowOverlay() {
       patchAttr(topbarUpdateBtn, 'aria-label', t('capsule.ariaUpdateTitle'));
       patchAttr(topbarUpdateBtn, 'title', t('capsule.ariaUpdateTitle'));
       patchAttr(multiPanelEl, 'aria-label', t('multi.ariaDialog'));
-      patchAttr(efficiencyStageEl, 'aria-label', t('eff.compareTitle'));
       patchAttr(popoverEl, 'aria-label', t('capsule.ariaMonitor'));
       patchText(multiPinBadge, t('multi.pinned'));
       patchText(multiEmptyTextEl, t('multi.empty'));
@@ -4014,10 +4029,6 @@ export function mountWindowOverlay() {
       }
       if (multiOpen) {
         setMultiOpen(false);
-        return;
-      }
-      if (efficiencyStageOpen) {
-        setEfficiencyStageOpen(false, { keepTab: true });
       }
     }
   };
@@ -4034,63 +4045,7 @@ export function mountWindowOverlay() {
   };
   const onWindowResize = () => {
     updateResponsiveLayout();
-    if (efficiencyStageOpen) positionEfficiencyStage();
   };
-
-  const onEfficiencyCompareEvent = (ev) => {
-    if (disposed) return;
-    const detail = ev?.detail || {};
-    if (detail.source === 'overlay') return;
-    effApplyingExternalSync = true;
-    try {
-      syncEfficiencyCompareFromStorage();
-      const nextOpen =
-        typeof detail.tabOpen === 'boolean'
-          ? detail.tabOpen
-          : uiStore.getState().efficiencyTabOpen;
-      const nextActive =
-        typeof detail.tabActive === 'boolean'
-          ? detail.tabActive
-          : uiStore.getState().efficiencyTabActive;
-      setEfficiencyTabState({ open: nextOpen, active: nextActive });
-      setEfficiencyStageOpen(Boolean(nextOpen && nextActive), {
-        keepTab: Boolean(nextOpen),
-        skipUiSync: true,
-      });
-    } finally {
-      effApplyingExternalSync = false;
-    }
-  };
-
-  const unsubEfficiencyStage = uiStore.subscribe(
-    (s) => [s.efficiencyCompareItems, s.efficiencyTabOpen, s.efficiencyTabActive],
-    (state) => {
-      if (disposed || effApplyingExternalSync) return;
-      const shouldBeOpen = Boolean(state.efficiencyTabOpen && state.efficiencyTabActive);
-      if (shouldBeOpen !== efficiencyStageOpen) {
-        setEfficiencyStageOpen(shouldBeOpen, {
-          keepTab: Boolean(state.efficiencyTabOpen),
-          skipUiSync: true,
-        });
-      }
-      try {
-        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-          window.dispatchEvent(
-            new CustomEvent(EFFICIENCY_COMPARE_EVENT, {
-              detail: {
-                source: 'overlay',
-                items: state.efficiencyCompareItems,
-                tabOpen: state.efficiencyTabOpen,
-                tabActive: state.efficiencyTabActive,
-              },
-            })
-          );
-        }
-        window?.__agPrismPinnedTabs?.refresh?.();
-      } catch {}
-    },
-    { immediate: false }
-  );
   const onPopState = () => syncHostRouteIfChanged();
   const onOpenMonitorRequest = () => {
     if (disposed) return;
@@ -4352,20 +4307,6 @@ export function mountWindowOverlay() {
   window.addEventListener?.('resize', onWindowResize);
   window.addEventListener?.('popstate', onPopState);
   window.addEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
-  window.addEventListener?.(EFFICIENCY_COMPARE_EVENT, onEfficiencyCompareEvent);
-  try {
-    const bridgeTab = window?.__agPrismEfficiencyCompare?.getTabState?.();
-    if (bridgeTab?.open && bridgeTab?.active) {
-      effApplyingExternalSync = true;
-      try {
-        syncEfficiencyCompareFromStorage();
-        setEfficiencyTabState({ open: true, active: true });
-        setEfficiencyStageOpen(true, { skipUiSync: true, instant: true });
-      } finally {
-        effApplyingExternalSync = false;
-      }
-    }
-  } catch {}
   if (typeof navigator !== 'undefined') {
     navigator.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
   }
@@ -4392,7 +4333,6 @@ export function mountWindowOverlay() {
       }
     }
     syncChatTurnSummaries();
-    if (efficiencyStageOpen) positionEfficiencyStage();
   }, 1200);
 
   ensureCapsuleDocked();
@@ -4487,36 +4427,23 @@ export function mountWindowOverlay() {
     },
     [WINDOW_OVERLAY_METHODS.openEfficiencyComparison](payload = {}) {
       if (disposed) return false;
-      effApplyingExternalSync = true;
-      try {
+      if (Array.isArray(payload?.items)) {
+        setEfficiencyCompareItems(payload.items, { persist: true });
+      } else {
         syncEfficiencyCompareFromStorage();
-        setEfficiencyTabState({ open: true, active: true });
-        setEfficiencyStageOpen(true, {
-          skipUiSync: true,
-          instant: Boolean(payload?.instant),
-        });
-      } finally {
-        effApplyingExternalSync = false;
       }
-      return true;
+      return focusOrOpenSidebarExtension(capsuleHost, EFFICIENCY_SIDEBAR_LABEL_RE);
     },
-    [WINDOW_OVERLAY_METHODS.closeEfficiencyComparison](payload = {}) {
+    [WINDOW_OVERLAY_METHODS.closeEfficiencyComparison]() {
       if (disposed) return false;
-      const keepTab = payload?.keepTab !== false;
-      effApplyingExternalSync = true;
-      try {
-        setEfficiencyTabState({ open: keepTab, active: false });
-        setEfficiencyStageOpen(false, { keepTab, skipUiSync: true });
-      } finally {
-        effApplyingExternalSync = false;
-      }
       return true;
     },
     [WINDOW_OVERLAY_METHODS.getEfficiencyCompareState]() {
       const st = uiStore.getState();
+      const existingTab = findSidebarExtensionTab(EFFICIENCY_SIDEBAR_LABEL_RE);
       return {
-        open: Boolean(st.efficiencyTabOpen),
-        active: Boolean(st.efficiencyTabActive),
+        open: Boolean(existingTab),
+        active: Boolean(existingTab && isSidebarTabActive(existingTab)),
         items: Array.isArray(st.efficiencyCompareItems) ? st.efficiencyCompareItems : [],
       };
     },
@@ -4623,12 +4550,6 @@ export function mountWindowOverlay() {
       window.removeEventListener?.('resize', onWindowResize);
       window.removeEventListener?.('popstate', onPopState);
       window.removeEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
-      window.removeEventListener?.(EFFICIENCY_COMPARE_EVENT, onEfficiencyCompareEvent);
-      unsubEfficiencyStage?.();
-      try {
-        efficiencyViewInstance?.destroy?.();
-      } catch {}
-      efficiencyViewInstance = null;
       if (typeof navigator !== 'undefined') {
         navigator.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);
       }
