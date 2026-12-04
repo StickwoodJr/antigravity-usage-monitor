@@ -40641,7 +40641,8 @@ function findNativeTopRightAnchor() {
 
 const SIDEBAR_EXTENSION_LABEL_RE =
   /^usage\s*(?:&\s*speed\s*)?monitor$/i;
-const EFFICIENCY_SIDEBAR_LABEL_RE = /^usage\s*efficiency$/i;
+const EFFICIENCY_SIDEBAR_LABEL_RE =
+  /^(?:usage\s*monitor\s*[-:–—/·]\s*)?usage\s*efficiency$/i;
 const SWARM_SIDEBAR_LABEL_RE = /^swarm(?:\s+ui)?$/i;
 const PLUGINS_MENU_ITEM_RE = /^plugins\b/i;
 let activeSidebarOpenTimers = [];
@@ -40680,6 +40681,8 @@ function isSidebarTabActive(el) {
   if (
     el.getAttribute?.('aria-selected') === 'true' ||
     el.getAttribute?.('aria-pressed') === 'true' ||
+    el.getAttribute?.('data-active') === 'true' ||
+    el.getAttribute?.('data-active') === '1' ||
     el.getAttribute?.('data-state') === 'active'
   ) {
     return true;
@@ -40689,7 +40692,9 @@ function isSidebarTabActive(el) {
 
 function isInsideOwnOverlay(el) {
   return Boolean(
-    el?.closest?.(`#${CAPSULE_HOST_ID}, #${PORTAL_HOST_ID}, .${TURN_SUMMARY_HOST_CLASS}`)
+    el?.closest?.(
+      `#${CAPSULE_HOST_ID}, #${PORTAL_HOST_ID}, .${TURN_SUMMARY_HOST_CLASS}, [data-ag-owned="1"], .ag-eff-menu-item, #ag-prism-pinned-tabs`
+    )
   );
 }
 
@@ -40971,20 +40976,27 @@ function findSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
     return null;
   }
+  const matchesTarget = (el) => {
+    if (!el || isInsideOwnOverlay(el) || !isHostElementVisible(el)) return false;
+    if (el.closest?.('#ag-prism-pinned-tabs, [data-testid="new-tab-search-input"]')) return false;
+    const aria = normalizeMenuLabel(el.getAttribute?.('aria-label'));
+    const title = normalizeMenuLabel(el.getAttribute?.('title'));
+    const text = normalizeMenuLabel(el.textContent);
+    if (/\bclose\b/i.test(aria) || /\bclose\b/i.test(title) || /\bclose\b/i.test(text)) {
+      return false;
+    }
+    return labelPattern.test(aria) || labelPattern.test(title) || labelPattern.test(text);
+  };
   try {
-    const candidates = document.querySelectorAll('[role="tab"]');
-    for (const el of candidates) {
-      if (!el || isInsideOwnOverlay(el) || !isHostElementVisible(el)) continue;
-      if (el.closest?.('#ag-prism-pinned-tabs')) continue;
-      const aria = normalizeMenuLabel(el.getAttribute?.('aria-label'));
-      const title = normalizeMenuLabel(el.getAttribute?.('title'));
-      const text = normalizeMenuLabel(el.textContent);
-      if (
-        labelPattern.test(aria) ||
-        labelPattern.test(title) ||
-        labelPattern.test(text)
-      ) {
-        return el;
+    const tabCandidates = document.querySelectorAll('.agy-aux-tab, [role="tab"]');
+    for (const el of tabCandidates) {
+      if (matchesTarget(el)) return el;
+    }
+    const auxSplit = document.querySelector?.('[data-testid="aux-pane-split"]');
+    if (auxSplit?.querySelectorAll) {
+      const auxBtns = auxSplit.querySelectorAll('button, [role="button"], [role="option"]');
+      for (const el of auxBtns) {
+        if (matchesTarget(el)) return el;
       }
     }
   } catch {
@@ -40993,19 +41005,59 @@ function findSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
   return null;
 }
 
+function ensureAuxPaneExpanded() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+    return;
+  }
+  try {
+    const auxSash = document.querySelector('[data-testid="aux-pane-sash"]');
+    const auxSplit = document.querySelector('[data-testid="aux-pane-split"]');
+    const auxPane = auxSash?.nextElementSibling || auxSplit?.lastElementChild || null;
+    if (auxPane?.getBoundingClientRect) {
+      const r = auxPane.getBoundingClientRect();
+      if (r && r.width > 0 && r.width < 40) {
+        const toggle = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+        if (toggle && !isInsideOwnOverlay(toggle)) {
+          triggerHostElementClick(toggle);
+        }
+      }
+    }
+  } catch {}
+}
+
+function findPluginsSubmenuTrigger(beforePluginsEls = null, beforeBodyChildren = null) {
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    try {
+      const explicit = document.querySelector('[data-testid="plugins-submenu-trigger"]');
+      if (explicit && !isInsideOwnOverlay(explicit) && isHostElementVisible(explicit)) {
+        return explicit;
+      }
+    } catch {}
+  }
+  return findOpenMenuItem(PLUGINS_MENU_ITEM_RE, beforePluginsEls, beforeBodyChildren);
+}
+
 function findAuxPaneAddTabButton() {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
     return null;
   }
   try {
-    const tabs = Array.from(document.querySelectorAll('[role="tab"]')).filter(
-      (el) =>
-        el &&
-        !isInsideOwnOverlay(el) &&
-        isHostElementVisible(el) &&
-        !el.closest?.('#ag-prism-pinned-tabs')
-    );
-    for (const tab of tabs) {
+    const auxSplit = document.querySelector?.('[data-testid="aux-pane-split"]');
+    const auxTabs = Array.from(
+      document.querySelectorAll('.agy-aux-tab, [data-testid="aux-pane-split"] [role="tab"]')
+    ).filter((el) => el && !isInsideOwnOverlay(el) && isHostElementVisible(el));
+    const fallbackTabs =
+      auxTabs.length > 0
+        ? auxTabs
+        : Array.from(document.querySelectorAll('[role="tab"]')).filter(
+            (el) =>
+              el &&
+              !isInsideOwnOverlay(el) &&
+              isHostElementVisible(el) &&
+              !el.closest?.('#ag-prism-pinned-tabs')
+          );
+
+    for (const tab of fallbackTabs) {
       const tablist = tab.closest?.('[role="tablist"]') || tab.parentElement;
       if (!tablist) continue;
       const scope = tablist.parentElement || tablist;
@@ -41014,11 +41066,12 @@ function findAuxPaneAddTabButton() {
           b &&
           !isInsideOwnOverlay(b) &&
           isHostElementVisible(b) &&
-          b.getAttribute?.('role') !== 'tab'
+          b.getAttribute?.('role') !== 'tab' &&
+          !b.classList?.contains?.('agy-aux-tab')
       );
       for (const b of btns) {
         const label = `${b.getAttribute?.('aria-label') || ''} ${b.getAttribute?.('title') || ''} ${b.getAttribute?.('data-testid') || ''} ${b.textContent || ''}`.trim();
-        if (/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) continue;
+        if (/(?:close|maxim|minim|collapse|dismiss|customize)/i.test(label)) continue;
         if (/(?:add|new|open|plugin|panel|tab|more|\+)/i.test(label) || b.getAttribute?.('aria-haspopup')) {
           return b;
         }
@@ -41031,7 +41084,20 @@ function findAuxPaneAddTabButton() {
             : nextSib.querySelector?.('button, [role="button"]');
         if (btn && !isInsideOwnOverlay(btn) && isHostElementVisible(btn)) {
           const label = `${btn.getAttribute?.('aria-label') || ''} ${btn.getAttribute?.('title') || ''}`;
-          if (!/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) return btn;
+          if (!/(?:close|maxim|minim|collapse|dismiss|customize)/i.test(label)) return btn;
+        }
+      }
+    }
+
+    if (auxSplit?.querySelectorAll) {
+      const btns = Array.from(auxSplit.querySelectorAll('button, [role="button"]')).filter(
+        (b) => b && !isInsideOwnOverlay(b) && isHostElementVisible(b) && !b.classList?.contains?.('agy-aux-tab')
+      );
+      for (const b of btns) {
+        const label = `${b.getAttribute?.('aria-label') || ''} ${b.getAttribute?.('title') || ''} ${b.getAttribute?.('data-testid') || ''} ${b.textContent || ''}`.trim();
+        if (/(?:close|maxim|minim|collapse|dismiss|customize)/i.test(label)) continue;
+        if (/(?:new\s*tab|add\s*tab|open\s*tab|^\+$)/i.test(label)) {
+          return b;
         }
       }
     }
@@ -41041,12 +41107,53 @@ function findAuxPaneAddTabButton() {
   return null;
 }
 
+function tryOpenViaAuxPaneAddButton(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+  const addBtn = findAuxPaneAddTabButton();
+  if (!addBtn) return false;
+  clearPendingSidebarOpenTimers();
+  const beforeBodyChildren =
+    typeof document !== 'undefined' && document.body?.children
+      ? new Set(Array.from(document.body.children))
+      : null;
+  const beforeTargetEls = new Set(findAllExactMenuCandidates(labelPattern, document));
+  const beforePluginsEls = new Set(findAllExactMenuCandidates(PLUGINS_MENU_ITEM_RE, document));
+  triggerHostElementClick(addBtn);
+
+  let attempts = 0;
+  let pluginsHoverAttempts = 0;
+  const pollAddMenu = () => {
+    attempts += 1;
+    const targetItem =
+      findOpenMenuItem(labelPattern, beforeTargetEls, beforeBodyChildren) ||
+      (() => {
+        const direct = findSidebarExtensionTab(labelPattern);
+        return direct && !beforeTargetEls.has(direct) ? direct : null;
+      })();
+    if (targetItem) {
+      triggerHostElementClick(targetItem);
+      clearPendingSidebarOpenTimers();
+      return;
+    }
+    const pluginsItem = findPluginsSubmenuTrigger(beforePluginsEls, beforeBodyChildren);
+    if (pluginsItem) {
+      openPluginsSubmenuElement(pluginsItem, pluginsHoverAttempts);
+      pluginsHoverAttempts += 1;
+    }
+    if (attempts < 12) {
+      scheduleSidebarOpenTimer(pollAddMenu, 25);
+    }
+  };
+  scheduleSidebarOpenTimer(pollAddMenu, 20);
+  return true;
+}
+
 function focusOrOpenSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
   const existingTab = findSidebarExtensionTab(labelPattern);
   if (existingTab) {
     if (!isSidebarTabActive(existingTab)) {
       triggerHostElementClick(existingTab);
     }
+    ensureAuxPaneExpanded();
     return true;
   }
 
@@ -41056,47 +41163,17 @@ function focusOrOpenSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBA
     return true;
   }
 
-  const addBtn = findAuxPaneAddTabButton();
-  if (addBtn) {
-    clearPendingSidebarOpenTimers();
-    const beforeBodyChildren =
-      typeof document !== 'undefined' && document.body?.children
-        ? new Set(Array.from(document.body.children))
-        : null;
-    const beforeTargetEls = new Set(findAllExactMenuCandidates(labelPattern, document));
-    const beforePluginsEls = new Set(findAllExactMenuCandidates(PLUGINS_MENU_ITEM_RE, document));
-    triggerHostElementClick(addBtn);
-
-    let attempts = 0;
-    let pluginsHoverAttempts = 0;
-    const pollAddMenu = () => {
-      attempts += 1;
-      const targetItem = findOpenMenuItem(labelPattern, beforeTargetEls, beforeBodyChildren);
-      if (targetItem) {
-        triggerHostElementClick(targetItem);
-        clearPendingSidebarOpenTimers();
-        return;
-      }
-      const pluginsItem = findOpenMenuItem(
-        PLUGINS_MENU_ITEM_RE,
-        beforePluginsEls,
-        beforeBodyChildren
-      );
-      if (pluginsItem) {
-        openPluginsSubmenuElement(pluginsItem, pluginsHoverAttempts);
-        pluginsHoverAttempts += 1;
-      }
-      if (attempts < 10) {
-        scheduleSidebarOpenTimer(pollAddMenu, 25);
-      } else {
-        openSidebarExtension(capsuleHostEl, labelPattern);
-      }
-    };
-    scheduleSidebarOpenTimer(pollAddMenu, 20);
+  if (
+    openSidebarExtension(capsuleHostEl, labelPattern, {
+      onExhausted: () => {
+        tryOpenViaAuxPaneAddButton(labelPattern);
+      },
+    })
+  ) {
     return true;
   }
 
-  return openSidebarExtension(capsuleHostEl, labelPattern);
+  return tryOpenViaAuxPaneAddButton(labelPattern);
 }
 
 function isMenuTriggerCurrentlyOpen(trigger) {
@@ -41123,7 +41200,11 @@ function openPluginsSubmenuElement(pluginsItem, attemptIndex = 0) {
   }
 }
 
-function openSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+function openSidebarExtension(
+  capsuleHostEl = null,
+  labelPattern = SIDEBAR_EXTENSION_LABEL_RE,
+  options = {}
+) {
   clearPendingSidebarOpenTimers();
 
   const immediateMenuItem = findOpenMenuItem(labelPattern, null, null);
@@ -41162,11 +41243,7 @@ function openSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBAR_EXTEN
           clearPendingSidebarOpenTimers();
           return;
         }
-        const pluginsItem = findOpenMenuItem(
-          PLUGINS_MENU_ITEM_RE,
-          beforePluginsEls,
-          beforeBodyChildren
-        );
+        const pluginsItem = findPluginsSubmenuTrigger(beforePluginsEls, beforeBodyChildren);
         if (pluginsItem) {
           openPluginsSubmenuElement(pluginsItem, pluginsHoverAttempts);
           pluginsHoverAttempts += 1;
@@ -41182,6 +41259,14 @@ function openSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBAR_EXTEN
         }
         if (attempts < 24) {
           scheduleSidebarOpenTimer(pollStep, 25);
+        } else if (typeof options?.onExhausted === 'function') {
+          try {
+            const escTarget = document?.activeElement || document?.body;
+            dispatchHostEvent(escTarget, 'keydown', { key: 'Escape', code: 'Escape', keyCode: 27 });
+          } catch {}
+          scheduleSidebarOpenTimer(() => {
+            options.onExhausted();
+          }, 30);
         }
       };
       scheduleSidebarOpenTimer(pollStep, 20);
@@ -41194,6 +41279,7 @@ function openSidebarExtension(capsuleHostEl = null, labelPattern = SIDEBAR_EXTEN
     if (!isSidebarTabActive(existingTab)) {
       triggerHostElementClick(existingTab);
     }
+    ensureAuxPaneExpanded();
     return true;
   }
   return false;
@@ -43847,6 +43933,15 @@ function mountWindowOverlay() {
       if (disposed) return false;
       return true;
     },
+    syncEfficiencyCompareItems(items) {
+      if (disposed) return false;
+      if (Array.isArray(items)) {
+        setEfficiencyCompareItems(items, { persist: true });
+      } else {
+        syncEfficiencyCompareFromStorage();
+      }
+      return true;
+    },
     [WINDOW_OVERLAY_METHODS.getEfficiencyCompareState]() {
       const st = uiStore.getState();
       const existingTab = findSidebarExtensionTab(EFFICIENCY_SIDEBAR_LABEL_RE);
@@ -44008,7 +44103,7 @@ function isEfficiencySidebarRoute() {
   try {
     if (typeof window === 'undefined' || !window.location) return false;
     const pathname = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
-    if (pathname === '/efficiency') return true;
+    if (/(?:^|\/)efficiency$/i.test(pathname)) return true;
     const params = new URLSearchParams(window.location.search || '');
     return params.get('view') === 'efficiency';
   } catch {

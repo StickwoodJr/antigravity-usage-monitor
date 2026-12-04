@@ -29,7 +29,7 @@ function isEfficiencySidebarRoute() {
   try {
     if (typeof window === 'undefined' || !window.location) return false;
     const pathname = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
-    if (pathname === '/efficiency') return true;
+    if (/(?:^|\/)efficiency$/i.test(pathname)) return true;
     const params = new URLSearchParams(window.location.search || '');
     return params.get('view') === 'efficiency';
   } catch {

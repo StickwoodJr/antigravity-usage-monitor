@@ -7257,3 +7257,125 @@ test('shouldAcceptUnanchoredSidecarSnapshot and invokeRemoteSidecarHomeSnapshot 
     setRemoteSidecarHomeSnapshotInvoker(null);
   }
 });
+
+test('openEfficiencyComparison ignores our own .ag-eff-menu-item in open context menu and opens Plugins -> Usage Efficiency', async () => {
+  const { mountWindowOverlay } = await import('../src/components/layout/WindowOverlayShell.js');
+  const { WINDOW_OVERLAY_KEY, WINDOW_OVERLAY_METHODS } = await import('../shared/window-bridge-protocol.mjs');
+  const { telemetryStore } = await import('../src/store/telemetryStore.js');
+  const { uiStore } = await import('../src/store/uiStore.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNav = globalThis.navigator;
+  const prevTel = { ...telemetryStore.getState() };
+  const prevUi = { ...uiStore.getState() };
+
+  const { body, document: mockDoc, makeElement } = createMockDom();
+  const titlebar = makeElement('div');
+  titlebar.className = 'flex @container/titlebar';
+  titlebar.setRect({ left: 0, right: 800, top: 0, bottom: 36, width: 800, height: 36 });
+  const rightGroup = makeElement('div');
+  rightGroup.className = 'shrink-0 flex items-center';
+
+  const menuTrigger = makeElement('button');
+  menuTrigger.setAttribute('aria-label', 'More actions');
+  menuTrigger.setAttribute('data-state', 'closed');
+  menuTrigger.setRect({ left: 720, right: 744, top: 6, bottom: 30, width: 24, height: 24 });
+  rightGroup.appendChild(menuTrigger);
+  titlebar.appendChild(rightGroup);
+  body.appendChild(titlebar);
+
+  // Simulate left-sidebar conversation context menu STILL open with our own injected Usage efficiency item
+  const ctxMenu = makeElement('div');
+  ctxMenu.setAttribute('role', 'menu');
+  ctxMenu.setAttribute('data-testid', 'context-menu-popup');
+  const ownMenuItem = makeElement('div');
+  ownMenuItem.className = 'ag-eff-menu-item';
+  ownMenuItem.setAttribute('role', 'menuitem');
+  ownMenuItem.setAttribute('data-ag-owned', '1');
+  const ownLabel = makeElement('span');
+  ownLabel.className = 'ag-eff-menu-label';
+  ownLabel.textContent = 'Usage efficiency';
+  ownMenuItem.appendChild(ownLabel);
+  ctxMenu.appendChild(ownMenuItem);
+  body.appendChild(ctxMenu);
+
+  let ownMenuItemClicks = 0;
+  ownMenuItem.click = () => {
+    ownMenuItemClicks += 1;
+  };
+
+  let effHostMenuClicks = 0;
+  let hostMenuEl = null;
+  let hostSubmenuEl = null;
+  menuTrigger.addEventListener('pointerdown', () => {
+    menuTrigger.setAttribute('data-state', 'open');
+    if (hostMenuEl) hostMenuEl.remove();
+    if (hostSubmenuEl) hostSubmenuEl.remove();
+    hostMenuEl = makeElement('div');
+    hostMenuEl.setAttribute('role', 'menu');
+    const pluginsItem = makeElement('div');
+    pluginsItem.setAttribute('role', 'menuitem');
+    pluginsItem.setAttribute('data-testid', 'plugins-submenu-trigger');
+    pluginsItem.textContent = 'Plugins';
+    pluginsItem.setRect({ left: 560, right: 720, top: 140, bottom: 168, width: 160, height: 28 });
+    pluginsItem.addEventListener('pointermove', () => {
+      if (hostSubmenuEl) return;
+      hostSubmenuEl = makeElement('div');
+      hostSubmenuEl.setAttribute('role', 'menu');
+      const effItem = makeElement('div');
+      effItem.setAttribute('role', 'menuitem');
+      effItem.textContent = 'Usage Efficiency';
+      effItem.setRect({ left: 390, right: 550, top: 140, bottom: 168, width: 160, height: 28 });
+      effItem.click = () => {
+        effHostMenuClicks += 1;
+      };
+      hostSubmenuEl.appendChild(effItem);
+      body.appendChild(hostSubmenuEl);
+    });
+    hostMenuEl.appendChild(pluginsItem);
+    body.appendChild(hostMenuEl);
+  });
+
+  globalThis.document = mockDoc;
+  globalThis.window = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    devicePixelRatio: 1,
+    location: { pathname: '/', search: '', hash: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible', position: 'static', opacity: '1' }),
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userAgent: 'Windows', platform: 'Win32' },
+    configurable: true,
+  });
+
+  let ov = null;
+  try {
+    ov = mountWindowOverlay();
+    const ok = ov[WINDOW_OVERLAY_METHODS.openEfficiencyComparison]({
+      items: [{ id: '11111111-1111-4111-8111-111111111111', title: 'Alpha', enabled: true, color: '#3b82f6' }],
+      activeId: '11111111-1111-4111-8111-111111111111',
+    });
+    assert.equal(ok, true);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(ownMenuItemClicks, 0, 'Must never self-click our own .ag-eff-menu-item in context menu');
+    assert.equal(effHostMenuClicks, 1, 'Must open More actions -> Plugins -> Usage Efficiency');
+  } finally {
+    ov?.dispose?.();
+    telemetryStore.setState(prevTel);
+    uiStore.setState(prevUi);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: prevNav,
+      configurable: true,
+    });
+    if (globalThis.window && globalThis.window[WINDOW_OVERLAY_KEY]) {
+      delete globalThis.window[WINDOW_OVERLAY_KEY];
+    }
+  }
+});

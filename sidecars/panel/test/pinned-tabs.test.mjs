@@ -659,6 +659,68 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
     assert.equal(effApi.getItems().length, 2);
     assert.equal(effIframeMsgs.at(-1).payload.action, 'open');
     assert.equal(effIframeMsgs.at(-1).payload.items.length, 2);
+
+    // Clicking Usage efficiency a second time when already added (✓) must toggle/remove the conversation
+    const effMsgsBeforeRemove = effIframeMsgs.length;
+    windowObj.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      target: r2.trigger,
+    });
+    const menuPopup2 = document.createElement('div');
+    menuPopup2.setAttribute('data-testid', 'context-menu-popup');
+    menuPopup2.setAttribute('role', 'menu');
+    const renameItem2 = document.createElement('div');
+    renameItem2.setAttribute('role', 'menuitem');
+    renameItem2.textContent = 'Rename';
+    menuPopup2.appendChild(renameItem2);
+    body.appendChild(menuPopup2);
+    for (const obs of mutObservers) obs.emitAdded(menuPopup2);
+
+    const injectedRemoveBtn = menuPopup2.querySelector('.ag-eff-menu-item');
+    assert.ok(injectedRemoveBtn, 'Second context menu must inject Usage efficiency item');
+    assert.equal(injectedRemoveBtn.getAttribute('data-eff-added'), '1', 'Must show added state (✓)');
+    assert.equal(injectedRemoveBtn.getAttribute('aria-checked'), 'true');
+    injectedRemoveBtn.click();
+    menuPopup2.remove();
+
+    assert.equal(effApi.getItems().length, 1, 'Clicking Usage efficiency ✓ again must remove row 2');
+    assert.equal(effApi.getItems()[0].id, '11111111-1111-4111-8111-111111111111');
+    assert.equal(r2.row.querySelector('.ag-eff-compare-dot'), null, 'Row 2 dot must disappear after toggle removal');
+    assert.equal(effIframeMsgs.length, effMsgsBeforeRemove + 1, 'Removal must broadcast sync to efficiency iframe');
+    assert.equal(effIframeMsgs.at(-1).payload.action, 'sync');
+    assert.equal(effIframeMsgs.at(-1).payload.items.length, 1);
+
+    // When Usage Efficiency tab is NOT open yet and context menu [role="menu"] is still in DOM,
+    // clicking Usage efficiency must NOT self-click .ag-eff-menu-item and must delegate to overlay open
+    effSidebarTab.remove();
+    const overlayCallsBefore = overlayCalls.length;
+    windowObj.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      target: r2.trigger,
+    });
+    const menuPopup3 = document.createElement('div');
+    menuPopup3.setAttribute('data-testid', 'context-menu-popup');
+    menuPopup3.setAttribute('role', 'menu');
+    const renameItem3 = document.createElement('div');
+    renameItem3.setAttribute('role', 'menuitem');
+    renameItem3.textContent = 'Rename';
+    menuPopup3.appendChild(renameItem3);
+    body.appendChild(menuPopup3);
+    for (const obs of mutObservers) obs.emitAdded(menuPopup3);
+
+    const injectedAddBtn3 = menuPopup3.querySelector('.ag-eff-menu-item');
+    assert.ok(injectedAddBtn3);
+    let selfClicks = 0;
+    injectedAddBtn3.addEventListener('click', () => {
+      selfClicks += 1;
+    });
+    injectedAddBtn3.click();
+    assert.equal(selfClicks, 1, 'Must never re-entrantly self-click .ag-eff-menu-item');
+    assert.equal(overlayCalls.length, overlayCallsBefore + 1, 'Must delegate opening Usage Efficiency sidebar tab to overlay');
+    assert.equal(overlayCalls.at(-1).fn, 'open');
+    menuPopup3.remove();
   } finally {
     effApi.destroy();
     ptApi.destroy();

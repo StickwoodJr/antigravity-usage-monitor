@@ -13,8 +13,9 @@
   const MSG_SIDECAR_READY = 'ag-usage-monitor:sidecar-ready';
   const MSG_OPEN_REQUEST = 'ag-usage:efficiency-compare-open-request';
   const SIDECAR_IFRAME_SEL =
-    'iframe[data-testid="sidecar-iframe"], iframe[src*="usage-monitor"], iframe[src*="/efficiency"], iframe[src^="plugin://"]';
-  const EFFICIENCY_TAB_LABEL_RE = /^usage\s*efficiency$/i;
+    'iframe[data-testid="sidecar-iframe"], [data-testid="sidecar-iframe-slot"] iframe, [data-testid="aux-pane-split"] iframe, iframe[src*="usage-monitor"], iframe[src*="/efficiency"], iframe[src^="plugin://"]';
+  const EFFICIENCY_TAB_LABEL_RE =
+    /^(?:usage\s*monitor\s*[-:–—/·]\s*)?usage\s*efficiency$/i;
   const PLUGINS_MENU_ITEM_RE = /^plugins\b/i;
   const PALETTE = ['#10b981', '#3b82f6', '#f59e0b', '#a855f7', '#f43f5e', '#06b6d4'];
   const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -140,35 +141,75 @@
     return false;
   };
 
+  const isOwnInjectedElement = (el) => {
+    if (!el) return false;
+    if (el.getAttribute && el.getAttribute('data-ag-owned') === '1') return true;
+    if (el.closest && el.closest('#ag-prism-pinned-tabs, #ag-usage-monitor-portal, [data-ag-owned="1"], .ag-eff-menu-item')) {
+      return true;
+    }
+    return false;
+  };
+
   const findEfficiencySidebarTab = () => {
     const D = docOf();
     if (!D || typeof D.querySelectorAll !== 'function') return null;
+    const matchesTarget = (el) => {
+      if (!el || !isVisibleElement(el) || isOwnInjectedElement(el)) return false;
+      if (el.closest && el.closest('[data-testid="new-tab-search-input"]')) return false;
+      const aria = normalizeLabel(el.getAttribute && el.getAttribute('aria-label'));
+      const title = normalizeLabel(el.getAttribute && el.getAttribute('title'));
+      const text = normalizeLabel(el.textContent);
+      if (/\bclose\b/i.test(aria) || /\bclose\b/i.test(title) || /\bclose\b/i.test(text)) {
+        return false;
+      }
+      return (
+        EFFICIENCY_TAB_LABEL_RE.test(aria) ||
+        EFFICIENCY_TAB_LABEL_RE.test(title) ||
+        EFFICIENCY_TAB_LABEL_RE.test(text)
+      );
+    };
     try {
-      const tabs = D.querySelectorAll('[role="tab"]');
+      const tabs = D.querySelectorAll('.agy-aux-tab, [role="tab"]');
       for (const el of tabs) {
-        if (!el || !isVisibleElement(el)) continue;
-        if (el.closest && el.closest('#ag-prism-pinned-tabs, #ag-usage-monitor-portal')) continue;
-        const aria = normalizeLabel(el.getAttribute && el.getAttribute('aria-label'));
-        const title = normalizeLabel(el.getAttribute && el.getAttribute('title'));
-        const text = normalizeLabel(el.textContent);
-        if (
-          EFFICIENCY_TAB_LABEL_RE.test(aria) ||
-          EFFICIENCY_TAB_LABEL_RE.test(title) ||
-          EFFICIENCY_TAB_LABEL_RE.test(text)
-        ) {
-          return el;
+        if (matchesTarget(el)) return el;
+      }
+      const auxSplit = D.querySelector && D.querySelector('[data-testid="aux-pane-split"]');
+      if (auxSplit && typeof auxSplit.querySelectorAll === 'function') {
+        const btns = auxSplit.querySelectorAll('button, [role="button"], [role="option"]');
+        for (const el of btns) {
+          if (matchesTarget(el)) return el;
         }
       }
     } catch {}
     return null;
   };
 
+  const ensureAuxPaneExpanded = () => {
+    const D = docOf();
+    if (!D || typeof D.querySelector !== 'function') return;
+    try {
+      const auxSash = D.querySelector('[data-testid="aux-pane-sash"]');
+      const auxSplit = D.querySelector('[data-testid="aux-pane-split"]');
+      const auxPane = (auxSash && auxSash.nextElementSibling) || (auxSplit && auxSplit.lastElementChild) || null;
+      if (auxPane && typeof auxPane.getBoundingClientRect === 'function') {
+        const r = auxPane.getBoundingClientRect();
+        if (r && r.width > 0 && r.width < 40) {
+          const toggle = D.querySelector('[data-testid="toggle-aux-sidebar"]');
+          if (toggle && !isOwnInjectedElement(toggle)) triggerElementClick(toggle);
+        }
+      }
+    } catch {}
+  };
+
   const isTabActive = (el) => {
     if (!el || !el.getAttribute) return false;
     return (
       el.getAttribute('aria-selected') === 'true' ||
+      el.getAttribute('aria-pressed') === 'true' ||
       el.getAttribute('data-state') === 'active' ||
-      el.getAttribute('data-active') === '1'
+      el.getAttribute('data-active') === 'true' ||
+      el.getAttribute('data-active') === '1' ||
+      Boolean(el.classList && (el.classList.contains('active') || el.classList.contains('is-active')))
     );
   };
 
@@ -176,41 +217,62 @@
     const D = docOf();
     if (!D || typeof D.querySelectorAll !== 'function') return null;
     try {
-      const tabs = Array.from(D.querySelectorAll('[role="tab"]')).filter(
-        (el) =>
-          el &&
-          isVisibleElement(el) &&
-          !(el.closest && el.closest('#ag-prism-pinned-tabs, #ag-usage-monitor-portal'))
-      );
+      const auxTabs = Array.from(
+        D.querySelectorAll('.agy-aux-tab, [data-testid="aux-pane-split"] [role="tab"]')
+      ).filter((el) => el && isVisibleElement(el) && !isOwnInjectedElement(el));
+      const tabs =
+        auxTabs.length > 0
+          ? auxTabs
+          : Array.from(D.querySelectorAll('[role="tab"]')).filter(
+              (el) => el && isVisibleElement(el) && !isOwnInjectedElement(el)
+            );
       for (const tab of tabs) {
         const tablist = (tab.closest && tab.closest('[role="tablist"]')) || tab.parentElement;
         if (!tablist) continue;
         const scope = tablist.parentElement || tablist;
         const btns = Array.from(scope.querySelectorAll('button, [role="button"]')).filter(
-          (b) => b && isVisibleElement(b) && (b.getAttribute && b.getAttribute('role')) !== 'tab'
+          (b) =>
+            b &&
+            isVisibleElement(b) &&
+            !isOwnInjectedElement(b) &&
+            (b.getAttribute && b.getAttribute('role')) !== 'tab' &&
+            !(b.classList && b.classList.contains('agy-aux-tab'))
         );
         for (const b of btns) {
           const label = normalizeLabel(
             `${(b.getAttribute && b.getAttribute('aria-label')) || ''} ${(b.getAttribute && b.getAttribute('title')) || ''} ${(b.getAttribute && b.getAttribute('data-testid')) || ''} ${b.textContent || ''}`
           );
-          if (/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) continue;
+          if (/(?:close|maxim|minim|collapse|dismiss|customize)/i.test(label)) continue;
           if (/(?:add|new|open|plugin|panel|tab|more|\+)/i.test(label) || (b.getAttribute && b.getAttribute('aria-haspopup'))) {
             return b;
           }
         }
         const nextSib = tablist.nextElementSibling;
-        if (nextSib && isVisibleElement(nextSib)) {
+        if (nextSib && isVisibleElement(nextSib) && !isOwnInjectedElement(nextSib)) {
           const btn =
             (nextSib.tagName && nextSib.tagName.toLowerCase() === 'button') ||
             (nextSib.getAttribute && nextSib.getAttribute('role') === 'button')
               ? nextSib
               : nextSib.querySelector && nextSib.querySelector('button, [role="button"]');
-          if (btn && isVisibleElement(btn)) {
+          if (btn && isVisibleElement(btn) && !isOwnInjectedElement(btn)) {
             const label = normalizeLabel(
               `${(btn.getAttribute && btn.getAttribute('aria-label')) || ''} ${(btn.getAttribute && btn.getAttribute('title')) || ''}`
             );
-            if (!/(?:close|maxim|minim|collapse|dismiss)/i.test(label)) return btn;
+            if (!/(?:close|maxim|minim|collapse|dismiss|customize)/i.test(label)) return btn;
           }
+        }
+      }
+      const auxSplit = D.querySelector && D.querySelector('[data-testid="aux-pane-split"]');
+      if (auxSplit && typeof auxSplit.querySelectorAll === 'function') {
+        const btns = Array.from(auxSplit.querySelectorAll('button, [role="button"]')).filter(
+          (b) => b && isVisibleElement(b) && !isOwnInjectedElement(b) && !(b.classList && b.classList.contains('agy-aux-tab'))
+        );
+        for (const b of btns) {
+          const label = normalizeLabel(
+            `${(b.getAttribute && b.getAttribute('aria-label')) || ''} ${(b.getAttribute && b.getAttribute('title')) || ''} ${(b.getAttribute && b.getAttribute('data-testid')) || ''} ${b.textContent || ''}`
+          );
+          if (/(?:close|maxim|minim|collapse|dismiss|customize)/i.test(label)) continue;
+          if (/(?:new\s*tab|add\s*tab|open\s*tab|^\+$)/i.test(label)) return b;
         }
       }
     } catch {}
@@ -221,10 +283,15 @@
     const D = docOf();
     if (!D || typeof D.querySelectorAll !== 'function') return null;
     try {
+      if (pattern === PLUGINS_MENU_ITEM_RE && typeof D.querySelector === 'function') {
+        const explicit = D.querySelector('[data-testid="plugins-submenu-trigger"]');
+        if (explicit && isVisibleElement(explicit) && !isOwnInjectedElement(explicit)) {
+          return explicit;
+        }
+      }
       const items = D.querySelectorAll('[role="menuitem"], [role="option"], [data-radix-collection-item]');
       for (const el of items) {
-        if (!el || !isVisibleElement(el)) continue;
-        if (el.closest && el.closest('#ag-usage-monitor-portal')) continue;
+        if (!el || !isVisibleElement(el) || isOwnInjectedElement(el)) continue;
         const text = normalizeLabel(el.textContent);
         const aria = normalizeLabel(el.getAttribute && el.getAttribute('aria-label'));
         if (pattern.test(text) || pattern.test(aria)) return el;
@@ -239,6 +306,7 @@
       if (!isTabActive(existingTab)) {
         triggerElementClick(existingTab);
       }
+      ensureAuxPaneExpanded();
       return true;
     }
 
@@ -264,7 +332,7 @@
       let attempts = 0;
       const poll = () => {
         attempts += 1;
-        const targetItem = findOpenMenuCandidate(EFFICIENCY_TAB_LABEL_RE);
+        const targetItem = findOpenMenuCandidate(EFFICIENCY_TAB_LABEL_RE) || findEfficiencySidebarTab();
         if (targetItem) {
           triggerElementClick(targetItem);
           clearSidebarMenuTimers();
@@ -341,7 +409,7 @@
     } catch {}
   };
 
-  const openRightSidebarWithItems = (items, activeId = '') => {
+  const openRightSidebarWithItems = (items, activeId = '', options = {}) => {
     const clean = sanitizeItems(items);
     const normActiveId = normalizeId(activeId);
     pendingCommand = {
@@ -352,8 +420,32 @@
       ackedByEfficiency: false,
     };
     clearRetryTimers();
+    clearSidebarMenuTimers();
     broadcastCompareCommand({ action: 'open', items: clean, activeId: normActiveId });
-    focusOrOpenEfficiencySidebarTab(clean, normActiveId);
+
+    const waitForMenuEl = options && options.waitForMenuEl;
+    if (waitForMenuEl && isVisibleElement(waitForMenuEl)) {
+      let waits = 0;
+      const waitUntilMenuClosed = () => {
+        if (destroyed || !enabled) return;
+        waits += 1;
+        if (!isVisibleElement(waitForMenuEl) || waits >= 4) {
+          const id = setTimeout(() => {
+            if (!destroyed && enabled) {
+              focusOrOpenEfficiencySidebarTab(clean, normActiveId);
+            }
+          }, 15);
+          sidebarMenuTimers.push(id);
+          return;
+        }
+        const id = setTimeout(waitUntilMenuClosed, 20);
+        sidebarMenuTimers.push(id);
+      };
+      const id = setTimeout(waitUntilMenuClosed, 20);
+      sidebarMenuTimers.push(id);
+    } else {
+      focusOrOpenEfficiencySidebarTab(clean, normActiveId);
+    }
 
     const retryDelays = [180, 550, 1300];
     for (let i = 0; i < retryDelays.length; i += 1) {
@@ -511,7 +603,7 @@
     }, 30);
   };
 
-  const addConversationAndOpen = (meta) => {
+  const addConversationAndOpen = (meta, options = {}) => {
     if (!meta || !meta.id) return readItems();
     const id = normalizeId(meta.id);
     if (!id) return readItems();
@@ -546,7 +638,38 @@
     writeItems(next);
     decorateSidebarDots();
     emitCompareChange(next);
-    openRightSidebarWithItems(next, id);
+    openRightSidebarWithItems(next, id, options);
+    return next;
+  };
+
+  const removeConversation = (metaOrId) => {
+    const rawId = typeof metaOrId === 'string' ? metaOrId : metaOrId && metaOrId.id;
+    const id = normalizeId(rawId);
+    if (!id) return readItems();
+    const cur = readItems();
+    const next = cur.filter((it) => it.id !== id);
+    writeItems(next);
+    if (pendingCommand) {
+      if (next.length === 0) {
+        pendingCommand = null;
+        clearRetryTimers();
+      } else {
+        pendingCommand = {
+          ...pendingCommand,
+          items: next,
+          activeId: pendingCommand.activeId === id ? '' : pendingCommand.activeId,
+        };
+      }
+    }
+    decorateSidebarDots();
+    emitCompareChange(next);
+    broadcastCompareCommand({ action: 'sync', items: next });
+    try {
+      const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
+      if (ov && typeof ov.syncEfficiencyCompareItems === 'function') {
+        ov.syncEfficiencyCompareItems(next);
+      }
+    } catch {}
     return next;
   };
 
@@ -618,6 +741,11 @@
     btn.setAttribute('tabindex', '0');
     btn.setAttribute('data-ag-owned', '1');
     btn.setAttribute('data-ag-eff-cid', targetMeta.id);
+    btn.setAttribute('aria-checked', isAdded ? 'true' : 'false');
+    btn.setAttribute(
+      'title',
+      isAdded ? 'Remove from Usage Efficiency comparison' : 'Add to Usage Efficiency comparison'
+    );
     if (isAdded) btn.setAttribute('data-eff-added', '1');
 
     const icon = makeTrendSvg();
@@ -639,8 +767,13 @@
       ev && ev.preventDefault && ev.preventDefault();
       ev && ev.stopPropagation && ev.stopPropagation();
       ev && ev.stopImmediatePropagation && ev.stopImmediatePropagation();
+      const currentlyAdded = readItems().some((it) => it.id === targetMeta.id);
       closeHostMenu(menuEl);
-      addConversationAndOpen(targetMeta);
+      if (currentlyAdded) {
+        removeConversation(targetMeta.id);
+      } else {
+        addConversationAndOpen(targetMeta, { waitForMenuEl: menuEl });
+      }
     };
 
     btn.addEventListener('click', triggerAction);
@@ -841,6 +974,7 @@
     destroy,
     getItems: readItems,
     addConversationAndOpen,
+    removeConversation,
     activateTab,
     deactivateTab,
     closeTab,
