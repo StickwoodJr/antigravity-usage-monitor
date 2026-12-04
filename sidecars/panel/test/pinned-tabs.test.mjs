@@ -348,6 +348,84 @@ test('pinned-tabs manages pin/unpin/reorder, Option A behavior, in-place sidebar
   }
 });
 
+test('pinned-tabs reuses tab DOM nodes in place, updates active state optimistically, skips same-tab clicks, and preloads on hover', () => {
+  const env = mountPinnedTabsSandbox();
+  const routerNavCalls = [];
+  const routerPreloadCalls = [];
+  const mockRouter = {
+    parseLocation() { return {}; },
+    navigate(opts) {
+      // Simulate async router transition: do NOT mutate location/data-cascade-id synchronously
+      routerNavCalls.push(opts);
+    },
+    preloadRoute(opts) {
+      routerPreloadCalls.push(opts);
+      return Promise.resolve();
+    },
+  };
+  // Attach mock TanStack Router via React fiber context on conversation-view
+  env.convView.__reactFiber$test = {
+    return: null,
+    dependencies: { firstContext: { memoizedValue: mockRouter, next: null } },
+  };
+
+  try {
+    env.api.sync({ pinnedTabs: 'on' });
+    env.api.pinTab({ id: '11111111-1111-4111-8111-111111111111', title: 'Conv One', project: 'Usage Monitor' });
+    env.api.pinTab({ id: '22222222-2222-4222-8222-222222222222', title: 'Conv Two', project: 'Usage Monitor' });
+    env.api.refresh();
+
+    const bar = env.document.getElementById('ag-prism-pinned-tabs');
+    const [tab1Before, tab2Before] = bar.querySelectorAll('.ag-pt-tab');
+    assert.ok(tab1Before && tab2Before);
+    assert.equal(tab1Before.getAttribute('data-active'), '1');
+    assert.equal(tab2Before.getAttribute('data-active'), '0');
+
+    // Multiple refreshes must reuse the exact same DOM node instances
+    env.api.refresh();
+    env.api.refresh();
+    const [tab1AfterRefresh, tab2AfterRefresh] = bar.querySelectorAll('.ag-pt-tab');
+    assert.strictEqual(tab1AfterRefresh, tab1Before, 'Tab 1 DOM node must be reused across refresh');
+    assert.strictEqual(tab2AfterRefresh, tab2Before, 'Tab 2 DOM node must be reused across refresh');
+
+    // Clicking the already-active tab must be a no-op (no router.navigate call)
+    tab1Before.click();
+    assert.equal(routerNavCalls.length, 0, 'Same-tab click must not invoke router.navigate');
+
+    // Hovering inactive tab preloads its route (deduped); hovering active tab does not
+    tab1Before.dispatchEvent({ type: 'pointerenter', target: tab1Before });
+    assert.equal(routerPreloadCalls.length, 0, 'Hovering active tab must not call preloadRoute');
+    tab2Before.dispatchEvent({ type: 'pointerenter', target: tab2Before });
+    tab2Before.dispatchEvent({ type: 'pointerenter', target: tab2Before });
+    assert.equal(routerPreloadCalls.length, 1, 'Hovering inactive tab should call preloadRoute once within TTL');
+    assert.equal(routerPreloadCalls[0].to, '/c/22222222-2222-4222-8222-222222222222');
+
+    // Clicking tab 2 must flip active visual state SYNCHRONOUSLY before async router completes
+    tab2Before.click();
+    assert.equal(routerNavCalls.length, 1);
+    assert.equal(routerNavCalls[0].to, '/c/22222222-2222-4222-8222-222222222222');
+    assert.equal(tab2Before.getAttribute('data-active'), '1', 'Clicked tab must become active synchronously');
+    assert.equal(tab2Before.getAttribute('aria-selected'), 'true');
+    assert.equal(tab1Before.getAttribute('data-active'), '0', 'Previous tab must deactivate synchronously');
+
+    // Mid-transition refresh before DOM route updates must preserve optimistic active tab without flicker
+    env.api.refresh();
+    const [tab1Mid, tab2Mid] = bar.querySelectorAll('.ag-pt-tab');
+    assert.strictEqual(tab1Mid, tab1Before, 'Tab 1 DOM node must be reused during switch');
+    assert.strictEqual(tab2Mid, tab2Before, 'Tab 2 DOM node must be reused during switch');
+    assert.equal(tab2Mid.getAttribute('data-active'), '1', 'Optimistic active state must hold until route commits');
+
+    // Once route commits, active state stays on tab 2 and clicking tab 2 again is a no-op
+    env.locationObj.pathname = '/c/22222222-2222-4222-8222-222222222222';
+    env.convView.setAttribute('data-cascade-id', '22222222-2222-4222-8222-222222222222');
+    env.api.refresh();
+    tab2Mid.click();
+    assert.equal(routerNavCalls.length, 1, 'Clicking newly active tab must be a no-op');
+  } finally {
+    env.api.destroy();
+  }
+});
+
 test('efficiency-compare-bridge: injects sidebar context menu action, renders dot markers, opens right-sidebar tab, and syncs via postMessage without touching pinned-tabs', () => {
   const { body, document } = createMockDom({
     onCreateElement(node) {

@@ -37,6 +37,48 @@
   let cachedStore = null;
   let cachedRouter = null;
 
+  // In-memory tab storage cache (invalidated on writeTabs, storage event, sync, refresh, destroy)
+  let cachedTabs = null;
+  let cachedTabsScope = '';
+  let cachedPinnedSet = new Set();
+
+  // Cached DOM references & keyed tab registry for zero-teardown in-place reconciliation
+  let cachedBar = null;
+  let cachedTrackWrap = null;
+  let cachedTrack = null;
+  let cachedActions = null;
+  let cachedPinCurrentBtn = null;
+  let cachedTitlebar = null;
+  let lastMarkedTitlebar = null;
+  let cachedConvView = null;
+  let cachedSidebarSplit = null;
+
+  const tabNodeMap = new Map(); // id -> { el, dot, label, closeBtn, title, project, status, active }
+  let lastRenderedOrderKey = '';
+  let lastBarEmpty = null;
+  let lastLeftInsetPx = null;
+  let lastFadeLeft = '';
+  let lastFadeRight = '';
+  let lastTrackOverflow = false;
+
+  // Optimistic active tab & hover preload tracking
+  let pendingTargetId = '';
+  let pendingFromId = '';
+  let pendingTargetUntil = 0;
+  let lastPreloadedId = '';
+  let lastPreloadedAt = 0;
+
+  // WeakMaps for O(1) sidebar row metadata lookups
+  const rowIdCache = new WeakMap();
+  const rowStarBtnCache = new WeakMap();
+
+  // Split dirty flags to avoid redundant work across streaming, route swaps, and sidebar updates
+  let dirtyBar = true;
+  let dirtySidebar = true;
+  let dirtyStatus = true;
+  let dirtyLayout = true;
+  let pendingScrollActive = false;
+
   let docObserver = null;
   let resizeObserver = null;
   let observedHostEl = null;
@@ -44,6 +86,7 @@
   let statusTimer = null;
   let syncRafId = 0;
   let syncTimeoutId = 0;
+  let layoutRafId = 0;
   let settleTimerId = 0;
   let listenersBound = false;
 
@@ -56,6 +99,15 @@
     try { return G.localStorage || (typeof localStorage !== 'undefined' ? localStorage : null); } catch { return null; }
   };
   const winOf = () => G.window || (typeof window !== 'undefined' ? window : G);
+  const perfNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const recordSpan = (name, startMs) => {
+    try {
+      const probe = G.__agPerfProbe;
+      if (probe && typeof probe.recordSpan === 'function') {
+        probe.recordSpan(name, Math.max(0, perfNow() - startMs));
+      }
+    } catch {}
+  };
 
   const getScopeKey = () => {
     try {
@@ -67,6 +119,12 @@
   };
 
   const getStoreKey = () => STORAGE_KEY;
+
+  const invalidateTabCache = () => {
+    cachedTabs = null;
+    cachedTabsScope = '';
+    cachedPinnedSet = new Set();
+  };
 
   const findFiber = (el) => {
     if (!el || typeof el !== 'object') return null;
@@ -166,21 +224,29 @@
     }
   };
 
-  const readTabs = () => {
+  const ensureTabCache = () => {
+    const scope = getScopeKey();
+    if (cachedTabs !== null && cachedTabsScope === scope) return cachedTabs;
     const data = readAllStorage();
-    const rawList = data.scopes[getScopeKey()];
-    if (!Array.isArray(rawList)) return [];
-    const seen = new Set();
+    const rawList = data.scopes[scope];
     const out = [];
-    for (const item of rawList) {
-      const clean = sanitizeTab(item);
-      if (!clean || seen.has(clean.id)) continue;
-      seen.add(clean.id);
-      out.push(clean);
-      if (out.length >= MAX_TABS) break;
+    const seen = new Set();
+    if (Array.isArray(rawList)) {
+      for (const item of rawList) {
+        const clean = sanitizeTab(item);
+        if (!clean || seen.has(clean.id)) continue;
+        seen.add(clean.id);
+        out.push(clean);
+        if (out.length >= MAX_TABS) break;
+      }
     }
-    return out;
+    cachedTabs = out;
+    cachedTabsScope = scope;
+    cachedPinnedSet = seen;
+    return cachedTabs;
   };
+
+  const readTabs = () => ensureTabCache();
 
   const writeTabs = (tabs) => {
     const ls = lsOf();
@@ -193,25 +259,44 @@
       cleaned.push(clean);
       if (cleaned.length >= MAX_TABS) break;
     }
+    const scope = getScopeKey();
+    cachedTabs = cleaned;
+    cachedTabsScope = scope;
+    cachedPinnedSet = seen;
     if (ls && typeof ls.setItem === 'function') {
       try {
         const data = readAllStorage();
-        data.scopes[getScopeKey()] = cleaned;
+        data.scopes[scope] = cleaned;
         ls.setItem(STORAGE_KEY, JSON.stringify(data));
       } catch {}
     }
     return cleaned;
   };
 
-  const getTabs = () => readTabs();
+  const getTabs = () => readTabs().slice();
   const isPinned = (id) => {
     const key = String(id || '').trim();
-    return Boolean(key) && readTabs().some((t) => t.id === key);
+    if (!key) return false;
+    ensureTabCache();
+    return cachedPinnedSet.has(key);
+  };
+
+  const getConvViewEl = () => {
+    if (cachedConvView && cachedConvView.isConnected !== false) return cachedConvView;
+    const D = docOf();
+    cachedConvView = D?.querySelector?.('[data-testid="conversation-view"]') || null;
+    return cachedConvView;
+  };
+
+  const getSidebarSplitEl = () => {
+    if (cachedSidebarSplit && cachedSidebarSplit.isConnected !== false) return cachedSidebarSplit;
+    const D = docOf();
+    cachedSidebarSplit = D?.querySelector?.('[data-testid="sidebar-split"]') || null;
+    return cachedSidebarSplit;
   };
 
   const getActiveConversationId = () => {
-    const D = docOf();
-    const cv = D?.querySelector?.('[data-testid="conversation-view"]');
+    const cv = getConvViewEl();
     if (cv) {
       const attrId = String(cv.getAttribute?.('data-cascade-id') || '').trim();
       if (attrId && attrId !== 'conversation') return attrId;
@@ -231,15 +316,43 @@
     return '';
   };
 
+  const resolveDisplayActiveId = () => {
+    const actualId = getActiveConversationId();
+    if (pendingTargetId) {
+      if (actualId === pendingTargetId || Date.now() >= pendingTargetUntil) {
+        pendingTargetId = '';
+        pendingFromId = '';
+        pendingTargetUntil = 0;
+        return actualId;
+      }
+      if (actualId && actualId !== pendingFromId) {
+        // Navigated to a different conversation externally while transition was pending
+        pendingTargetId = '';
+        pendingFromId = '';
+        pendingTargetUntil = 0;
+        return actualId;
+      }
+      return pendingTargetId;
+    }
+    return actualId;
+  };
+
   const findHostTitlebar = () => {
+    if (cachedTitlebar && cachedTitlebar.isConnected !== false) {
+      return cachedTitlebar;
+    }
     const D = docOf();
     if (!D || typeof D.querySelector !== 'function') return null;
     const tb = D.querySelector('[class*="@container/titlebar"]');
-    if (!tb) return null;
+    if (!tb) {
+      cachedTitlebar = null;
+      return null;
+    }
     if (typeof tb.getBoundingClientRect === 'function') {
       const r = tb.getBoundingClientRect();
       if (r && r.width === 0 && r.height === 0) return null;
     }
+    cachedTitlebar = tb;
     return tb;
   };
 
@@ -326,17 +439,36 @@
 
   const extractRowConversationId = (row) => {
     if (!row) return '';
+    const cached = rowIdCache.get(row);
+    if (cached) return cached;
+    const dsId = row.dataset?.agPtRowId;
+    if (dsId && UUID_RE.test(dsId)) {
+      const cleanDs = dsId.match(UUID_RE)[1];
+      rowIdCache.set(row, cleanDs);
+      return cleanDs;
+    }
+
     const hrefSelf = String(row.getAttribute?.('href') || '');
     const mSelf = hrefSelf.match(PATH_UUID_RE);
-    if (mSelf) return mSelf[1];
+    if (mSelf) {
+      rowIdCache.set(row, mSelf[1]);
+      return mSelf[1];
+    }
 
     const link = row.querySelector?.('a[href*="/c/"]');
     const mLink = String(link?.getAttribute?.('href') || '').match(PATH_UUID_RE);
-    if (mLink) return mLink[1];
+    if (mLink) {
+      rowIdCache.set(row, mLink[1]);
+      return mLink[1];
+    }
 
     for (const attr of ['data-cascade-id', 'data-conversation-id', 'data-ag-pt-row-id']) {
       const val = String(row.getAttribute?.(attr) || '').trim();
-      if (UUID_RE.test(val)) return val.match(UUID_RE)[1];
+      if (UUID_RE.test(val)) {
+        const hit = val.match(UUID_RE)[1];
+        rowIdCache.set(row, hit);
+        return hit;
+      }
     }
 
     for (let f = findFiber(row), d = 0; f && d < 14; f = f.return, d += 1) {
@@ -344,14 +476,22 @@
       if (!p || typeof p !== 'object') continue;
       for (const key of ['cascadeId', 'conversationId', 'id']) {
         const v = p[key];
-        if (typeof v === 'string' && UUID_RE.test(v)) return v.match(UUID_RE)[1];
+        if (typeof v === 'string' && UUID_RE.test(v)) {
+          const hit = v.match(UUID_RE)[1];
+          rowIdCache.set(row, hit);
+          return hit;
+        }
       }
       for (const nestedKey of ['conversation', 'item', 'summary', 'trajectory']) {
         const obj = p[nestedKey];
         if (!obj || typeof obj !== 'object') continue;
         for (const key of ['cascadeId', 'conversationId', 'id']) {
           const v = obj[key];
-          if (typeof v === 'string' && UUID_RE.test(v)) return v.match(UUID_RE)[1];
+          if (typeof v === 'string' && UUID_RE.test(v)) {
+            const hit = v.match(UUID_RE)[1];
+            rowIdCache.set(row, hit);
+            return hit;
+          }
         }
       }
     }
@@ -362,7 +502,10 @@
       for (const [cid, entry] of Object.entries(sums)) {
         const sum = entry?.summary || entry;
         const st = String(sum?.title || sum?.name || '').replace(/\s+/g, ' ').trim();
-        if (st && st === rowTitle) return cid;
+        if (st && st === rowTitle) {
+          rowIdCache.set(row, cid);
+          return cid;
+        }
       }
     }
     return '';
@@ -379,11 +522,15 @@
     const sums = getSummariesMap();
     const statusMap = new Map();
 
+    // Only check sidebar spinners for actually-pinned conversation IDs
     const rowRunningById = new Map();
-    if (D && typeof D.querySelectorAll === 'function') {
-      for (const row of D.querySelectorAll('[data-testid="conversation-row-sidebar"]')) {
-        const cid = row.dataset?.agPtRowId || extractRowConversationId(row);
-        if (!cid) continue;
+    const sbScope = getSidebarSplitEl() || D;
+    if (tabs.length && sbScope && typeof sbScope.querySelectorAll === 'function') {
+      const rows = sbScope.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const cid = rowIdCache.get(row) || row.dataset?.agPtRowId || '';
+        if (!cid || !cachedPinnedSet.has(cid)) continue;
         const isRowRun =
           row.getAttribute?.('data-ag-cs-row-running') === '1' ||
           Boolean(row.querySelector?.('[data-testid="status-loading-spinner"]'));
@@ -391,8 +538,9 @@
       }
     }
 
-    for (const tab of tabs) {
-      const id = tab.id;
+    const cv = getConvViewEl();
+    for (let i = 0; i < tabs.length; i += 1) {
+      const id = tabs[i].id;
       const entry = sums ? sums[id] : null;
       const sum = entry?.summary || entry || null;
 
@@ -400,7 +548,6 @@
       let running = isSummaryRunning(sum) || rowRunningById.get(id) === true;
 
       if (id === activeId && D) {
-        const cv = D.querySelector?.('[data-testid="conversation-view"]');
         const scope = cv || D;
         const waitNode = scope.querySelector?.(WAITING_DOM_SEL);
         if (waitNode && isVisibleNode(waitNode)) waiting = true;
@@ -459,6 +606,23 @@
     return svg;
   };
 
+  const buildRouterSearchObj = () => {
+    const curSearch = String(locOf()?.search || '');
+    if (!curSearch) return undefined;
+    try {
+      const sp = new URLSearchParams(curSearch);
+      const obj = {};
+      if (sp.has('useWebSocket')) {
+        const v = sp.get('useWebSocket');
+        obj.useWebSocket = v === 'true' ? true : v === 'false' ? false : v;
+      }
+      if (sp.has('tab')) obj.tab = sp.get('tab');
+      return obj;
+    } catch {
+      return undefined;
+    }
+  };
+
   const buildNavHref = (id) => {
     const targetPath = `/c/${encodeURIComponent(id)}`;
     const loc = locOf();
@@ -476,58 +640,168 @@
     }
   };
 
+  const preloadConversationRoute = (id) => {
+    const cid = String(id || '').trim();
+    if (!cid || cid === lastActiveId || cid === pendingTargetId) return;
+    const now = Date.now();
+    if (cid === lastPreloadedId && now - lastPreloadedAt < 2000) return;
+    const router = getHostRouter();
+    if (!router || typeof router.preloadRoute !== 'function') return;
+    lastPreloadedId = cid;
+    lastPreloadedAt = now;
+    try {
+      const nextSearch = buildRouterSearchObj();
+      const target = nextSearch ? { to: `/c/${cid}`, search: nextSearch } : { to: `/c/${cid}` };
+      const maybePromise = router.preloadRoute(target);
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    } catch {}
+  };
+
+  const applyActiveStateToTabNode = (rec, isActive) => {
+    if (!rec || rec.active === isActive) return;
+    rec.active = isActive;
+    rec.el.setAttribute('data-active', isActive ? '1' : '0');
+    rec.el.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    rec.el.setAttribute('tabindex', isActive ? '0' : '-1');
+  };
+
+  const syncPinCurrentButton = (actions, showPinCurrent) => {
+    if (!actions) return;
+    if (!showPinCurrent) {
+      if (cachedPinCurrentBtn && cachedPinCurrentBtn.parentNode === actions) {
+        actions.removeChild(cachedPinCurrentBtn);
+      }
+      return;
+    }
+    if (!cachedPinCurrentBtn) {
+      const D = docOf();
+      if (!D) return;
+      const pinBtn = D.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'ag-pt-pin-current';
+      pinBtn.setAttribute('data-ag-owned', '1');
+      pinBtn.setAttribute('title', 'Pin current conversation to top tab bar');
+      const starSvg = makeSvgIcon('star-sm');
+      if (starSvg) pinBtn.appendChild(starSvg);
+      const txt = D.createElement('span');
+      txt.textContent = 'Pin current';
+      pinBtn.appendChild(txt);
+      pinBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const curId = getActiveConversationId();
+        if (curId) pinTab(getCurrentConversationMeta(curId));
+      });
+      cachedPinCurrentBtn = pinBtn;
+    }
+    if (cachedPinCurrentBtn.parentNode !== actions) {
+      actions.appendChild(cachedPinCurrentBtn);
+    }
+  };
+
+  const applyOptimisticActiveState = (targetId) => {
+    if (lastActiveId && lastActiveId !== targetId) {
+      const prevRec = tabNodeMap.get(lastActiveId);
+      if (prevRec) applyActiveStateToTabNode(prevRec, false);
+    }
+    const nextRec = tabNodeMap.get(targetId);
+    if (nextRec) applyActiveStateToTabNode(nextRec, true);
+    if (cachedActions) {
+      syncPinCurrentButton(cachedActions, Boolean(targetId) && !cachedPinnedSet.has(targetId));
+    }
+    lastActiveId = targetId;
+    if (lastTrackOverflow && nextRec) {
+      pendingScrollActive = true;
+      scheduleLayoutMetrics();
+    }
+  };
+
   const navigateToConversation = (id) => {
+    const t0 = perfNow();
     const cid = String(id || '').trim();
     if (!cid) return false;
-    unreadDoneSet.delete(cid);
 
-    const D = docOf();
+    const curActive = getActiveConversationId();
+    // Same-tab click or already navigating to this exact tab -> no-op
+    if ((curActive && curActive === cid && (!pendingTargetId || pendingTargetId === cid)) ||
+        (pendingTargetId === cid && Date.now() < pendingTargetUntil)) {
+      unreadDoneSet.delete(cid);
+      applyOptimisticActiveState(cid);
+      return false;
+    }
+
+    unreadDoneSet.delete(cid);
+    pendingFromId = curActive;
+    pendingTargetId = cid;
+    pendingTargetUntil = Date.now() + 800;
+
+    // Synchronously flip active visual state (<0.1ms) BEFORE router triggers React re-render
+    applyOptimisticActiveState(cid);
+
+    let navigated = false;
     const router = getHostRouter();
     if (router && typeof router.navigate === 'function') {
       try {
-        const loc = locOf();
-        const curSearch = String(loc?.search || '');
-        let nextSearch;
-        if (curSearch) {
-          const sp = new URLSearchParams(curSearch);
-          const obj = {};
-          if (sp.has('useWebSocket')) obj.useWebSocket = sp.get('useWebSocket') === 'true' ? true : sp.get('useWebSocket') === 'false' ? false : sp.get('useWebSocket');
-          if (sp.has('tab')) obj.tab = sp.get('tab');
-          nextSearch = obj;
-        }
+        const nextSearch = buildRouterSearchObj();
         router.navigate(nextSearch ? { to: `/c/${cid}`, search: nextSearch } : { to: `/c/${cid}` });
-        scheduleRender();
-        return true;
+        navigated = true;
       } catch {}
     }
 
-    if (D && typeof D.querySelectorAll === 'function') {
-      for (const row of D.querySelectorAll('[data-testid="conversation-row-sidebar"]')) {
-        if (extractRowConversationId(row) === cid && typeof row.click === 'function') {
-          row.click();
-          scheduleRender();
-          return true;
+    if (!navigated) {
+      const D = docOf();
+      const sbScope = getSidebarSplitEl() || D;
+      if (sbScope && typeof sbScope.querySelectorAll === 'function') {
+        const rows = sbScope.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+        for (let i = 0; i < rows.length; i += 1) {
+          const row = rows[i];
+          if (extractRowConversationId(row) === cid && typeof row.click === 'function') {
+            row.click();
+            navigated = true;
+            break;
+          }
         }
       }
     }
 
-    const W = winOf();
-    const href = buildNavHref(cid);
-    if (W?.history && typeof W.history.pushState === 'function') {
-      try {
-        W.history.pushState(null, '', href);
-        if (typeof PopStateEvent === 'function' && typeof W.dispatchEvent === 'function') {
-          W.dispatchEvent(new PopStateEvent('popstate', { state: null }));
-        }
-        scheduleRender();
-        return true;
-      } catch {}
+    if (!navigated) {
+      const W = winOf();
+      const href = buildNavHref(cid);
+      if (W?.history && typeof W.history.pushState === 'function') {
+        try {
+          W.history.pushState(null, '', href);
+          if (typeof PopStateEvent === 'function' && typeof W.dispatchEvent === 'function') {
+            W.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+          }
+          navigated = true;
+        } catch {}
+      }
     }
-    return false;
+
+    if (navigated) {
+      // If navigation already updated activeId synchronously (e.g. row.click / pushState), clear pending guard
+      if (getActiveConversationId() === cid) {
+        pendingTargetId = '';
+        pendingFromId = '';
+        pendingTargetUntil = 0;
+      }
+      dirtyBar = true;
+      dirtyStatus = true;
+      scheduleRender(false);
+    } else {
+      pendingTargetId = '';
+      pendingFromId = '';
+      pendingTargetUntil = 0;
+    }
+
+    recordSpan('pinnedTabs.navigate', t0);
+    return navigated;
   };
 
   const syncTitleMetadataIfChanged = (tabs, activeId) => {
-    if (!activeId) return tabs;
+    if (!activeId || !cachedPinnedSet.has(activeId)) return tabs;
     const idx = tabs.findIndex((t) => t.id === activeId);
     if (idx < 0) return tabs;
     const meta = getCurrentConversationMeta(activeId);
@@ -555,12 +829,19 @@
         project: clean.project || cur[idx].project,
       };
       const saved = writeTabs(next);
-      scheduleRender();
+      dirtyBar = true;
+      dirtySidebar = true;
+      dirtyLayout = true;
+      scheduleRender(false);
       return saved;
     }
     const next = cur.length >= MAX_TABS ? [...cur.slice(1), clean] : [...cur, clean];
     const saved = writeTabs(next);
-    scheduleRender();
+    dirtyBar = true;
+    dirtySidebar = true;
+    dirtyStatus = true;
+    dirtyLayout = true;
+    scheduleRender(false);
     return saved;
   };
 
@@ -571,7 +852,10 @@
     runningSet.delete(cid);
     const next = readTabs().filter((t) => t.id !== cid);
     const saved = writeTabs(next);
-    scheduleRender();
+    dirtyBar = true;
+    dirtySidebar = true;
+    dirtyLayout = true;
+    scheduleRender(false);
     return saved;
   };
 
@@ -598,20 +882,54 @@
     const [moved] = next.splice(fromIndex, 1);
     next.splice(toIndex, 0, moved);
     const saved = writeTabs(next);
-    scheduleRender();
+    dirtyBar = true;
+    dirtyLayout = true;
+    scheduleRender(false);
     return saved;
   };
 
   const updateScrollFades = (bar) => {
-    if (!bar) return;
-    const wrap = bar.querySelector?.('.ag-pt-track-wrap');
-    const track = bar.querySelector?.('.ag-pt-track');
+    const wrap = (bar === cachedBar && cachedTrackWrap) ? cachedTrackWrap : bar?.querySelector?.('.ag-pt-track-wrap');
+    const track = (bar === cachedBar && cachedTrack) ? cachedTrack : bar?.querySelector?.('.ag-pt-track');
     if (!wrap || !track) return;
-    const overflow = track.scrollWidth - track.clientWidth > 2;
-    const fadeLeft = overflow && track.scrollLeft > 2;
-    const fadeRight = overflow && track.scrollLeft + track.clientWidth < track.scrollWidth - 2;
-    wrap.setAttribute('data-fade-left', fadeLeft ? '1' : '0');
-    wrap.setAttribute('data-fade-right', fadeRight ? '1' : '0');
+    const sw = track.scrollWidth;
+    const cw = track.clientWidth;
+    const sl = track.scrollLeft;
+    const overflow = sw - cw > 2;
+    lastTrackOverflow = overflow;
+    const fadeLeft = overflow && sl > 2 ? '1' : '0';
+    const fadeRight = overflow && sl + cw < sw - 2 ? '1' : '0';
+    if (fadeLeft !== lastFadeLeft) {
+      lastFadeLeft = fadeLeft;
+      wrap.setAttribute('data-fade-left', fadeLeft);
+    }
+    if (fadeRight !== lastFadeRight) {
+      lastFadeRight = fadeRight;
+      wrap.setAttribute('data-fade-right', fadeRight);
+    }
+  };
+
+  const ensureActiveTabVisible = () => {
+    if (!cachedTrack || !lastActiveId || !lastTrackOverflow) return;
+    const rec = tabNodeMap.get(lastActiveId);
+    if (!rec || !rec.el) return;
+    const track = cachedTrack;
+    const cw = track.clientWidth;
+    const sw = track.scrollWidth;
+    if (sw <= cw + 2) {
+      lastTrackOverflow = false;
+      return;
+    }
+    const left = rec.el.offsetLeft;
+    const width = rec.el.offsetWidth;
+    if (typeof left === 'number' && typeof width === 'number' && width > 0) {
+      const sl = track.scrollLeft;
+      if (left < sl) {
+        track.scrollLeft = Math.max(0, left - 8);
+      } else if (left + width > sl + cw) {
+        track.scrollLeft = Math.min(sw - cw, left + width - cw + 8);
+      }
+    }
   };
 
   const updateLeftControlsInset = (bar) => {
@@ -622,17 +940,26 @@
     const sbToggle = D.querySelector?.('[data-testid="sidebar-toggle"]');
     const overlay = sbToggle?.closest?.('div.absolute.left-0.top-0') || D.querySelector?.('div.absolute.left-0.top-0');
     if (!overlay || typeof overlay.getBoundingClientRect !== 'function') {
-      bar.style?.removeProperty?.('--ag-pt-left-inset');
+      if (lastLeftInsetPx !== null) {
+        lastLeftInsetPx = null;
+        bar.style?.removeProperty?.('--ag-pt-left-inset');
+      }
       return;
     }
     const hostRect = host.getBoundingClientRect();
     const ovRect = overlay.getBoundingClientRect();
     if (!hostRect || !ovRect || ovRect.width <= 0) {
-      bar.style?.removeProperty?.('--ag-pt-left-inset');
+      if (lastLeftInsetPx !== null) {
+        lastLeftInsetPx = null;
+        bar.style?.removeProperty?.('--ag-pt-left-inset');
+      }
       return;
     }
     const overlap = Math.max(0, Math.ceil(ovRect.right - hostRect.left));
-    bar.style?.setProperty?.('--ag-pt-left-inset', `${overlap}px`);
+    if (overlap !== lastLeftInsetPx) {
+      lastLeftInsetPx = overlap;
+      bar.style?.setProperty?.('--ag-pt-left-inset', `${overlap}px`);
+    }
 
     if (resizeObserver && typeof resizeObserver.observe === 'function') {
       if (observedHostEl !== host) {
@@ -648,6 +975,37 @@
     }
   };
 
+  const flushLayoutMetrics = () => {
+    layoutRafId = 0;
+    if (!enabled || destroyed) return;
+    const bar = (cachedBar && cachedBar.isConnected !== false) ? cachedBar : docOf()?.getElementById?.(BAR_ID);
+    if (!bar || bar.getAttribute('data-empty') === '1') {
+      dirtyLayout = false;
+      pendingScrollActive = false;
+      return;
+    }
+    if (dirtyLayout) {
+      dirtyLayout = false;
+      updateLeftControlsInset(bar);
+      updateScrollFades(bar);
+    }
+    if (pendingScrollActive) {
+      pendingScrollActive = false;
+      ensureActiveTabVisible();
+      updateScrollFades(bar);
+    }
+  };
+
+  const scheduleLayoutMetrics = () => {
+    if (!enabled || destroyed || layoutRafId) return;
+    const raf = typeof G.requestAnimationFrame === 'function' ? G.requestAnimationFrame : null;
+    if (raf) {
+      layoutRafId = raf(flushLayoutMetrics);
+    } else {
+      flushLayoutMetrics();
+    }
+  };
+
   const clearDragMarks = (bar) => {
     if (!bar || typeof bar.querySelectorAll !== 'function') return;
     for (const el of bar.querySelectorAll('.ag-pt-tab[data-drag-over]')) {
@@ -655,11 +1013,14 @@
     }
   };
 
-  const createTabElement = (tab, index, tabsCount, activeId, statusMap, bar) => {
-    const D = docOf();
-    const isActive = Boolean(activeId && tab.id === activeId);
-    const status = statusMap.get(tab.id) || 'idle';
+  const formatTabTooltip = (title, project, status) => {
     const statusText = STATUS_LABELS[status] || STATUS_LABELS.idle;
+    return `${project ? `${project} / ` : ''}${title} — ${statusText}`;
+  };
+
+  const createTabRecord = (tab, isActive, status) => {
+    const D = docOf();
+    const tabId = tab.id;
 
     const el = D.createElement('div');
     el.className = 'ag-pt-tab';
@@ -667,22 +1028,21 @@
     el.setAttribute('tabindex', isActive ? '0' : '-1');
     el.setAttribute('aria-selected', isActive ? 'true' : 'false');
     el.setAttribute('data-ag-owned', '1');
-    el.setAttribute('data-tab-id', tab.id);
+    el.setAttribute('data-tab-id', tabId);
     el.setAttribute('data-active', isActive ? '1' : '0');
     el.setAttribute('draggable', 'true');
-    el.setAttribute(
-      'title',
-      `${tab.project ? `${tab.project} / ` : ''}${tab.title} — ${statusText}`
-    );
+    el.setAttribute('title', formatTabTooltip(tab.title, tab.project, status));
 
     const dot = D.createElement('span');
     dot.className = 'ag-pt-dot';
+    dot.setAttribute('data-ag-owned', '1');
     dot.setAttribute('data-status', status);
     dot.setAttribute('aria-hidden', 'true');
     el.appendChild(dot);
 
     const label = D.createElement('span');
     label.className = 'ag-pt-label';
+    label.setAttribute('data-ag-owned', '1');
     label.textContent = tab.title;
     el.appendChild(label);
 
@@ -702,57 +1062,69 @@
     closeBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      unpinTab(tab.id);
+      unpinTab(tabId);
     });
     el.appendChild(closeBtn);
 
+    el.addEventListener('pointerenter', () => {
+      preloadConversationRoute(tabId);
+    });
     el.addEventListener('mousedown', (ev) => {
-      if (ev.button === 1) ev.preventDefault();
+      if (ev.button === 1) {
+        ev.preventDefault();
+        return;
+      }
+      if (ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey) {
+        if (ev.target && ev.target.closest?.('.ag-pt-close')) return;
+        navigateToConversation(tabId);
+      }
     });
     el.addEventListener('auxclick', (ev) => {
       if (ev.button === 1) {
         ev.preventDefault();
         ev.stopPropagation();
-        unpinTab(tab.id);
+        unpinTab(tabId);
       }
     });
     el.addEventListener('click', (ev) => {
       if (ev.button !== 0) return;
       if (ev.target && ev.target.closest?.('.ag-pt-close')) return;
-      navigateToConversation(tab.id);
+      navigateToConversation(tabId);
     });
     el.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
-        navigateToConversation(tab.id);
+        navigateToConversation(tabId);
       } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
-        const tabsNow = bar.querySelectorAll('.ag-pt-tab');
-        if (!tabsNow.length) return;
-        const nextIdx = (index + (ev.key === 'ArrowRight' ? 1 : -1) + tabsCount) % tabsCount;
-        const target = tabsNow[nextIdx];
-        target?.focus?.();
+        const track = cachedTrack || cachedBar?.querySelector?.('.ag-pt-track');
+        const children = track?.children;
+        if (!children || !children.length) return;
+        const curIdx = Array.prototype.indexOf.call(children, el);
+        if (curIdx < 0) return;
+        const nextIdx = (curIdx + (ev.key === 'ArrowRight' ? 1 : -1) + children.length) % children.length;
+        children[nextIdx]?.focus?.();
       }
     });
 
     el.addEventListener('dragstart', (ev) => {
-      dragFromId = tab.id;
+      dragFromId = tabId;
       el.setAttribute('data-dragging', '1');
       if (ev.dataTransfer) {
         try {
           ev.dataTransfer.effectAllowed = 'move';
-          ev.dataTransfer.setData('text/plain', tab.id);
+          ev.dataTransfer.setData('text/plain', tabId);
         } catch {}
       }
     });
     el.addEventListener('dragover', (ev) => {
-      if (!dragFromId || dragFromId === tab.id) return;
+      if (!dragFromId || dragFromId === tabId) return;
       ev.preventDefault();
       if (ev.dataTransfer) {
         try { ev.dataTransfer.dropEffect = 'move'; } catch {}
       }
       const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
       const side = rect && ev.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
-      clearDragMarks(bar);
+      clearDragMarks(cachedBar);
       el.setAttribute('data-drag-over', side);
     });
     el.addEventListener('dragleave', () => {
@@ -761,13 +1133,13 @@
     el.addEventListener('drop', (ev) => {
       ev.preventDefault();
       const side = el.getAttribute('data-drag-over') || 'before';
-      clearDragMarks(bar);
+      clearDragMarks(cachedBar);
       const fromId = dragFromId;
       dragFromId = '';
-      if (!fromId || fromId === tab.id) return;
+      if (!fromId || fromId === tabId) return;
       const cur = readTabs();
       const fromIdx = cur.findIndex((t) => t.id === fromId);
-      const targetIdx = cur.findIndex((t) => t.id === tab.id);
+      const targetIdx = cur.findIndex((t) => t.id === tabId);
       if (fromIdx < 0 || targetIdx < 0) return;
       let toIdx = side === 'after' ? targetIdx + 1 : targetIdx;
       if (fromIdx < toIdx) toIdx -= 1;
@@ -776,17 +1148,26 @@
     el.addEventListener('dragend', () => {
       dragFromId = '';
       el.removeAttribute('data-dragging');
-      clearDragMarks(bar);
+      clearDragMarks(cachedBar);
     });
 
-    return el;
+    return {
+      el,
+      dot,
+      label,
+      closeBtn,
+      title: tab.title,
+      project: tab.project,
+      status,
+      active: isActive,
+    };
   };
 
   const ensureBarMounted = () => {
     const D = docOf();
     if (!D) return { bar: null, tb: null };
     const tb = findHostTitlebar();
-    let bar = D.getElementById?.(BAR_ID) || null;
+    let bar = (cachedBar && cachedBar.isConnected !== false) ? cachedBar : (D.getElementById?.(BAR_ID) || null);
     if (!tb || !tb.parentElement || !tb.parentElement.parentElement) {
       return { bar, tb };
     }
@@ -804,11 +1185,13 @@
 
       const trackWrap = D.createElement('div');
       trackWrap.className = 'ag-pt-track-wrap';
+      trackWrap.setAttribute('data-ag-owned', '1');
       trackWrap.setAttribute('data-fade-left', '0');
       trackWrap.setAttribute('data-fade-right', '0');
 
       const track = D.createElement('div');
       track.className = 'ag-pt-track';
+      track.setAttribute('data-ag-owned', '1');
       track.addEventListener('scroll', () => updateScrollFades(bar), { passive: true });
       track.addEventListener('wheel', (ev) => {
         if (track.scrollWidth <= track.clientWidth + 2) return;
@@ -824,28 +1207,54 @@
 
       const actions = D.createElement('div');
       actions.className = 'ag-pt-actions';
+      actions.setAttribute('data-ag-owned', '1');
       bar.appendChild(actions);
+
+      cachedBar = bar;
+      cachedTrackWrap = trackWrap;
+      cachedTrack = track;
+      cachedActions = actions;
+      lastBarEmpty = true;
+      lastFadeLeft = '0';
+      lastFadeRight = '0';
+      lastLeftInsetPx = null;
+      lastRenderedOrderKey = '';
+      tabNodeMap.clear();
+      dirtyLayout = true;
+    } else if (bar !== cachedBar) {
+      cachedBar = bar;
+      cachedTrackWrap = bar.querySelector?.('.ag-pt-track-wrap') || null;
+      cachedTrack = bar.querySelector?.('.ag-pt-track') || null;
+      cachedActions = bar.querySelector?.('.ag-pt-actions') || null;
     }
 
     if (bar.parentElement !== hostCol || bar.nextElementSibling !== tbWrapper) {
       hostCol.insertBefore(bar, tbWrapper);
+      dirtyLayout = true;
     }
     return { bar, tb };
   };
 
-  const decorateSidebarRows = (tabs) => {
+  const decorateSidebarRows = () => {
+    const t0 = perfNow();
     const D = docOf();
-    if (!D || typeof D.querySelectorAll !== 'function') return;
-    const pinnedSet = new Set(tabs.map((t) => t.id));
-    const rows = D.querySelectorAll('[data-testid="conversation-row-sidebar"]');
-    for (const row of rows) {
-      const cid = extractRowConversationId(row);
+    const sbScope = getSidebarSplitEl() || D;
+    if (!sbScope || typeof sbScope.querySelectorAll !== 'function') return;
+    ensureTabCache();
+    const rows = sbScope.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const cid = rowIdCache.get(row) || row.dataset?.agPtRowId || extractRowConversationId(row);
       if (!cid) continue;
-      const title = extractRowTitle(row);
-      const project = extractRowProject(row);
-      if (row.dataset) row.dataset.agPtRowId = cid;
+      if (row.dataset && row.dataset.agPtRowId !== cid) row.dataset.agPtRowId = cid;
 
-      let starBtn = row.querySelector?.('.ag-pt-star-btn');
+      const starred = cachedPinnedSet.has(cid);
+      const cached = rowStarBtnCache.get(row);
+      if (cached && cached.btn.parentNode === row && cached.starred === starred && cached.cid === cid) {
+        continue;
+      }
+
+      let starBtn = (cached && cached.btn.parentNode === row) ? cached.btn : row.querySelector?.('.ag-pt-star-btn');
       if (!starBtn) {
         starBtn = D.createElement('button');
         starBtn.type = 'button';
@@ -860,7 +1269,7 @@
           ev.stopPropagation();
           ev.stopImmediatePropagation?.();
           const btnRow = starBtn.closest?.('[data-testid="conversation-row-sidebar"]') || row;
-          const idNow = btnRow?.dataset?.agPtRowId || extractRowConversationId(btnRow);
+          const idNow = rowIdCache.get(btnRow) || btnRow?.dataset?.agPtRowId || extractRowConversationId(btnRow);
           if (!idNow) return;
           togglePin({
             id: idNow,
@@ -871,11 +1280,12 @@
         row.appendChild(starBtn);
       }
 
-      const starred = pinnedSet.has(cid);
+      const wantAttr = starred ? 'true' : 'false';
       const prevStarred = starBtn.getAttribute('data-starred');
-      if (prevStarred !== (starred ? 'true' : 'false') || !starBtn.firstChild) {
-        starBtn.setAttribute('data-starred', starred ? 'true' : 'false');
-        starBtn.setAttribute('aria-pressed', starred ? 'true' : 'false');
+      if (prevStarred !== wantAttr || !starBtn.firstChild) {
+        const title = extractRowTitle(row);
+        starBtn.setAttribute('data-starred', wantAttr);
+        starBtn.setAttribute('aria-pressed', wantAttr);
         starBtn.setAttribute('aria-label', starred ? `Unpin ${title} from top bar` : `Pin ${title} to top bar`);
         starBtn.setAttribute('title', starred ? 'Unpin from top bar' : 'Pin to top bar');
         while (starBtn.firstChild) starBtn.removeChild(starBtn.firstChild);
@@ -883,115 +1293,217 @@
         if (icon) starBtn.appendChild(icon);
         else starBtn.textContent = starred ? '★' : '☆';
       }
+      rowStarBtnCache.set(row, { btn: starBtn, starred, cid });
     }
+    recordSpan('pinnedTabs.decorateSidebar', t0);
   };
 
-  const renderBar = (tabs, activeId) => {
-    const D = docOf();
+  const patchTabStatusesOnly = (tabs, activeId) => {
+    const t0 = perfNow();
+    if (!tabs.length || !tabNodeMap.size) return;
+    const statusMap = computeTabStatuses(tabs, activeId);
+    for (let i = 0; i < tabs.length; i += 1) {
+      const tab = tabs[i];
+      const rec = tabNodeMap.get(tab.id);
+      if (!rec) continue;
+      const nextStatus = statusMap.get(tab.id) || 'idle';
+      if (rec.status !== nextStatus) {
+        rec.status = nextStatus;
+        rec.dot.setAttribute('data-status', nextStatus);
+        rec.el.setAttribute('title', formatTabTooltip(rec.title, rec.project, nextStatus));
+      }
+    }
+    recordSpan('pinnedTabs.statusPoll', t0);
+  };
+
+  const renderBar = (tabs, activeId, syncLayoutNow) => {
     const { bar, tb } = ensureBarMounted();
     if (!bar) return;
 
     const isEmpty = tabs.length === 0;
-    bar.setAttribute('data-empty', isEmpty ? '1' : '0');
-
-    if (D && typeof D.querySelectorAll === 'function') {
-      for (const el of D.querySelectorAll('[data-ag-pt-active="1"]')) {
-        if (el !== tb || isEmpty) el.removeAttribute('data-ag-pt-active');
-      }
-    }
-    if (tb) {
-      if (isEmpty) tb.removeAttribute('data-ag-pt-active');
-      else tb.setAttribute('data-ag-pt-active', '1');
+    if (lastBarEmpty !== isEmpty) {
+      lastBarEmpty = isEmpty;
+      bar.setAttribute('data-empty', isEmpty ? '1' : '0');
+      dirtyLayout = true;
     }
 
-    const track = bar.querySelector('.ag-pt-track');
-    const actions = bar.querySelector('.ag-pt-actions');
+    if (lastMarkedTitlebar && (lastMarkedTitlebar !== tb || isEmpty)) {
+      try { lastMarkedTitlebar.removeAttribute('data-ag-pt-active'); } catch {}
+      lastMarkedTitlebar = null;
+    }
+    if (tb && !isEmpty && lastMarkedTitlebar !== tb) {
+      tb.setAttribute('data-ag-pt-active', '1');
+      lastMarkedTitlebar = tb;
+    }
+
+    const track = cachedTrack || bar.querySelector('.ag-pt-track');
+    const actions = cachedActions || bar.querySelector('.ag-pt-actions');
     if (!track || !actions) return;
 
     if (isEmpty) {
+      if (tabNodeMap.size > 0) {
+        for (const rec of tabNodeMap.values()) rec.el.remove();
+        tabNodeMap.clear();
+      }
       while (track.firstChild) track.removeChild(track.firstChild);
-      while (actions.firstChild) actions.removeChild(actions.firstChild);
-      bar.style?.removeProperty?.('--ag-pt-left-inset');
-      updateScrollFades(bar);
+      syncPinCurrentButton(actions, false);
+      if (lastLeftInsetPx !== null) {
+        lastLeftInsetPx = null;
+        bar.style?.removeProperty?.('--ag-pt-left-inset');
+      }
+      lastRenderedOrderKey = '';
+      lastTrackOverflow = false;
+      if (lastFadeLeft !== '0') {
+        lastFadeLeft = '0';
+        cachedTrackWrap?.setAttribute('data-fade-left', '0');
+      }
+      if (lastFadeRight !== '0') {
+        lastFadeRight = '0';
+        cachedTrackWrap?.setAttribute('data-fade-right', '0');
+      }
+      dirtyLayout = false;
       return;
     }
 
-    updateLeftControlsInset(bar);
+    const statusMap = dirtyStatus ? computeTabStatuses(tabs, activeId) : null;
+    dirtyStatus = false;
 
-    const statusMap = computeTabStatuses(tabs, activeId);
-    const activeTabIndex = tabs.findIndex((t) => t.id === activeId);
+    // Remove unpinned tabs from keyed DOM map
+    for (const [id, rec] of tabNodeMap.entries()) {
+      if (!cachedPinnedSet.has(id)) {
+        rec.el.remove();
+        tabNodeMap.delete(id);
+        dirtyLayout = true;
+      }
+    }
 
-    while (track.firstChild) track.removeChild(track.firstChild);
+    let orderKey = '';
+    let structureOrWidthChanged = false;
     for (let i = 0; i < tabs.length; i += 1) {
-      track.appendChild(createTabElement(tabs[i], i, tabs.length, activeId, statusMap, bar));
+      const tab = tabs[i];
+      if (i > 0) orderKey += ',';
+      orderKey += tab.id;
+
+      const isActive = Boolean(activeId && tab.id === activeId);
+      let rec = tabNodeMap.get(tab.id);
+      if (!rec) {
+        const st = statusMap ? (statusMap.get(tab.id) || 'idle') : 'idle';
+        rec = createTabRecord(tab, isActive, st);
+        tabNodeMap.set(tab.id, rec);
+        structureOrWidthChanged = true;
+      } else {
+        applyActiveStateToTabNode(rec, isActive);
+        let tipDirty = false;
+        if (statusMap) {
+          const nextStatus = statusMap.get(tab.id) || 'idle';
+          if (rec.status !== nextStatus) {
+            rec.status = nextStatus;
+            rec.dot.setAttribute('data-status', nextStatus);
+            tipDirty = true;
+          }
+        }
+        if (rec.title !== tab.title) {
+          rec.title = tab.title;
+          rec.label.textContent = tab.title;
+          rec.closeBtn.setAttribute('aria-label', `Unpin ${tab.title}`);
+          tipDirty = true;
+          structureOrWidthChanged = true;
+        }
+        if (rec.project !== tab.project) {
+          rec.project = tab.project;
+          tipDirty = true;
+        }
+        if (tipDirty) {
+          rec.el.setAttribute('title', formatTabTooltip(rec.title, rec.project, rec.status));
+        }
+      }
     }
 
-    if (activeTabIndex >= 0 && lastActiveId !== activeId) {
-      const activeNode = track.children[activeTabIndex];
-      try { activeNode?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+    // Only touch track child ordering when order/membership changed
+    if (orderKey !== lastRenderedOrderKey || track.children.length !== tabs.length) {
+      for (let i = 0; i < tabs.length; i += 1) {
+        const rec = tabNodeMap.get(tabs[i].id);
+        if (!rec) continue;
+        const curChild = track.children[i] || null;
+        if (curChild !== rec.el) {
+          track.insertBefore(rec.el, curChild);
+        }
+      }
+      lastRenderedOrderKey = orderKey;
+      structureOrWidthChanged = true;
     }
+
+    const activeChanged = lastActiveId !== activeId;
     lastActiveId = activeId;
 
-    while (actions.firstChild) actions.removeChild(actions.firstChild);
-    const showPinCurrent =
-      Boolean(activeId) &&
-      !tabs.some((t) => t.id === activeId);
-    if (showPinCurrent) {
-      const pinBtn = D.createElement('button');
-      pinBtn.type = 'button';
-      pinBtn.className = 'ag-pt-pin-current';
-      pinBtn.setAttribute('data-ag-owned', '1');
-      pinBtn.setAttribute('title', 'Pin current conversation to top tab bar');
-      const starSvg = makeSvgIcon('star-sm');
-      if (starSvg) pinBtn.appendChild(starSvg);
-      const txt = D.createElement('span');
-      txt.textContent = 'Pin current';
-      pinBtn.appendChild(txt);
-      pinBtn.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const curId = getActiveConversationId();
-        if (curId) pinTab(getCurrentConversationMeta(curId));
-      });
-      actions.appendChild(pinBtn);
+    const showPinCurrent = Boolean(activeId) && !cachedPinnedSet.has(activeId);
+    const hadPinBtn = Boolean(cachedPinCurrentBtn && cachedPinCurrentBtn.parentNode === actions);
+    syncPinCurrentButton(actions, showPinCurrent);
+    if (hadPinBtn !== showPinCurrent) {
+      structureOrWidthChanged = true;
     }
 
-    updateScrollFades(bar);
+    if (structureOrWidthChanged) {
+      dirtyLayout = true;
+    }
+    if (activeChanged && activeId && cachedPinnedSet.has(activeId) && (lastTrackOverflow || structureOrWidthChanged)) {
+      pendingScrollActive = true;
+    }
+
+    if (dirtyLayout || pendingScrollActive) {
+      if (syncLayoutNow) {
+        flushLayoutMetrics();
+      } else {
+        scheduleLayoutMetrics();
+      }
+    }
   };
 
-  const renderNow = () => {
+  const renderNow = (syncLayoutNow = false) => {
     if (!enabled || destroyed) return;
-    const activeId = getActiveConversationId();
+    const t0 = perfNow();
+    const activeId = resolveDisplayActiveId();
     if (activeId) unreadDoneSet.delete(activeId);
+
     let tabs = readTabs();
-    tabs = syncTitleMetadataIfChanged(tabs, activeId);
-    decorateSidebarRows(tabs);
-    renderBar(tabs, activeId);
+    if (dirtyBar) {
+      tabs = syncTitleMetadataIfChanged(tabs, activeId);
+    }
+
+    if (dirtySidebar) {
+      dirtySidebar = false;
+      decorateSidebarRows();
+    }
+
+    if (dirtyBar || dirtyStatus || dirtyLayout) {
+      dirtyBar = false;
+      renderBar(tabs, activeId, syncLayoutNow);
+    }
+
     lastUrl = String(locOf()?.href || '');
+    recordSpan('pinnedTabs.render', t0);
   };
 
   const scheduleRender = (withSettle = false) => {
     if (!enabled || destroyed) return;
-    if (syncRafId || syncTimeoutId) return;
-    const raf = typeof G.requestAnimationFrame === 'function' ? G.requestAnimationFrame : null;
-    const run = () => {
-      syncRafId = 0;
-      syncTimeoutId = 0;
-      renderNow();
-    };
-    if (raf) syncRafId = raf(run);
-    else syncTimeoutId = setTimeout(run, 16);
+    if (!syncRafId && !syncTimeoutId) {
+      const raf = typeof G.requestAnimationFrame === 'function' ? G.requestAnimationFrame : null;
+      const run = () => {
+        syncRafId = 0;
+        syncTimeoutId = 0;
+        renderNow(false);
+      };
+      if (raf) syncRafId = raf(run);
+      else syncTimeoutId = setTimeout(run, 16);
+    }
 
     if (withSettle) {
       if (settleTimerId) clearTimeout(settleTimerId);
       settleTimerId = setTimeout(() => {
         settleTimerId = 0;
         if (enabled && !destroyed) {
-          const bar = docOf()?.getElementById?.(BAR_ID);
-          if (bar && bar.getAttribute('data-empty') !== '1') {
-            updateLeftControlsInset(bar);
-            updateScrollFades(bar);
-          }
+          dirtyLayout = true;
+          scheduleLayoutMetrics();
         }
       }, 320);
     }
@@ -1017,48 +1529,59 @@
   const onStorage = (ev) => {
     if (!enabled || destroyed) return;
     if (!ev || ev.key === null || ev.key === STORAGE_KEY) {
-      scheduleRender();
+      invalidateTabCache();
+      dirtyBar = true;
+      dirtySidebar = true;
+      dirtyStatus = true;
+      dirtyLayout = true;
+      scheduleRender(false);
     }
   };
 
   const onRouteEvent = () => {
     if (!enabled || destroyed) return;
-    scheduleRender(true);
+    dirtyBar = true;
+    dirtyStatus = true;
+    scheduleRender(false);
   };
 
   const onDocClick = (ev) => {
     if (!enabled || destroyed) return;
     const t = ev?.target;
     if (t?.closest?.('[data-testid="sidebar-toggle"]')) {
+      dirtyLayout = true;
       scheduleRender(true);
     }
   };
 
   const onResize = () => {
     if (!enabled || destroyed) return;
-    const bar = docOf()?.getElementById?.(BAR_ID);
-    if (bar && bar.getAttribute('data-empty') !== '1') {
-      updateLeftControlsInset(bar);
-      updateScrollFades(bar);
-    }
+    dirtyLayout = true;
+    scheduleLayoutMetrics();
+  };
+
+  const isOwnedElFast = (n) => {
+    if (!n || n.nodeType !== 1) return false;
+    if (n === cachedBar || (cachedBar && cachedBar.contains?.(n))) return true;
+    if (n.getAttribute?.('data-ag-owned') === '1') return true;
+    if (n.classList?.contains?.('ag-pt-star-btn')) return true;
+    return false;
   };
 
   const isOwnedMutation = (mut) => {
-    const isOwnedEl = (n) => {
-      if (!n || n.nodeType !== 1) return false;
-      return Boolean(n.closest?.(`[data-ag-owned="1"], #${BAR_ID}, .ag-pt-star-btn`));
-    };
-    if (isOwnedEl(mut.target)) return true;
-    const checkList = (nodes) => {
-      if (!nodes || !nodes.length) return true;
-      for (let i = 0; i < nodes.length; i += 1) {
-        if (!isOwnedEl(nodes[i])) return false;
-      }
-      return true;
-    };
-    return (mut.addedNodes?.length || mut.removedNodes?.length)
-      ? checkList(mut.addedNodes) && checkList(mut.removedNodes)
-      : false;
+    if (isOwnedElFast(mut.target)) return true;
+    const added = mut.addedNodes;
+    const removed = mut.removedNodes;
+    const aLen = added?.length || 0;
+    const rLen = removed?.length || 0;
+    if (!aLen && !rLen) return false;
+    for (let i = 0; i < aLen; i += 1) {
+      if (!isOwnedElFast(added[i])) return false;
+    }
+    for (let i = 0; i < rLen; i += 1) {
+      if (!isOwnedElFast(removed[i])) return false;
+    }
+    return true;
   };
 
   const attachObservers = () => {
@@ -1071,19 +1594,109 @@
         if (!enabled || destroyed) return;
         const curHref = String(locOf()?.href || '');
         const routeChanged = curHref !== lastUrl;
-        let sawHostMut = routeChanged;
-        if (!sawHostMut) {
-          for (let i = 0; i < muts.length; i += 1) {
-            if (!isOwnedMutation(muts[i])) {
-              sawHostMut = true;
-              break;
+        let needRender = false;
+        let needSettle = false;
+
+        if (routeChanged) {
+          dirtyBar = true;
+          dirtyStatus = true;
+          needRender = true;
+        }
+
+        const cv = cachedConvView && cachedConvView.isConnected !== false ? cachedConvView : null;
+        const sb = cachedSidebarSplit && cachedSidebarSplit.isConnected !== false ? cachedSidebarSplit : null;
+
+        for (let i = 0; i < muts.length; i += 1) {
+          const mut = muts[i];
+          if (mut.type === 'attributes') {
+            const attr = mut.attributeName;
+            if (attr === 'data-cascade-id') {
+              dirtyBar = true;
+              dirtyStatus = true;
+              needRender = true;
+            } else if (attr === 'data-ag-cs-sidebar-collapsed') {
+              dirtyLayout = true;
+              needSettle = true;
+              needRender = true;
+            } else if (attr === 'data-ag-cs-row-running') {
+              dirtyStatus = true;
+              needRender = true;
+            }
+            continue;
+          }
+
+          // childList mutation
+          if (isOwnedMutation(mut)) continue;
+
+          const target = mut.target;
+          // Fast-path: ignore all streaming/chat content mutations inside conversation-view
+          if (cv && (target === cv || cv.contains?.(target))) {
+            continue;
+          }
+
+          // Check sidebar mutations
+          if (sb && (target === sb || sb.contains?.(target))) {
+            dirtySidebar = true;
+            needRender = true;
+            continue;
+          }
+
+          // Check if titlebar/bar became detached or a new conversation-view / sidebar mounted
+          if (!cachedTitlebar || cachedTitlebar.isConnected === false || !cachedBar || cachedBar.isConnected === false) {
+            cachedTitlebar = null;
+            dirtyBar = true;
+            dirtyLayout = true;
+            needRender = true;
+            continue;
+          }
+
+          if (mut.addedNodes && mut.addedNodes.length) {
+            for (let j = 0; j < mut.addedNodes.length; j += 1) {
+              const n = mut.addedNodes[j];
+              if (!n || n.nodeType !== 1) continue;
+              const tid = n.getAttribute?.('data-testid') || '';
+              if (tid === 'conversation-row-sidebar' || tid === 'sidebar-split') {
+                if (tid === 'sidebar-split') cachedSidebarSplit = n;
+                dirtySidebar = true;
+                needRender = true;
+                break;
+              }
+              if (tid === 'conversation-view') {
+                cachedConvView = n;
+                dirtyBar = true;
+                dirtyStatus = true;
+                needRender = true;
+                break;
+              }
+              if (n.querySelector) {
+                if (!sb && n.querySelector('[data-testid="conversation-row-sidebar"]')) {
+                  dirtySidebar = true;
+                  needRender = true;
+                  break;
+                }
+                if (n.querySelector('[data-testid="conversation-view"]')) {
+                  cachedConvView = null;
+                  dirtyBar = true;
+                  dirtyStatus = true;
+                  needRender = true;
+                  break;
+                }
+              }
             }
           }
         }
-        if (sawHostMut) scheduleRender(routeChanged);
+
+        if (needRender) {
+          scheduleRender(needSettle);
+        }
       });
       try {
-        docObserver.observe(D.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id', 'data-ag-cs-row-running', 'data-selected', 'data-ag-cs-sidebar-collapsed'] });
+        docObserver.observe(D.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-cascade-id', 'data-ag-cs-row-running', 'data-ag-cs-sidebar-collapsed'],
+        });
       } catch {
         try { docObserver.observe(D.body, { childList: true, subtree: true }); } catch {}
       }
@@ -1092,11 +1705,8 @@
     if (!resizeObserver && typeof G.ResizeObserver === 'function') {
       resizeObserver = new G.ResizeObserver(() => {
         if (!enabled || destroyed) return;
-        const bar = D.getElementById?.(BAR_ID);
-        if (bar && bar.getAttribute('data-empty') !== '1') {
-          updateLeftControlsInset(bar);
-          updateScrollFades(bar);
-        }
+        dirtyLayout = true;
+        scheduleLayoutMetrics();
       });
     }
 
@@ -1112,9 +1722,16 @@
     if (!statusTimer) {
       statusTimer = setInterval(() => {
         if (!enabled || destroyed || D.hidden) return;
+        const curHref = String(locOf()?.href || '');
+        if (curHref !== lastUrl) {
+          dirtyBar = true;
+          dirtyStatus = true;
+          renderNow(false);
+          return;
+        }
         const tabs = readTabs();
-        if (!tabs.length && String(locOf()?.href || '') === lastUrl) return;
-        renderNow();
+        if (!tabs.length) return;
+        patchTabStatusesOnly(tabs, resolveDisplayActiveId());
       }, 2000);
     }
   };
@@ -1124,6 +1741,10 @@
       try { G.cancelAnimationFrame(syncRafId); } catch {}
     }
     syncRafId = 0;
+    if (layoutRafId && typeof G.cancelAnimationFrame === 'function') {
+      try { G.cancelAnimationFrame(layoutRafId); } catch {}
+    }
+    layoutRafId = 0;
     if (syncTimeoutId) {
       try { clearTimeout(syncTimeoutId); } catch {}
     }
@@ -1160,7 +1781,28 @@
       try { D.querySelectorAll?.('.ag-pt-star-btn').forEach((n) => n.remove()); } catch {}
       try { D.querySelectorAll?.('[data-ag-pt-active]').forEach((n) => n.removeAttribute('data-ag-pt-active')); } catch {}
     }
+    tabNodeMap.clear();
+    cachedBar = null;
+    cachedTrackWrap = null;
+    cachedTrack = null;
+    cachedActions = null;
+    cachedPinCurrentBtn = null;
+    cachedTitlebar = null;
+    lastMarkedTitlebar = null;
+    cachedConvView = null;
+    cachedSidebarSplit = null;
     lastActiveId = '';
+    lastRenderedOrderKey = '';
+    lastBarEmpty = null;
+    lastLeftInsetPx = null;
+    lastFadeLeft = '';
+    lastFadeRight = '';
+    lastTrackOverflow = false;
+    pendingTargetId = '';
+    pendingFromId = '';
+    pendingTargetUntil = 0;
+    lastPreloadedId = '';
+    lastPreloadedAt = 0;
     dragFromId = '';
   };
 
@@ -1173,19 +1815,30 @@
     }
     destroyed = false;
     enabled = true;
+    invalidateTabCache();
+    dirtyBar = true;
+    dirtySidebar = true;
+    dirtyStatus = true;
+    dirtyLayout = true;
     attachObservers();
-    renderNow();
+    renderNow(true);
   };
 
   const refresh = () => {
     if (!enabled || destroyed) return;
-    renderNow();
+    invalidateTabCache();
+    dirtyBar = true;
+    dirtySidebar = true;
+    dirtyStatus = true;
+    dirtyLayout = true;
+    renderNow(true);
   };
 
   const destroy = () => {
     destroyed = true;
     enabled = false;
     cleanupDomAndObservers();
+    invalidateTabCache();
     runningSet.clear();
     unreadDoneSet.clear();
     cachedStore = null;
@@ -1194,7 +1847,7 @@
 
   const getDebugState = () => {
     const D = docOf();
-    const bar = D?.getElementById?.(BAR_ID) || null;
+    const bar = (cachedBar && cachedBar.isConnected !== false) ? cachedBar : (D?.getElementById?.(BAR_ID) || null);
     return {
       enabled,
       destroyed,
