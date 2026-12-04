@@ -20,6 +20,7 @@
   const PALETTE = ['#10b981', '#3b82f6', '#f59e0b', '#a855f7', '#f43f5e', '#06b6d4'];
   const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const CONV_MENU_TEXT_RE = /\b(?:Rename|Pin|Unpin|Mark Unread|Mark Read|Archive|Unarchive|Delete)\b/i;
+  const PROJECT_MENU_TEXT_RE = /\b(?:Rename|Pin|Unpin|New Conversation|Archive|Unarchive|Remove|Delete|Open)\b/i;
 
   let enabled = false;
   let destroyed = false;
@@ -27,6 +28,7 @@
   let menuObserver = null;
   let decorateTimer = 0;
   let lastRowCtx = null; // { id, title, workspaceName, ts }
+  let lastProjectCtx = null; // { workspaceName, projectKey, ts }
   let pendingCommand = null; // { action, items, activeId, ts, ackedByEfficiency }
   let retryTimers = [];
   let sidebarMenuTimers = [];
@@ -43,6 +45,33 @@
 
   const normalizeId = (raw) => String(raw || '').trim().toLowerCase();
   const normalizeLabel = (raw) => String(raw || '').replace(/\s+/g, ' ').trim();
+  const normalizeProjectKey = (raw) => {
+    let clean = String(raw || '').trim().toLowerCase();
+    if (clean.startsWith('project:')) clean = clean.slice('project:'.length).trim();
+    return clean;
+  };
+  const makeProjectId = (raw) => {
+    const key = normalizeProjectKey(raw);
+    return key ? 'project:' + key : '';
+  };
+  const isProjectItem = (it) =>
+    Boolean(it && typeof it === 'object' && (it.kind === 'project' || String(it.id || '').toLowerCase().startsWith('project:')));
+  const projectBasename = (raw) => {
+    const s = String(raw || '').replace(/\\/g, '/').replace(/\/+$/, '').trim();
+    if (!s) return '';
+    const parts = s.split('/').filter(Boolean);
+    return (parts[parts.length - 1] || s).toLowerCase();
+  };
+  const matchesProjectItem = (item, target) => {
+    if (!isProjectItem(item)) return false;
+    const itemKey = normalizeProjectKey(item.projectKey || item.id);
+    const targetObj = typeof target === 'string' ? { projectKey: target, workspaceName: target } : (target || {});
+    const targetKey = normalizeProjectKey(targetObj.projectKey || targetObj.workspaceKey || targetObj.id || targetObj.workspaceName || targetObj.title);
+    if (itemKey && targetKey && itemKey === targetKey) return true;
+    const itemBase = projectBasename(item.workspaceName || item.title || itemKey);
+    const targetBase = projectBasename(targetObj.workspaceName || targetObj.title || targetKey);
+    return Boolean(itemBase && targetBase && itemBase === targetBase);
+  };
 
   const pickNextColor = (items) => {
     const used = new Set((items || []).map((it) => it && it.color).filter(Boolean));
@@ -58,18 +87,39 @@
     const out = [];
     for (let i = 0; i < src.length; i += 1) {
       const it = src[i];
-      const id = normalizeId(it && (it.id || it.cascadeId));
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      out.push({
-        id,
-        title: String((it && it.title) || '').trim() || ('Conversation ' + id.slice(0, 8)),
-        workspaceName: String((it && (it.workspaceName || it.project)) || '').trim(),
-        enabled: !it || it.enabled !== false,
-        color: it && typeof it.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(it.color)
-          ? it.color
-          : PALETTE[out.length % PALETTE.length],
-      });
+      if (isProjectItem(it)) {
+        const pKey = normalizeProjectKey(it.projectKey || it.workspaceKey || it.id || it.workspaceName || it.title);
+        if (!pKey) continue;
+        const id = 'project:' + pKey;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const label = String(it.title || it.workspaceName || '').trim() || pKey.split('/').filter(Boolean).pop() || pKey;
+        out.push({
+          id,
+          kind: 'project',
+          projectKey: pKey,
+          title: label,
+          workspaceName: String(it.workspaceName || label).trim(),
+          enabled: !it || it.enabled !== false,
+          color: it && typeof it.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(it.color)
+            ? it.color
+            : PALETTE[out.length % PALETTE.length],
+        });
+      } else {
+        const id = normalizeId(it && (it.id || it.cascadeId));
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push({
+          id,
+          kind: 'conversation',
+          title: String((it && it.title) || '').trim() || ('Conversation ' + id.slice(0, 8)),
+          workspaceName: String((it && (it.workspaceName || it.project)) || '').trim(),
+          enabled: !it || it.enabled !== false,
+          color: it && typeof it.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(it.color)
+            ? it.color
+            : PALETTE[out.length % PALETTE.length],
+        });
+      }
       if (out.length >= 12) break;
     }
     return out;
@@ -182,6 +232,157 @@
       }
     } catch {}
     return null;
+  };
+
+  const isCloseButtonAlive = (el) => {
+    if (!el || isOwnInjectedElement(el) || el.hidden === true || el.isConnected === false) {
+      return false;
+    }
+    if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+    const st = el.style;
+    if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+    return true;
+  };
+
+  const doesCloseLabelMatchEfficiency = (rawLabel) => {
+    const norm = normalizeLabel(rawLabel);
+    if (!norm || !/\bclose\b/i.test(norm)) return false;
+    const stripped = norm
+      .replace(/^\s*close\s+/i, '')
+      .replace(/\s+close\s*$/i, '')
+      .replace(/\s+tab\s*$/i, '')
+      .trim();
+    return Boolean(stripped && EFFICIENCY_TAB_LABEL_RE.test(stripped));
+  };
+
+  const isLikelyTabCloseControl = (el) => {
+    if (!el || !isCloseButtonAlive(el)) return false;
+    if (
+      (el.getAttribute && el.getAttribute('role') === 'tab') ||
+      (el.classList && el.classList.contains('agy-aux-tab'))
+    ) {
+      return false;
+    }
+    const label = normalizeLabel(
+      `${(el.getAttribute && el.getAttribute('aria-label')) || ''} ${(el.getAttribute && el.getAttribute('title')) || ''} ${(el.getAttribute && el.getAttribute('data-testid')) || ''} ${el.textContent || ''}`
+    );
+    if (/\b(?:close|dismiss|remove)\b|[×✕✖]/i.test(label)) return true;
+    if (!label && el.querySelector && el.querySelector('svg')) return true;
+    return false;
+  };
+
+  const findEfficiencySidebarCloseButton = () => {
+    const D = docOf();
+    if (!D || typeof D.querySelectorAll !== 'function') return null;
+    try {
+      const auxSplit = D.querySelector && D.querySelector('[data-testid="aux-pane-split"]');
+      const scopedBtns =
+        auxSplit && typeof auxSplit.querySelectorAll === 'function'
+          ? Array.from(auxSplit.querySelectorAll('button, [role="button"]'))
+          : [];
+      const docBtns = Array.from(D.querySelectorAll('button, [role="button"]'));
+      const allBtns = scopedBtns.length > 0 ? [...scopedBtns, ...docBtns] : docBtns;
+      const seen = new Set();
+      for (const btn of allBtns) {
+        if (!btn || seen.has(btn)) continue;
+        seen.add(btn);
+        if (!isCloseButtonAlive(btn)) continue;
+        const aria = (btn.getAttribute && btn.getAttribute('aria-label')) || '';
+        const title = (btn.getAttribute && btn.getAttribute('title')) || '';
+        if (doesCloseLabelMatchEfficiency(aria) || doesCloseLabelMatchEfficiency(title)) {
+          return btn;
+        }
+      }
+
+      const tab = findEfficiencySidebarTab();
+      if (tab) {
+        if (typeof tab.querySelectorAll === 'function') {
+          const innerBtns = Array.from(tab.querySelectorAll('button, [role="button"]'));
+          for (const btn of innerBtns) {
+            if (btn !== tab && isLikelyTabCloseControl(btn)) return btn;
+          }
+        }
+        const wrapper = tab.parentElement;
+        if (wrapper && typeof wrapper.querySelectorAll === 'function') {
+          const tabsInWrapper = wrapper.querySelectorAll('.agy-aux-tab, [role="tab"]');
+          if (tabsInWrapper.length <= 1) {
+            const sibBtns = Array.from(wrapper.querySelectorAll('button, [role="button"]'));
+            for (const btn of sibBtns) {
+              if (btn !== tab && isLikelyTabCloseControl(btn)) return btn;
+            }
+          }
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const executeCloseEfficiencySidebarTab = () => {
+    const ov = winOf().__AGUsageMonitorOverlay || G.__AGUsageMonitorOverlay;
+    if (ov && typeof ov.closeEfficiencyComparison === 'function') {
+      try {
+        if (ov.closeEfficiencyComparison()) {
+          return true;
+        }
+      } catch {}
+    }
+
+    const closeBtn = findEfficiencySidebarCloseButton();
+    if (closeBtn) {
+      triggerElementClick(closeBtn);
+      return true;
+    }
+
+    const tab = findEfficiencySidebarTab();
+    if (!tab) return false;
+    try {
+      const MouseEvt = G.MouseEvent || G.Event;
+      if (typeof tab.dispatchEvent === 'function' && typeof MouseEvt === 'function') {
+        tab.dispatchEvent(new MouseEvt('mouseenter', { bubbles: false }));
+        tab.dispatchEvent(new MouseEvt('mouseover', { bubbles: true }));
+      }
+    } catch {}
+    const hoveredClose = findEfficiencySidebarCloseButton();
+    if (hoveredClose) {
+      triggerElementClick(hoveredClose);
+      return true;
+    }
+    const id = setTimeout(() => {
+      if (destroyed || !enabled) return;
+      const delayedClose = findEfficiencySidebarCloseButton();
+      if (delayedClose) triggerElementClick(delayedClose);
+    }, 35);
+    sidebarMenuTimers.push(id);
+    return true;
+  };
+
+  const closeEfficiencySidebarTab = (options = {}) => {
+    pendingCommand = null;
+    clearRetryTimers();
+    clearSidebarMenuTimers();
+    const waitForMenuEl = options && options.waitForMenuEl;
+    if (waitForMenuEl && isVisibleElement(waitForMenuEl)) {
+      let waits = 0;
+      const waitUntilMenuClosed = () => {
+        if (destroyed || !enabled) return;
+        waits += 1;
+        if (!isVisibleElement(waitForMenuEl) || waits >= 4) {
+          const id = setTimeout(() => {
+            if (!destroyed && enabled && readItems().length === 0) {
+              executeCloseEfficiencySidebarTab();
+            }
+          }, 15);
+          sidebarMenuTimers.push(id);
+          return;
+        }
+        const id = setTimeout(waitUntilMenuClosed, 20);
+        sidebarMenuTimers.push(id);
+      };
+      const id = setTimeout(waitUntilMenuClosed, 20);
+      sidebarMenuTimers.push(id);
+      return true;
+    }
+    return executeCloseEfficiencySidebarTab();
   };
 
   const ensureAuxPaneExpanded = () => {
@@ -529,12 +730,31 @@
       let p = grp;
       for (let i = 0; i < 4 && p && !workspaceName; i += 1) {
         const hdr = p.querySelector && p.querySelector('[data-testid="project-header"]');
-        if (hdr) workspaceName = String(hdr.textContent || '').trim();
+        if (hdr) workspaceName = extractProjectHeaderName(hdr);
         p = p.parentElement;
       }
     } catch {}
 
     return { id, title: title || ('Conversation ' + id.slice(0, 8)), workspaceName };
+  };
+
+  const extractProjectHeaderName = (hdr) => {
+    if (!hdr) return '';
+    try {
+      const span = hdr.querySelector && (hdr.querySelector('.truncate') || hdr.querySelector('span:not(.ag-eff-compare-dot)'));
+      const spanTxt = String((span && span.textContent) || '').replace(/\s+/g, ' ').trim();
+      if (spanTxt) return spanTxt;
+    } catch {}
+    return String(hdr.textContent || '').replace(/\s+/g, ' ').trim().split('\n')[0].trim();
+  };
+
+  const extractProjectHeaderMeta = (hdr) => {
+    const workspaceName = extractProjectHeaderName(hdr);
+    if (!workspaceName) return null;
+    return {
+      workspaceName,
+      projectKey: normalizeProjectKey(workspaceName),
+    };
   };
 
   const makeTrendSvg = () => {
@@ -559,18 +779,44 @@
     return svg;
   };
 
+  const makeProjectTrendSvg = () => {
+    const D = docOf();
+    if (!D || typeof D.createElementNS !== 'function') return null;
+    const svg = D.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.4');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const folder = D.createElementNS(SVG_NS, 'path');
+    folder.setAttribute('d', 'M2 4.5a1.2 1.2 0 0 1 1.2-1.2h3l1.3 1.4h5.3A1.2 1.2 0 0 1 14 5.9v5.9A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8z');
+    const trend = D.createElementNS(SVG_NS, 'path');
+    trend.setAttribute('d', 'M4.5 10.5l2.2-2.2 1.8 1.4 3-3');
+    svg.appendChild(folder);
+    svg.appendChild(trend);
+    return svg;
+  };
+
   const decorateSidebarDots = () => {
     const D = docOf();
     if (!D || typeof D.querySelectorAll !== 'function') return;
     const items = readItems();
-    const map = new Map();
-    for (let i = 0; i < items.length; i += 1) map.set(items[i].id, items[i]);
+    const convMap = new Map();
+    const projectItems = [];
+    for (let i = 0; i < items.length; i += 1) {
+      if (isProjectItem(items[i])) projectItems.push(items[i]);
+      else convMap.set(items[i].id, items[i]);
+    }
 
     const rows = D.querySelectorAll('[data-testid="conversation-row-sidebar"]');
     for (const row of rows) {
       const meta = extractRowMeta(row);
       const cid = meta ? meta.id : '';
-      const entry = cid ? map.get(cid) : null;
+      const entry = cid ? convMap.get(cid) : null;
       let dot = row.querySelector && row.querySelector('.ag-eff-compare-dot');
       if (!entry) {
         if (dot) dot.remove();
@@ -592,6 +838,36 @@
       }
       dot.style && dot.style.setProperty && dot.style.setProperty('--ag-eff-dot-color', entry.color);
       dot.setAttribute('title', entry.enabled ? 'Plotted on Usage Efficiency' : 'In Usage Efficiency (toggled off)');
+    }
+
+    const headers = D.querySelectorAll('[data-testid="project-header"]');
+    for (const hdr of headers) {
+      const pMeta = extractProjectHeaderMeta(hdr);
+      const entry = pMeta
+        ? projectItems.find((it) => matchesProjectItem(it, pMeta))
+        : null;
+      let dot = hdr.querySelector && hdr.querySelector('.ag-eff-compare-dot');
+      if (!entry) {
+        if (dot) dot.remove();
+        continue;
+      }
+      if (!dot) {
+        dot = D.createElement('span');
+        dot.className = 'ag-eff-compare-dot';
+        dot.setAttribute('data-ag-owned', '1');
+        dot.setAttribute('data-prism-ignore', '1');
+        dot.setAttribute('aria-hidden', 'true');
+        hdr.appendChild(dot);
+      }
+      const nextState = entry.enabled ? 'on' : 'off';
+      if (dot.getAttribute('data-eff-state') !== nextState) {
+        dot.setAttribute('data-eff-state', nextState);
+      }
+      dot.style && dot.style.setProperty && dot.style.setProperty('--ag-eff-dot-color', entry.color);
+      dot.setAttribute(
+        'title',
+        entry.enabled ? 'Project plotted on Usage Efficiency' : 'Project in Usage Efficiency (toggled off)'
+      );
     }
   };
 
@@ -628,6 +904,7 @@
         ...cur.slice(0, 11),
         {
           id,
+          kind: 'conversation',
           title: nextTitle || ('Conversation ' + id.slice(0, 8)),
           workspaceName: nextWs,
           enabled: true,
@@ -642,12 +919,53 @@
     return next;
   };
 
-  const removeConversation = (metaOrId) => {
-    const rawId = typeof metaOrId === 'string' ? metaOrId : metaOrId && metaOrId.id;
-    const id = normalizeId(rawId);
-    if (!id) return readItems();
+  const addProjectAndOpen = (meta, options = {}) => {
+    const metaObj = typeof meta === 'string' ? { workspaceName: meta, projectKey: meta } : (meta || {});
+    const pKey = normalizeProjectKey(metaObj.projectKey || metaObj.workspaceKey || metaObj.id || metaObj.workspaceName || metaObj.title);
+    if (!pKey) return readItems();
+    const id = makeProjectId(pKey);
+    const label = String(metaObj.title || metaObj.workspaceName || '').trim() || pKey.split('/').filter(Boolean).pop() || pKey;
     const cur = readItems();
-    const next = cur.filter((it) => it.id !== id);
+    const existingIdx = cur.findIndex((it) => matchesProjectItem(it, { projectKey: pKey, workspaceName: label, title: label }));
+    let next;
+    let activeId = id;
+    if (existingIdx >= 0) {
+      const existing = cur[existingIdx];
+      activeId = existing.id;
+      next = cur.map((it, idx) =>
+        idx === existingIdx
+          ? {
+              ...it,
+              kind: 'project',
+              enabled: true,
+              title: label || it.title,
+              workspaceName: label || it.workspaceName,
+            }
+          : it
+      );
+    } else {
+      next = [
+        ...cur.slice(0, 11),
+        {
+          id,
+          kind: 'project',
+          projectKey: pKey,
+          title: label,
+          workspaceName: label,
+          enabled: true,
+          color: pickNextColor(cur),
+        },
+      ];
+    }
+    writeItems(next);
+    decorateSidebarDots();
+    emitCompareChange(next);
+    openRightSidebarWithItems(next, activeId, options);
+    return next;
+  };
+
+  const finalizeAfterRemoval = (cur, next, removedId, options = {}) => {
+    const hadItems = cur.length > 0;
     writeItems(next);
     if (pendingCommand) {
       if (next.length === 0) {
@@ -657,7 +975,7 @@
         pendingCommand = {
           ...pendingCommand,
           items: next,
-          activeId: pendingCommand.activeId === id ? '' : pendingCommand.activeId,
+          activeId: pendingCommand.activeId === removedId ? '' : pendingCommand.activeId,
         };
       }
     }
@@ -670,7 +988,27 @@
         ov.syncEfficiencyCompareItems(next);
       }
     } catch {}
+    if (hadItems && next.length === 0) {
+      closeEfficiencySidebarTab(options);
+    }
     return next;
+  };
+
+  const removeConversation = (metaOrId, options = {}) => {
+    const rawId = typeof metaOrId === 'string' ? metaOrId : metaOrId && metaOrId.id;
+    const id = normalizeId(rawId);
+    if (!id) return readItems();
+    const cur = readItems();
+    const next = cur.filter((it) => it.id !== id);
+    return finalizeAfterRemoval(cur, next, id, options);
+  };
+
+  const removeProject = (metaOrKey, options = {}) => {
+    const cur = readItems();
+    const matched = cur.find((it) => matchesProjectItem(it, metaOrKey));
+    if (!matched) return cur;
+    const next = cur.filter((it) => !matchesProjectItem(it, metaOrKey));
+    return finalizeAfterRemoval(cur, next, matched.id, options);
   };
 
   const activateTab = () => {
@@ -678,7 +1016,7 @@
   };
 
   const deactivateTab = () => {};
-  const closeTab = () => {};
+  const closeTab = () => closeEfficiencySidebarTab();
 
   const closeHostMenu = (menuEl) => {
     const D = docOf();
@@ -704,11 +1042,69 @@
       D.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
     const meta = expandedRow ? extractRowMeta(expandedRow) : null;
     if (meta) return { ...meta, ts: Date.now() };
-    if (menuEl && CONV_MENU_TEXT_RE.test(String(menuEl.textContent || ''))) {
+    if (
+      !(lastProjectCtx && Date.now() - lastProjectCtx.ts < 1200) &&
+      menuEl &&
+      CONV_MENU_TEXT_RE.test(String(menuEl.textContent || ''))
+    ) {
       const m = String((winOf().location && winOf().location.pathname) || '').match(/\/c\/([a-f0-9-]{36})/i);
       if (m) return { id: m[1].toLowerCase(), title: '', workspaceName: '', ts: Date.now() };
     }
     return null;
+  };
+
+  const resolveProjectMenuTargetMeta = () => {
+    if (lastProjectCtx && Date.now() - lastProjectCtx.ts < 1200) {
+      return lastProjectCtx;
+    }
+    const D = docOf();
+    if (!D || typeof D.querySelector !== 'function') return null;
+    const expandedHdr =
+      D.querySelector('[data-testid="project-header"][aria-expanded="true"]') ||
+      D.querySelector('[data-testid="project-header"][data-state="open"]') ||
+      D.querySelector('[data-testid="project-header"][data-selected="true"]');
+    const meta = expandedHdr ? extractProjectHeaderMeta(expandedHdr) : null;
+    return meta ? { ...meta, ts: Date.now() } : null;
+  };
+
+  const buildEffMenuItem = ({ label, title, isAdded, iconSvg, kind, attrName, attrValue, onTrigger }) => {
+    const D = docOf();
+    const btn = D.createElement('div');
+    btn.className = 'ag-eff-menu-item';
+    btn.setAttribute('role', 'menuitem');
+    btn.setAttribute('tabindex', '0');
+    btn.setAttribute('data-ag-owned', '1');
+    if (kind) btn.setAttribute('data-eff-kind', kind);
+    if (attrName && attrValue) btn.setAttribute(attrName, attrValue);
+    btn.setAttribute('aria-checked', isAdded ? 'true' : 'false');
+    btn.setAttribute('title', title);
+    if (isAdded) btn.setAttribute('data-eff-added', '1');
+
+    if (iconSvg) btn.appendChild(iconSvg);
+
+    const lbl = D.createElement('span');
+    lbl.className = 'ag-eff-menu-label';
+    lbl.textContent = label;
+    btn.appendChild(lbl);
+
+    if (isAdded) {
+      const chk = D.createElement('span');
+      chk.className = 'ag-eff-menu-check';
+      chk.textContent = '✓';
+      btn.appendChild(chk);
+    }
+
+    const handleTrigger = (ev) => {
+      ev && ev.preventDefault && ev.preventDefault();
+      ev && ev.stopPropagation && ev.stopPropagation();
+      ev && ev.stopImmediatePropagation && ev.stopImmediatePropagation();
+      onTrigger();
+    };
+    btn.addEventListener('click', handleTrigger);
+    btn.addEventListener('keydown', (ev) => {
+      if (ev && (ev.key === 'Enter' || ev.key === ' ')) handleTrigger(ev);
+    });
+    return btn;
   };
 
   const injectIntoMenu = (menuEl) => {
@@ -720,81 +1116,128 @@
 
     const menuText = String(menuEl.textContent || '');
     const isFreshRowCtx = Boolean(lastRowCtx && Date.now() - lastRowCtx.ts < 1200);
-    if (!isFreshRowCtx && !CONV_MENU_TEXT_RE.test(menuText)) return;
+    const isFreshProjCtx = Boolean(lastProjectCtx && Date.now() - lastProjectCtx.ts < 1200);
 
-    const targetMeta = resolveMenuTargetMeta(menuEl);
-    if (!targetMeta || !targetMeta.id) return;
+    const targetMeta =
+      !isFreshProjCtx && (isFreshRowCtx || CONV_MENU_TEXT_RE.test(menuText))
+        ? resolveMenuTargetMeta(menuEl)
+        : null;
+    const projectMeta =
+      !targetMeta && (isFreshProjCtx || PROJECT_MENU_TEXT_RE.test(menuText))
+        ? resolveProjectMenuTargetMeta()
+        : null;
+
+    if ((!targetMeta || !targetMeta.id) && (!projectMeta || !projectMeta.projectKey)) return;
 
     menuEl.setAttribute('data-ag-eff-injected', '1');
 
     const items = readItems();
-    const isAdded = items.some((it) => it.id === targetMeta.id);
+    const nodesToInsert = [];
 
     const sep = D.createElement('div');
     sep.className = 'ag-eff-menu-sep';
     sep.setAttribute('role', 'separator');
     sep.setAttribute('data-ag-owned', '1');
+    nodesToInsert.push(sep);
 
-    const btn = D.createElement('div');
-    btn.className = 'ag-eff-menu-item';
-    btn.setAttribute('role', 'menuitem');
-    btn.setAttribute('tabindex', '0');
-    btn.setAttribute('data-ag-owned', '1');
-    btn.setAttribute('data-ag-eff-cid', targetMeta.id);
-    btn.setAttribute('aria-checked', isAdded ? 'true' : 'false');
-    btn.setAttribute(
-      'title',
-      isAdded ? 'Remove from Usage Efficiency comparison' : 'Add to Usage Efficiency comparison'
-    );
-    if (isAdded) btn.setAttribute('data-eff-added', '1');
+    if (targetMeta && targetMeta.id) {
+      const isAdded = items.some((it) => !isProjectItem(it) && it.id === targetMeta.id);
+      nodesToInsert.push(
+        buildEffMenuItem({
+          label: 'Usage efficiency',
+          title: isAdded
+            ? 'Remove from Usage Efficiency comparison'
+            : 'Add to Usage Efficiency comparison',
+          isAdded,
+          iconSvg: makeTrendSvg(),
+          kind: 'conversation',
+          attrName: 'data-ag-eff-cid',
+          attrValue: targetMeta.id,
+          onTrigger: () => {
+            const currentlyAdded = readItems().some(
+              (it) => !isProjectItem(it) && it.id === targetMeta.id
+            );
+            closeHostMenu(menuEl);
+            if (currentlyAdded) {
+              removeConversation(targetMeta.id, { waitForMenuEl: menuEl });
+            } else {
+              addConversationAndOpen(targetMeta, { waitForMenuEl: menuEl });
+            }
+          },
+        })
+      );
 
-    const icon = makeTrendSvg();
-    if (icon) btn.appendChild(icon);
-
-    const lbl = D.createElement('span');
-    lbl.className = 'ag-eff-menu-label';
-    lbl.textContent = 'Usage efficiency';
-    btn.appendChild(lbl);
-
-    if (isAdded) {
-      const chk = D.createElement('span');
-      chk.className = 'ag-eff-menu-check';
-      chk.textContent = '✓';
-      btn.appendChild(chk);
-    }
-
-    const triggerAction = (ev) => {
-      ev && ev.preventDefault && ev.preventDefault();
-      ev && ev.stopPropagation && ev.stopPropagation();
-      ev && ev.stopImmediatePropagation && ev.stopImmediatePropagation();
-      const currentlyAdded = readItems().some((it) => it.id === targetMeta.id);
-      closeHostMenu(menuEl);
-      if (currentlyAdded) {
-        removeConversation(targetMeta.id);
-      } else {
-        addConversationAndOpen(targetMeta, { waitForMenuEl: menuEl });
+      if (targetMeta.workspaceName) {
+        const pMeta = {
+          workspaceName: targetMeta.workspaceName,
+          projectKey: normalizeProjectKey(targetMeta.workspaceName),
+        };
+        const isProjAdded = items.some((it) => matchesProjectItem(it, pMeta));
+        nodesToInsert.push(
+          buildEffMenuItem({
+            label: 'Project efficiency',
+            title: isProjAdded
+              ? `Remove project "${pMeta.workspaceName}" from Usage Efficiency`
+              : `Compare whole project "${pMeta.workspaceName}" over time`,
+            isAdded: isProjAdded,
+            iconSvg: makeProjectTrendSvg(),
+            kind: 'project',
+            attrName: 'data-ag-eff-project',
+            attrValue: pMeta.projectKey,
+            onTrigger: () => {
+              const currentlyAdded = readItems().some((it) => matchesProjectItem(it, pMeta));
+              closeHostMenu(menuEl);
+              if (currentlyAdded) {
+                removeProject(pMeta, { waitForMenuEl: menuEl });
+              } else {
+                addProjectAndOpen(pMeta, { waitForMenuEl: menuEl });
+              }
+            },
+          })
+        );
       }
-    };
-
-    btn.addEventListener('click', triggerAction);
-    btn.addEventListener('keydown', (ev) => {
-      if (ev && (ev.key === 'Enter' || ev.key === ' ')) triggerAction(ev);
-    });
+    } else if (projectMeta && projectMeta.projectKey) {
+      const isProjAdded = items.some((it) => matchesProjectItem(it, projectMeta));
+      nodesToInsert.push(
+        buildEffMenuItem({
+          label: 'Project efficiency',
+          title: isProjAdded
+            ? `Remove project "${projectMeta.workspaceName}" from Usage Efficiency`
+            : `Compare whole project "${projectMeta.workspaceName}" over time`,
+          isAdded: isProjAdded,
+          iconSvg: makeProjectTrendSvg(),
+          kind: 'project',
+          attrName: 'data-ag-eff-project',
+          attrValue: projectMeta.projectKey,
+          onTrigger: () => {
+            const currentlyAdded = readItems().some((it) => matchesProjectItem(it, projectMeta));
+            closeHostMenu(menuEl);
+            if (currentlyAdded) {
+              removeProject(projectMeta, { waitForMenuEl: menuEl });
+            } else {
+              addProjectAndOpen(projectMeta, { waitForMenuEl: menuEl });
+            }
+          },
+        })
+      );
+    }
 
     const menuItems = menuEl.querySelectorAll ? menuEl.querySelectorAll('[role="menuitem"]') : [];
     let anchor = null;
     for (const mi of menuItems) {
-      if (/\b(?:Copy|Archive|Delete)\b/i.test(String(mi.textContent || ''))) {
+      if (/\b(?:Copy|Archive|Remove|Delete)\b/i.test(String(mi.textContent || ''))) {
         anchor = mi;
         break;
       }
     }
     if (anchor && anchor.parentElement === menuEl) {
-      menuEl.insertBefore(sep, anchor);
-      menuEl.insertBefore(btn, anchor);
+      for (let i = 0; i < nodesToInsert.length; i += 1) {
+        menuEl.insertBefore(nodesToInsert[i], anchor);
+      }
     } else {
-      menuEl.appendChild(sep);
-      menuEl.appendChild(btn);
+      for (let i = 0; i < nodesToInsert.length; i += 1) {
+        menuEl.appendChild(nodesToInsert[i]);
+      }
     }
   };
 
@@ -816,6 +1259,16 @@
       const meta = extractRowMeta(row);
       if (meta) {
         lastRowCtx = { ...meta, ts: Date.now() };
+        lastProjectCtx = null;
+      }
+      return;
+    }
+    const projHdr = t.closest && t.closest('[data-testid="project-header"]');
+    if (projHdr) {
+      const pMeta = extractProjectHeaderMeta(projHdr);
+      if (pMeta) {
+        lastProjectCtx = { ...pMeta, ts: Date.now() };
+        lastRowCtx = null;
       }
     }
   };
@@ -863,11 +1316,15 @@
     }
 
     if (msg.type === MSG_SYNC && Array.isArray(msg.items)) {
+      const prevCount = readItems().length;
       const next = sanitizeItems(msg.items);
       writeItems(next);
       decorateSidebarDots();
       emitCompareChange(next);
       broadcastCompareCommand({ action: 'sync', items: next, excludeSource: ev.source });
+      if ((prevCount > 0 || msg.autoClose === true) && next.length === 0) {
+        closeEfficiencySidebarTab();
+      }
       return;
     }
 
@@ -906,8 +1363,8 @@
               if (n.getAttribute && n.getAttribute('data-ag-owned') === '1') continue;
               scanMenusInNode(n);
               if (
-                (n.matches && n.matches('[data-testid="conversation-row-sidebar"]')) ||
-                (n.querySelector && n.querySelector('[data-testid="conversation-row-sidebar"]'))
+                (n.matches && n.matches('[data-testid="conversation-row-sidebar"], [data-testid="project-header"]')) ||
+                (n.querySelector && n.querySelector('[data-testid="conversation-row-sidebar"], [data-testid="project-header"]'))
               ) {
                 sawSidebarMut = true;
               }
@@ -974,7 +1431,9 @@
     destroy,
     getItems: readItems,
     addConversationAndOpen,
+    addProjectAndOpen,
     removeConversation,
+    removeProject,
     activateTab,
     deactivateTab,
     closeTab,

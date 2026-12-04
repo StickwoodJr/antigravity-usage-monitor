@@ -122,9 +122,16 @@ async function bootstrapEfficiencySidebarApp(mountTarget = document.getElementBy
         immediate: false,
       }),
     onCommand: ({ items }) => {
+      const prevItems = uiStore.getState().efficiencyCompareItems || [];
       const applied = setEfficiencyCompareItems(items, { persist: true });
-      const ids = applied.map((it) => it.id);
-      void fetchConversationEfficiency({ conversationIds: ids, force: false });
+      if (
+        prevItems.length === 0 &&
+        applied.length > 0 &&
+        applied.every((it) => it.kind === 'project')
+      ) {
+        uiStore.setState({ efficiencyAlign: 'timeline' });
+      }
+      void fetchConversationEfficiency({ items: applied, force: false });
       return applied;
     },
   });

@@ -60,7 +60,9 @@ import {
 } from '../store/telemetryStore.js';
 import {
   addEfficiencyCompareConversation,
+  addEfficiencyCompareProject,
   getVisibleMonitorView,
+  makeEfficiencyProjectId,
   setConsumptionTrendMode,
   setEfficiencyLens,
   setStrategyGroupBy,
@@ -1725,6 +1727,28 @@ export const ConsumptionView = defineComponent({
           onClick: (e) => {
             e?.preventDefault?.();
             e?.stopPropagation?.();
+            if (rowState.isWorkspaceRow) {
+              if (!rowState.workspaceKey) return;
+              hideBreakdownPopover();
+              const nextItems = addEfficiencyCompareProject(
+                {
+                  projectKey: rowState.workspaceKey,
+                  workspaceName: rowState.title || '',
+                  title: rowState.title || '',
+                },
+                { activateTab: false }
+              );
+              const activeId = makeEfficiencyProjectId(rowState.workspaceKey);
+              if (
+                !postEfficiencyCompareOpenRequest({
+                  items: nextItems,
+                  activeId,
+                })
+              ) {
+                uiStore.setState({ activeView: 'efficiency' });
+              }
+              return;
+            }
             if (!rowState.cascadeId) return;
             hideBreakdownPopover();
             const nextItems = addEfficiencyCompareConversation(
@@ -1814,17 +1838,25 @@ export const ConsumptionView = defineComponent({
           ? t('cons.workspaceUnbound')
           : String(item.label || item.workspacePath || '—').trim()
         : String(item.title || item.cascadeId || '—').trim();
+      refs.rowState.isWorkspaceRow = isWorkspaceRow;
+      refs.rowState.workspaceKey =
+        isWorkspaceRow && !item.isUnbound ? String(item.workspaceKey || '').trim() : '';
       refs.rowState.cascadeId = String(
         isWorkspaceRow ? item.latestCascadeId || '' : item.cascadeId || ''
       );
       refs.rowState.title = title;
       refs.rowState.canJump = item.canJump !== false && Boolean(refs.rowState.cascadeId);
       if (refs.effRowBtn) {
-        const showEffBtn = !isWorkspaceRow && Boolean(refs.rowState.cascadeId);
+        const showEffBtn = isWorkspaceRow
+          ? !item.isUnbound && Boolean(refs.rowState.workspaceKey)
+          : Boolean(refs.rowState.cascadeId);
         patchAttr(refs.effRowBtn, 'hidden', !showEffBtn);
         if (showEffBtn) {
-          patchAttr(refs.effRowBtn, 'aria-label', t('eff.compareOpenRowAria', { title }));
-          patchAttr(refs.effRowBtn, 'title', t('eff.compareOpenRowAria', { title }));
+          const effAria = isWorkspaceRow
+            ? t('eff.compareOpenProjectAria', { title })
+            : t('eff.compareOpenRowAria', { title });
+          patchAttr(refs.effRowBtn, 'aria-label', effAria);
+          patchAttr(refs.effRowBtn, 'title', effAria);
         }
       }
       patchClasses(refs.rowEl, {

@@ -877,6 +877,7 @@ export function installSidecarEfficiencyCompareMessageBridge({
 
   let applyingFromHost = false;
   let lastSyncedSig = '';
+  let lastSyncedCount = 0;
 
   const serializeSig = (items) => {
     try {
@@ -887,7 +888,9 @@ export function installSidecarEfficiencyCompareMessageBridge({
   };
 
   if (typeof getItems === 'function') {
-    lastSyncedSig = serializeSig(getItems());
+    const initial = getItems();
+    lastSyncedSig = serializeSig(initial);
+    lastSyncedCount = Array.isArray(initial) ? initial.length : 0;
   }
 
   const onMessage = (event) => {
@@ -904,7 +907,9 @@ export function installSidecarEfficiencyCompareMessageBridge({
     try {
       const applied =
         typeof onCommand === 'function' ? onCommand({ action, items, activeId }) : items;
-      lastSyncedSig = serializeSig(Array.isArray(applied) ? applied : items);
+      const effectiveList = Array.isArray(applied) ? applied : items;
+      lastSyncedSig = serializeSig(effectiveList);
+      lastSyncedCount = effectiveList.length;
     } finally {
       applyingFromHost = false;
     }
@@ -933,13 +938,16 @@ export function installSidecarEfficiencyCompareMessageBridge({
       const list = Array.isArray(items) ? items : [];
       const sig = serializeSig(list);
       if (sig === lastSyncedSig) return;
+      const becameEmpty = lastSyncedCount > 0 && list.length === 0;
       lastSyncedSig = sig;
+      lastSyncedCount = list.length;
       try {
         window.parent.postMessage(
           {
             type: EFFICIENCY_COMPARE_MSG_TYPES.sync,
             view,
             items: list,
+            ...(becameEmpty ? { autoClose: true } : {}),
           },
           '*'
         );

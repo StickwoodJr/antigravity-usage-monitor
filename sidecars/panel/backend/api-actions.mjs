@@ -77,7 +77,11 @@ import {
 } from './window-bridge.mjs';
 import { getQuotaReservationLogSnapshot } from './quota-reservation.mjs';
 import { getQuotaLedgerSize } from './quota-ledger.mjs';
-import { buildQuotaEfficiencyPayload, normalizeConversationIdsList } from './quota-efficiency.mjs';
+import {
+  buildQuotaEfficiencyPayload,
+  normalizeConversationIdsList,
+  normalizeProjectKeysList,
+} from './quota-efficiency.mjs';
 import { getSessionMigrationCatalog, migrateSessions } from './session-migrator.mjs';
 import {
   ensureCliStatusLineConfigured,
@@ -844,8 +848,12 @@ export function executeEfficiencyAction(data = undefined, opts = {}) {
   const customStartMs = sanitizePositiveFiniteMs(data?.customStartMs ?? data?.startMs);
   const customEndMs = sanitizePositiveFiniteMs(data?.customEndMs ?? data?.endMs);
   const conversationIds = normalizeConversationIdsList(data?.conversationIds);
+  const projectKeys = normalizeProjectKeysList(data?.projectKeys ?? data?.projects);
   const includeCatalog =
-    data?.includeCatalog === '1' || data?.includeCatalog === true || conversationIds.length > 0;
+    data?.includeCatalog === '1' ||
+    data?.includeCatalog === true ||
+    conversationIds.length > 0 ||
+    projectKeys.length > 0;
   const force = data?.force === '1' || data?.force === true;
 
   const ctx = getLatestEfficiencyContext(endpoint);
@@ -864,6 +872,7 @@ export function executeEfficiencyAction(data = undefined, opts = {}) {
     customStartMs,
     customEndMs,
     conversationIds.join(','),
+    projectKeys.join('|'),
     includeCatalog ? 'cat1' : 'cat0',
     ctx.usageRevision,
     cacheEntryCount,
@@ -898,6 +907,7 @@ export function executeEfficiencyAction(data = undefined, opts = {}) {
     hasDedicatedCarbonPool: ctx.hasDedicatedCarbonPool,
     hasDedicatedArgonPool: ctx.hasDedicatedArgonPool,
     conversationIds,
+    projectKeys,
     includeCatalog,
   });
   const body = JSON.stringify(payload);

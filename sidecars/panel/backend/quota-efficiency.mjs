@@ -54,6 +54,36 @@ export function normalizeConversationIdsList(rawIds) {
   return out;
 }
 
+export function normalizeProjectKeysList(rawKeys) {
+  let parts = [];
+  if (Array.isArray(rawKeys)) {
+    parts = rawKeys;
+  } else if (typeof rawKeys === 'string') {
+    const trimmed = rawKeys.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) parts = parsed;
+      } catch {
+        parts = trimmed.split(',');
+      }
+    } else if (trimmed) {
+      parts = trimmed.split(',');
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    let clean = String(parts[i] || '').trim().toLowerCase();
+    if (clean.startsWith('project:')) clean = clean.slice('project:'.length).trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_COMPARISON_CONVERSATIONS) break;
+  }
+  return out;
+}
+
 function formatTurnClockLabel(ms) {
   if (!(Number(ms) > 0)) return '';
   const d = new Date(ms);
@@ -61,6 +91,25 @@ function formatTurnClockLabel(ms) {
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
+}
+
+function formatProjectDateLabel(ms, includeYear = false) {
+  if (!(Number(ms) > 0)) return '';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const m = d.getMonth() + 1;
+  const day = String(d.getDate()).padStart(2, '0');
+  return includeYear ? `${d.getFullYear()}/${m}/${day}` : `${m}/${day}`;
+}
+
+function formatProjectHourLabel(ms) {
+  if (!(Number(ms) > 0)) return '';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const m = d.getMonth() + 1;
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  return `${m}/${day} ${hh}:00`;
 }
 
 export const THINKING_LEVEL_LABELS = Object.freeze({
@@ -765,10 +814,13 @@ export function computeQuotaEfficiency({
   hasDedicatedCarbonPool = null,
   hasDedicatedArgonPool = null,
   conversationIds = [],
+  projectKeys = [],
   includeCatalog = false,
 } = {}) {
   const requestedConvIds = normalizeConversationIdsList(conversationIds);
   const requestedConvSet = new Set(requestedConvIds);
+  const requestedProjectKeys = normalizeProjectKeysList(projectKeys);
+  const hasCompareRequest = requestedConvIds.length > 0 || requestedProjectKeys.length > 0;
   const safeNow = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
   const win = resolveEfficiencyTimeWindow({
     range,
@@ -904,6 +956,18 @@ export function computeQuotaEfficiency({
     }
   }
 
+  // 解析被请求项目的根会话集合（同时支持完整 workspaceKey 与项目目录名模糊回退）
+  const requestedProjectMatches = new Map();
+  const requestedProjectRootIds = new Set();
+  for (let p = 0; p < requestedProjectKeys.length; p += 1) {
+    const reqKey = requestedProjectKeys[p];
+    const matchInfo = resolveRequestedProjectMatch(reqKey, rootMetaMap);
+    requestedProjectMatches.set(reqKey, matchInfo);
+    for (const rid of matchInfo.rootIds) {
+      requestedProjectRootIds.add(rid);
+    }
+  }
+
   // 2. 展开全部步骤（涵盖 30 天基线窗与所选查询窗并集）
   const baselineStartMs = safeNow - ROLLING_BASELINE_DAYS * 24 * 3600 * 1000;
   const supersetStartMs = win.key === 'all' ? 0 : Math.min(baselineStartMs, win.startMs);
@@ -941,7 +1005,11 @@ export function computeQuotaEfficiency({
     for (let i = 0; i < preparedSteps.length; i += 1) {
       const st = preparedSteps[i];
       if (!st || typeof st !== 'object') continue;
-      const isRequestedConv = requestedConvSet.has(cid) || requestedConvSet.has(rootId);
+      const isRequestedConv =
+        requestedConvSet.has(cid) ||
+        requestedConvSet.has(rootId) ||
+        requestedProjectRootIds.has(cid) ||
+        requestedProjectRootIds.has(rootId);
       const tMs = Number(st.createdAtMs) > 0 ? Number(st.createdAtMs) : parseIsoMs(st.createdAt);
       const outOfWindow =
         win.key !== 'all' && tMs > 0 && (tMs < supersetStartMs || tMs > Math.max(win.endMs, safeNow));
@@ -1268,12 +1336,15 @@ export function computeQuotaEfficiency({
     medianYield = computeMedian(selYields);
   }
 
-  if (!medianYield && requestedConvIds.length > 0) {
+  if (!medianYield && hasCompareRequest) {
     const convYields = [];
     for (let i = 0; i < enrichedSteps.length; i += 1) {
       const s = enrichedSteps[i];
       if (
-        (requestedConvSet.has(s.cascadeId) || requestedConvSet.has(s.rootSessionId)) &&
+        (requestedConvSet.has(s.cascadeId) ||
+          requestedConvSet.has(s.rootSessionId) ||
+          requestedProjectRootIds.has(s.cascadeId) ||
+          requestedProjectRootIds.has(s.rootSessionId)) &&
         s.quotaPct > EPSILON_QUOTA &&
         s.workUnits > 0
       ) {
@@ -1441,15 +1512,33 @@ export function computeQuotaEfficiency({
           conversations,
           medianYield,
         })
-      : null;
+      : [];
+
+  const projectSeries =
+    requestedProjectKeys.length > 0
+      ? buildProjectComparisonSeries({
+          requestedProjectKeys,
+          requestedProjectMatches,
+          enrichedSteps,
+          rootMetaMap,
+          medianYield,
+        })
+      : [];
+
+  const combinedSeries = hasCompareRequest ? [...convSeries, ...projectSeries] : null;
 
   const availableConversations =
-    requestedConvIds.length > 0 || includeCatalog
+    hasCompareRequest || includeCatalog
       ? collectAvailableEfficiencyCatalog(rootMetaMap)
       : undefined;
 
+  const availableProjects =
+    hasCompareRequest || includeCatalog
+      ? collectAvailableProjectsCatalog(rootMetaMap)
+      : undefined;
+
   return {
-    range: requestedConvIds.length > 0 ? 'conversations' : win.key,
+    range: hasCompareRequest ? 'conversations' : win.key,
     startMs: win.startMs,
     endMs: win.endMs,
     generatedAt: new Date(safeNow).toISOString(),
@@ -1463,9 +1552,332 @@ export function computeQuotaEfficiency({
       byHygiene: finalizeCohortMap(cohortMaps.byHygiene, 6),
       byCombo: finalizeCohortMap(cohortMaps.byCombo, 20),
     },
-    ...(convSeries ? { series: convSeries } : {}),
+    ...(combinedSeries ? { series: combinedSeries } : {}),
     ...(availableConversations ? { availableConversations } : {}),
+    ...(availableProjects ? { availableProjects } : {}),
   };
+}
+
+function resolveRequestedProjectMatch(reqKey, rootMetaMap) {
+  const norm = String(reqKey || '').trim().toLowerCase();
+  const rootIds = new Set();
+  let workspaceKey = '';
+  let workspaceLabel = '';
+  if (!norm) return { rootIds, workspaceKey, workspaceLabel };
+
+  // 1. 优先匹配完整 workspaceKey
+  for (const rm of rootMetaMap.values()) {
+    if (!rm || !rm.rootId) continue;
+    if (rm.workspaceKey && rm.workspaceKey === norm) {
+      rootIds.add(rm.rootId);
+      if (!workspaceKey) workspaceKey = rm.workspaceKey;
+      if (!workspaceLabel && rm.workspaceLabel) workspaceLabel = rm.workspaceLabel;
+    }
+  }
+
+  // 2. 回退匹配项目短名（如左侧边栏 project-header 显示名）或路径尾段
+  if (rootIds.size === 0) {
+    const suffix = `/${norm}`;
+    for (const rm of rootMetaMap.values()) {
+      if (!rm || !rm.rootId) continue;
+      const lblLower = String(rm.workspaceLabel || '').trim().toLowerCase();
+      if (lblLower === norm || (rm.workspaceKey && rm.workspaceKey.endsWith(suffix))) {
+        rootIds.add(rm.rootId);
+        if (!workspaceKey && rm.workspaceKey) workspaceKey = rm.workspaceKey;
+        if (!workspaceLabel && rm.workspaceLabel) workspaceLabel = rm.workspaceLabel;
+      }
+    }
+  }
+
+  return {
+    rootIds,
+    workspaceKey: workspaceKey || norm,
+    workspaceLabel: workspaceLabel || reqKey,
+  };
+}
+
+function collectAvailableProjectsCatalog(rootMetaMap, limit = 40) {
+  const byKey = new Map();
+  for (const rm of rootMetaMap.values()) {
+    if (!rm || !rm.rootId) continue;
+    const key = String(rm.workspaceKey || '').trim().toLowerCase();
+    const label = String(rm.workspaceLabel || '').trim();
+    const bucketKey = key || label.toLowerCase();
+    if (!bucketKey) continue;
+    let entry = byKey.get(bucketKey);
+    if (!entry) {
+      entry = {
+        workspaceKey: key || bucketKey,
+        workspaceName: label || key,
+        conversationCount: 0,
+        turnCount: 0,
+        firstStepMs: Infinity,
+        lastStepMs: 0,
+      };
+      byKey.set(bucketKey, entry);
+    }
+    entry.conversationCount += 1;
+    entry.turnCount += Number(rm.turnCount || 0);
+    if (Number.isFinite(rm.firstStepMs) && rm.firstStepMs < entry.firstStepMs) {
+      entry.firstStepMs = rm.firstStepMs;
+    }
+    if (Number.isFinite(rm.lastStepMs) && rm.lastStepMs > entry.lastStepMs) {
+      entry.lastStepMs = rm.lastStepMs;
+    }
+    if (!entry.workspaceName && label) entry.workspaceName = label;
+  }
+  const rows = Array.from(byKey.values()).map((r) => ({
+    workspaceKey: r.workspaceKey,
+    workspaceName: r.workspaceName,
+    conversationCount: r.conversationCount,
+    turnCount: r.turnCount,
+    firstStepMs: Number.isFinite(r.firstStepMs) ? r.firstStepMs : 0,
+    lastStepMs: r.lastStepMs || 0,
+  }));
+  rows.sort(
+    (a, b) =>
+      b.lastStepMs - a.lastStepMs ||
+      b.conversationCount - a.conversationCount ||
+      a.workspaceName.localeCompare(b.workspaceName)
+  );
+  return rows.slice(0, limit);
+}
+
+function buildProjectComparisonSeries({
+  requestedProjectKeys,
+  requestedProjectMatches,
+  enrichedSteps,
+  rootMetaMap,
+  medianYield,
+}) {
+  return requestedProjectKeys.map((reqKey) => {
+    const matchInfo = requestedProjectMatches.get(reqKey) || {
+      rootIds: new Set(),
+      workspaceKey: reqKey,
+      workspaceLabel: reqKey,
+    };
+    const { rootIds, workspaceKey, workspaceLabel } = matchInfo;
+
+    const matchingSteps = [];
+    for (let i = 0; i < enrichedSteps.length; i += 1) {
+      const rec = enrichedSteps[i];
+      if (rootIds.has(rec.rootSessionId) || rootIds.has(rec.cascadeId)) {
+        matchingSteps.push(rec);
+      }
+    }
+    matchingSteps.sort(
+      (a, b) =>
+        (a.createdAtMs || 0) - (b.createdAtMs || 0) ||
+        a.convOrder - b.convOrder ||
+        a.stepOrder - b.stepOrder
+    );
+
+    const projSummaryAcc = createSliceAccumulator();
+    const allTurnKeys = new Set();
+    const synthTurnSeqByCascade = new Map();
+    const activeSessions = new Set();
+    const dayKeys = new Set();
+    const hourKeys = new Set();
+    let earliestMs = Infinity;
+    let latestMs = 0;
+
+    const stepTurnKeys = new Array(matchingSteps.length);
+    for (let i = 0; i < matchingSteps.length; i += 1) {
+      const rec = matchingSteps[i];
+      accumulateStepIntoSlice(projSummaryAcc, rec);
+      activeSessions.add(rec.rootSessionId || rec.cascadeId);
+      if (rec.createdAtMs > 0) {
+        if (rec.createdAtMs < earliestMs) earliestMs = rec.createdAtMs;
+        if (rec.createdAtMs > latestMs) latestMs = rec.createdAtMs;
+        const d = new Date(rec.createdAtMs);
+        if (!Number.isNaN(d.getTime())) {
+          dayKeys.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`);
+          hourKeys.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`);
+        }
+      }
+      let tKey = '';
+      if (rec.turnIndex !== null && rec.turnIndex !== undefined && rec.turnIndex !== '') {
+        tKey = `${rec.cascadeId}::idx::${rec.turnIndex}`;
+      } else {
+        let seq = synthTurnSeqByCascade.get(rec.cascadeId) || 0;
+        if (seq === 0 || rec.isTurnStart) {
+          seq += 1;
+          synthTurnSeqByCascade.set(rec.cascadeId, seq);
+        }
+        tKey = `${rec.cascadeId}::seq::${seq}`;
+      }
+      stepTurnKeys[i] = tKey;
+      allTurnKeys.add(tKey);
+    }
+
+    const spanMs =
+      Number.isFinite(earliestMs) && latestMs > earliestMs ? latestMs - earliestMs : 0;
+    const includeYear =
+      Number.isFinite(earliestMs) &&
+      latestMs > 0 &&
+      new Date(earliestMs).getFullYear() !== new Date(latestMs).getFullYear();
+
+    let granularity = 'turn';
+    if (spanMs > 72 * 3600 * 1000 && dayKeys.size >= 4) {
+      granularity = 'day';
+    } else if (spanMs > 6 * 3600 * 1000 && hourKeys.size >= 4) {
+      granularity = 'hour';
+    } else if (activeSessions.size >= 3) {
+      granularity = 'session';
+    }
+
+    const buckets = new Map();
+    for (let i = 0; i < matchingSteps.length; i += 1) {
+      const rec = matchingSteps[i];
+      const tMs = rec.createdAtMs || 0;
+      let bKey = '';
+      let bStartMs = tMs;
+      let sessionTitle = '';
+      if (granularity === 'day' && tMs > 0) {
+        const d = new Date(tMs);
+        d.setHours(0, 0, 0, 0);
+        bStartMs = d.getTime();
+        bKey = `day::${bStartMs}`;
+      } else if (granularity === 'hour' && tMs > 0) {
+        const d = new Date(tMs);
+        d.setMinutes(0, 0, 0);
+        bStartMs = d.getTime();
+        bKey = `hour::${bStartMs}`;
+      } else if (granularity === 'session') {
+        const sid = rec.rootSessionId || rec.cascadeId;
+        bKey = `session::${sid}`;
+        sessionTitle = rootMetaMap.get(sid)?.title || `Conversation ${sid.slice(0, 8)}`;
+      } else {
+        bKey = stepTurnKeys[i];
+      }
+
+      let bucket = buckets.get(bKey);
+      if (!bucket) {
+        bucket = {
+          key: bKey,
+          cascadeId: `project:${reqKey}`,
+          bucketStartMs: bStartMs,
+          firstStepMs: tMs,
+          firstOrder: i,
+          acc: createSliceAccumulator(),
+          peakContextTokens: 0,
+          sessions: new Set(),
+          turnKeys: new Set(),
+          sessionTitle,
+        };
+        buckets.set(bKey, bucket);
+      }
+      if (tMs > 0 && (bucket.firstStepMs === 0 || tMs < bucket.firstStepMs)) {
+        bucket.firstStepMs = tMs;
+      }
+      if (rec.contextTokens > bucket.peakContextTokens) {
+        bucket.peakContextTokens = rec.contextTokens;
+      }
+      bucket.sessions.add(rec.rootSessionId || rec.cascadeId);
+      bucket.turnKeys.add(stepTurnKeys[i]);
+      accumulateStepIntoSlice(bucket.acc, rec);
+    }
+
+    const orderedBuckets = Array.from(buckets.values()).sort(
+      (a, b) =>
+        (a.bucketStartMs || a.firstStepMs || 0) - (b.bucketStartMs || b.firstStepMs || 0) ||
+        a.firstOrder - b.firstOrder
+    );
+    const firstBucketMs = orderedBuckets[0]?.firstStepMs || orderedBuckets[0]?.bucketStartMs || 0;
+
+    const turns = orderedBuckets.map((bucket, idx) => {
+      const fin = finalizeSliceMetrics(bucket.acc, medianYield);
+      const tMs =
+        granularity === 'day' || granularity === 'hour'
+          ? bucket.bucketStartMs || bucket.firstStepMs || 0
+          : bucket.firstStepMs || 0;
+      const minuteOffset =
+        firstBucketMs > 0 && tMs > 0
+          ? Math.max(0, Math.round((tMs - firstBucketMs) / 60_000))
+          : idx * 3;
+      let timeLabel = `T${idx + 1}`;
+      if (granularity === 'day' && tMs > 0) {
+        timeLabel = formatProjectDateLabel(tMs, includeYear);
+      } else if (granularity === 'hour' && tMs > 0) {
+        timeLabel = formatProjectHourLabel(tMs);
+      } else if (granularity === 'session') {
+        timeLabel =
+          tMs > 0
+            ? spanMs > 24 * 3600 * 1000
+              ? formatProjectDateLabel(tMs, includeYear)
+              : formatTurnClockLabel(tMs)
+            : `S${idx + 1}`;
+      } else if (tMs > 0) {
+        timeLabel =
+          spanMs > 24 * 3600 * 1000
+            ? `${formatProjectDateLabel(tMs, includeYear)} ${formatTurnClockLabel(tMs)}`
+            : formatTurnClockLabel(tMs);
+      }
+
+      const sessionsInBucket = bucket.sessions.size;
+      const turnsInBucket = Math.max(bucket.turnKeys.size, fin.turns);
+      let pointLabel = timeLabel;
+      if (granularity === 'session' && bucket.sessionTitle) {
+        pointLabel = `${bucket.sessionTitle} · ${timeLabel}`;
+      } else if (granularity === 'day' || granularity === 'hour') {
+        pointLabel = `${timeLabel} · ${sessionsInBucket} ${sessionsInBucket === 1 ? 'session' : 'sessions'} · ${turnsInBucket} ${turnsInBucket === 1 ? 'turn' : 'turns'}`;
+      }
+
+      return {
+        turn: idx + 1,
+        turnKey: bucket.key,
+        cascadeId: `project:${reqKey}`,
+        isSubagent: false,
+        createdAtMs: tMs,
+        minuteOffset,
+        timeLabel,
+        pointLabel,
+        sessions: sessionsInBucket,
+        turnsInBucket,
+        bucketGranularity: granularity,
+        score: fin.score,
+        turnsPer1Pct5h: fin.turnsPer1Pct5h,
+        wastePct: fin.wastePct,
+        subScores: fin.subScores,
+        quotaPct: fin.quotaPct,
+        quotaBasis: fin.quotaBasis,
+        isWeeklyOnlyPool: fin.isWeeklyOnlyPool,
+        contextTokens: fin.avgContextTokens || bucket.peakContextTokens || 0,
+        peakContextTokens: bucket.peakContextTokens || fin.avgContextTokens || 0,
+        cacheHitPct: fin.cacheHitPct,
+        calls: fin.calls,
+        dominantStrategy: fin.dominantStrategy,
+        topWasteCause: fin.topWasteCause,
+        wasteBreakdown: fin.wasteBreakdown,
+      };
+    });
+
+    const summaryFin = finalizeSliceMetrics(projSummaryAcc, medianYield);
+    const totalConversations = Math.max(activeSessions.size, rootIds.size);
+    const totalTurns = Math.max(allTurnKeys.size, summaryFin.turns);
+
+    return {
+      id: `project:${reqKey}`,
+      cascadeId: `project:${reqKey}`,
+      kind: 'project',
+      projectKey: reqKey,
+      workspaceKey,
+      workspaceName: workspaceLabel,
+      found: matchingSteps.length > 0 || rootIds.size > 0,
+      title: workspaceLabel,
+      conversationCount: totalConversations,
+      granularity,
+      startMs: Number.isFinite(earliestMs) ? earliestMs : 0,
+      endMs: latestMs || 0,
+      summary: {
+        ...summaryFin,
+        conversationCount: totalConversations,
+        turnCount: totalTurns,
+        turns: totalTurns,
+      },
+      turns,
+    };
+  });
 }
 
 function collectAvailableEfficiencyCatalog(rootMetaMap, limit = 60) {
@@ -1637,9 +2049,12 @@ export function buildQuotaEfficiencyPayload({
   hasDedicatedCarbonPool = null,
   hasDedicatedArgonPool = null,
   conversationIds = [],
+  projectKeys = [],
   includeCatalog = false,
 } = {}) {
   const requestedConvIds = normalizeConversationIdsList(conversationIds);
+  const requestedProjectKeys = normalizeProjectKeysList(projectKeys);
+  const hasCompareRequest = requestedConvIds.length > 0 || requestedProjectKeys.length > 0;
   const endpointId = endpoint?.id || 'local';
   const conversations = collectEfficiencyConversations(endpoint);
   const rateMap = getCalibratedRateMap(endpointId, accountScope);
@@ -1651,12 +2066,12 @@ export function buildQuotaEfficiencyPayload({
     nowMs,
   });
   const ledgerStartMs =
-    win.key === 'all' || requestedConvIds.length > 0
+    win.key === 'all' || hasCompareRequest
       ? 0
       : Math.min(nowMs - ROLLING_BASELINE_DAYS * 24 * 3600 * 1000, win.startMs) - 3600 * 1000;
   const ledgerEntries = getQuotaLedgerEntries({
     endpointId,
-    accountScope: win.key === 'cycle' && requestedConvIds.length === 0 ? accountScope : '',
+    accountScope: win.key === 'cycle' && !hasCompareRequest ? accountScope : '',
     startMs: ledgerStartMs,
     endMs: Math.max(win.endMs, nowMs) + 60_000,
   });
@@ -1675,6 +2090,7 @@ export function buildQuotaEfficiencyPayload({
     hasDedicatedCarbonPool,
     hasDedicatedArgonPool,
     conversationIds: requestedConvIds,
+    projectKeys: requestedProjectKeys,
     includeCatalog,
   });
 }

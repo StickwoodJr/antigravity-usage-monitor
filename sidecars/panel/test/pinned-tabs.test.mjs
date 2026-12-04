@@ -16,6 +16,7 @@ import { buildPrismChannel1Expression } from '../prism/prism-bundler.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PINNED_TABS_PATH = path.resolve(__dirname, '../prism/pinned-tabs.js');
+const EFF_BRIDGE_PATH = path.resolve(__dirname, '../prism/efficiency-compare-bridge.js');
 
 function createStorageMock() {
   const map = new Map();
@@ -724,5 +725,314 @@ test('efficiency-compare-bridge: injects sidebar context menu action, renders do
   } finally {
     effApi.destroy();
     ptApi.destroy();
+  }
+});
+
+test('efficiency-compare-bridge: auto-closes Usage Efficiency tab when empty & supports Project efficiency menus/dots', () => {
+  const { document, body } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+      node.click = () => {
+        node.dispatchEvent({
+          type: 'click',
+          button: 0,
+          target: node,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        });
+      };
+      node.cloneNode = () => node;
+    },
+  });
+
+  // Right-sidebar aux pane with Usage Monitor (must NEVER be closed) & Usage Efficiency
+  const auxPane = document.createElement('div');
+  auxPane.setAttribute('data-testid', 'aux-pane-split');
+  const tablist = document.createElement('div');
+  tablist.setAttribute('role', 'tablist');
+
+  const monitorTab = document.createElement('button');
+  monitorTab.setAttribute('role', 'tab');
+  monitorTab.setAttribute('aria-selected', 'true');
+  monitorTab.textContent = 'Usage Monitor';
+  const monitorCloseBtn = document.createElement('button');
+  monitorCloseBtn.setAttribute('aria-label', 'Close Usage Monitor');
+  let monitorCloseClicks = 0;
+  monitorCloseBtn.addEventListener('click', () => {
+    monitorCloseClicks += 1;
+  });
+
+  const effTab = document.createElement('button');
+  effTab.setAttribute('role', 'tab');
+  effTab.setAttribute('aria-selected', 'false');
+  effTab.textContent = 'Usage Efficiency';
+  let effTabClicks = 0;
+  effTab.addEventListener('click', () => {
+    effTabClicks += 1;
+    effTab.setAttribute('aria-selected', 'true');
+  });
+  const effCloseBtn = document.createElement('button');
+  effCloseBtn.setAttribute('aria-label', 'Close Usage Efficiency');
+  let effCloseClicks = 0;
+  effCloseBtn.addEventListener('click', () => {
+    effCloseClicks += 1;
+    if (effTab.parentNode) effTab.remove();
+    if (effCloseBtn.parentNode) effCloseBtn.remove();
+  });
+
+  tablist.appendChild(monitorTab);
+  tablist.appendChild(monitorCloseBtn);
+  tablist.appendChild(effTab);
+  tablist.appendChild(effCloseBtn);
+  auxPane.appendChild(tablist);
+
+  const effIframeMsgs = [];
+  const effIframeWin = {
+    postMessage(payload, targetOrigin) {
+      effIframeMsgs.push({ payload, targetOrigin });
+    },
+  };
+  const effIframe = document.createElement('iframe');
+  effIframe.setAttribute('data-testid', 'sidecar-iframe');
+  effIframe.setAttribute('src', 'plugin://usage-monitor/efficiency');
+  effIframe.contentWindow = effIframeWin;
+  auxPane.appendChild(effIframe);
+  body.appendChild(auxPane);
+
+  // Left sidebar with a project header + conversation row under it
+  const sidebarSplit = document.createElement('div');
+  sidebarSplit.setAttribute('data-testid', 'sidebar-split');
+  const projectGroup = document.createElement('div');
+  const projectHeader = document.createElement('div');
+  projectHeader.setAttribute('data-testid', 'project-header');
+  const projectTitle = document.createElement('span');
+  projectTitle.textContent = 'Usage Monitor';
+  const projectTrigger = document.createElement('button');
+  projectTrigger.setAttribute('aria-haspopup', 'menu');
+  projectHeader.appendChild(projectTitle);
+  projectHeader.appendChild(projectTrigger);
+
+  const convRow = document.createElement('div');
+  convRow.setAttribute('data-testid', 'conversation-row-sidebar');
+  convRow.setAttribute('href', '/c/33333333-3333-4333-8333-333333333333');
+  const convLabel = document.createElement('span');
+  convLabel.className = 'truncate';
+  convLabel.textContent = 'Project Work Chat';
+  const convTrigger = document.createElement('button');
+  convTrigger.setAttribute('aria-haspopup', 'menu');
+  convRow.appendChild(convLabel);
+  convRow.appendChild(convTrigger);
+
+  projectGroup.appendChild(projectHeader);
+  projectGroup.appendChild(convRow);
+  sidebarSplit.appendChild(projectGroup);
+  body.appendChild(sidebarSplit);
+
+  const localStorage = createStorageMock();
+  const winListeners = new Map();
+  const mutObservers = [];
+  const overlayCalls = [];
+  const locationObj = {
+    host: '127.0.0.1:45929',
+    pathname: '/c/33333333-3333-4333-8333-333333333333',
+    search: '',
+    href: 'https://127.0.0.1:45929/c/33333333-3333-4333-8333-333333333333',
+  };
+
+  class MockCustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  }
+  class TrackedObserver {
+    constructor(cb) {
+      this.cb = cb;
+      mutObservers.push(this);
+    }
+    observe() {}
+    disconnect() {}
+    emitAdded(node) {
+      this.cb([{ addedNodes: [node] }]);
+    }
+  }
+
+  let overlayCloseReturns = false; // first exercise direct DOM fallback, then overlay delegation
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    __AGUsageMonitorOverlay: {
+      openEfficiencyComparison(payload) {
+        overlayCalls.push({ fn: 'open', payload });
+        if (!effTab.parentNode) tablist.appendChild(effTab);
+        if (!effCloseBtn.parentNode) tablist.appendChild(effCloseBtn);
+        return true;
+      },
+      closeEfficiencyComparison(payload) {
+        overlayCalls.push({ fn: 'close', payload });
+        if (overlayCloseReturns) {
+          if (effTab.parentNode) effTab.remove();
+          if (effCloseBtn.parentNode) effCloseBtn.remove();
+        }
+        return overlayCloseReturns;
+      },
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
+    dispatchEvent(ev) {
+      for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+    },
+  };
+
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    CustomEvent: MockCustomEvent,
+    MutationObserver: TrackedObserver,
+    setTimeout: (fn, delay = 0) => {
+      if (delay <= 80) {
+        fn();
+        return 0;
+      }
+      return 1;
+    },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(EFF_BRIDGE_PATH, 'utf8'), sandbox, {
+    filename: 'efficiency-compare-bridge.js',
+  });
+  const effApi = sandbox.__agPrismEfficiencyCompare;
+
+  const openMenu = (targetEl, items = ['Rename', 'Archive']) => {
+    windowObj.dispatchEvent({ type: 'pointerdown', button: 0, target: targetEl });
+    const popup = document.createElement('div');
+    popup.setAttribute('data-testid', 'context-menu-popup');
+    popup.setAttribute('role', 'menu');
+    for (const txt of items) {
+      const it = document.createElement('div');
+      it.setAttribute('role', 'menuitem');
+      it.textContent = txt;
+      popup.appendChild(it);
+    }
+    body.appendChild(popup);
+    for (const obs of mutObservers) obs.emitAdded(popup);
+    return popup;
+  };
+
+  try {
+    effApi.sync();
+
+    // 1. Manually opening empty Usage Efficiency tab (MSG_READY with items: []) must NOT auto-close it
+    windowObj.dispatchEvent({
+      type: 'message',
+      source: effIframeWin,
+      data: { type: 'ag-usage-monitor:efficiency-ready', view: 'efficiency', items: [] },
+    });
+    assert.equal(effCloseClicks, 0, 'Empty MSG_READY must never auto-close tab');
+    assert.equal(overlayCalls.filter((c) => c.fn === 'close').length, 0);
+
+    // 2. Conversation menu injects BOTH Usage efficiency AND Project efficiency
+    const menu1 = openMenu(convTrigger);
+    const convBtn = menu1.querySelector('.ag-eff-menu-item[data-eff-kind="conversation"]');
+    const projBtn = menu1.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(convBtn, 'Conversation context menu must include Usage efficiency');
+    assert.ok(projBtn, 'Conversation context menu must include Project efficiency when workspace is known');
+    assert.equal(projBtn.getAttribute('data-ag-eff-project'), 'usage monitor');
+
+    // Add conversation -> opens tab
+    convBtn.click();
+    menu1.remove();
+    assert.equal(effApi.getItems().length, 1);
+    assert.equal(effTabClicks, 1);
+    assert.equal(effCloseClicks, 0);
+
+    // Toggle off the ONLY conversation -> removes it and auto-closes Usage Efficiency (never Usage Monitor)
+    const menu2 = openMenu(convTrigger);
+    const convBtn2 = menu2.querySelector('.ag-eff-menu-item[data-eff-kind="conversation"]');
+    assert.equal(convBtn2.getAttribute('data-eff-added'), '1');
+    convBtn2.click();
+    menu2.remove();
+    assert.equal(effApi.getItems().length, 0);
+    assert.equal(effApi.getTabState().open, false);
+    assert.equal(effCloseClicks, 1, 'Removing last conversation must auto-close Usage Efficiency tab');
+    assert.equal(monitorCloseClicks, 0, 'Must never click Close Usage Monitor');
+
+    // 3. Click Project efficiency from conversation menu -> adds project & shows dot on project-header
+    const menu3 = openMenu(convTrigger);
+    const projBtn3 = menu3.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    projBtn3.click();
+    menu3.remove();
+    assert.equal(effApi.getItems().length, 1);
+    assert.equal(effApi.getItems()[0].kind, 'project');
+    assert.equal(effApi.getItems()[0].id, 'project:usage monitor');
+    assert.ok(projectHeader.querySelector('.ag-eff-compare-dot'), 'Project header must show compare dot');
+
+    // 4. Sidecar MSG_SYNC emptying the last item (chip × / Clear all) auto-closes tab via overlay
+    overlayCloseReturns = true;
+    const closeCallsBeforeSync = overlayCalls.filter((c) => c.fn === 'close').length;
+    windowObj.dispatchEvent({
+      type: 'message',
+      source: effIframeWin,
+      data: {
+        type: 'ag-usage:efficiency-compare-sync',
+        view: 'efficiency',
+        items: [],
+        autoClose: true,
+      },
+    });
+    assert.equal(effApi.getItems().length, 0);
+    assert.equal(projectHeader.querySelector('.ag-eff-compare-dot'), null, 'Project header dot removed after empty sync');
+    assert.equal(
+      overlayCalls.filter((c) => c.fn === 'close').length,
+      closeCallsBeforeSync + 1,
+      'Empty MSG_SYNC transition (>0 -> 0) must auto-close Usage Efficiency tab'
+    );
+
+    // 5. Project header context menu injects Project efficiency and toggles add/remove + auto-close
+    const pMenu1 = openMenu(projectTrigger, ['Pin Entire Project', 'Close Project']);
+    const pMenuBtn1 = pMenu1.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(pMenuBtn1, 'Project header context menu must inject Project efficiency');
+    assert.equal(pMenuBtn1.getAttribute('data-eff-added'), null);
+    pMenuBtn1.click();
+    pMenu1.remove();
+    assert.equal(effApi.getItems().length, 1);
+    assert.equal(effApi.getItems()[0].kind, 'project');
+    assert.ok(projectHeader.querySelector('.ag-eff-compare-dot'));
+
+    const closeCallsBeforeProjRemove = overlayCalls.filter((c) => c.fn === 'close').length;
+    const pMenu2 = openMenu(projectTrigger, ['Pin Entire Project', 'Close Project']);
+    const pMenuBtn2 = pMenu2.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.equal(pMenuBtn2.getAttribute('data-eff-added'), '1');
+    pMenuBtn2.click();
+    pMenu2.remove();
+    assert.equal(effApi.getItems().length, 0);
+    assert.equal(projectHeader.querySelector('.ag-eff-compare-dot'), null);
+    assert.equal(
+      overlayCalls.filter((c) => c.fn === 'close').length,
+      closeCallsBeforeProjRemove + 1,
+      'Removing last project via project-header menu must auto-close tab'
+    );
+    assert.equal(monitorCloseClicks, 0);
+  } finally {
+    effApi.destroy();
   }
 });

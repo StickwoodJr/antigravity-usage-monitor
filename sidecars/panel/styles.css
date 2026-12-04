@@ -5278,6 +5278,14 @@ html[data-standalone="true"] .app-shell {
   min-width: 0;
 }
 
+.eff-cmp-chip-title-line,
+.eff-cmp-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .eff-cmp-chip-title {
   font-size: var(--fs-base);
   font-weight: 500;
@@ -5285,6 +5293,29 @@ html[data-standalone="true"] .app-shell {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.eff-cmp-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--series-color, var(--text-secondary));
+  background: color-mix(in srgb, var(--series-color, var(--text-secondary)) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--series-color, var(--text-secondary)) 32%, transparent);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.eff-cmp-kind-badge.is-compact {
+  height: 14px;
+  padding: 0 4px;
+  font-size: var(--fs-2xs);
 }
 
 .eff-cmp-chip-ws {

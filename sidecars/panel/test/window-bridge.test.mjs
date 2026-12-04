@@ -7379,3 +7379,118 @@ test('openEfficiencyComparison ignores our own .ag-eff-menu-item in open context
     }
   }
 });
+
+test('closeEfficiencyComparison clicks Close Usage Efficiency (direct aria-label & nested tab close) without touching Usage Monitor', async () => {
+  const { mountWindowOverlay } = await import('../src/components/layout/WindowOverlayShell.js');
+  const { WINDOW_OVERLAY_KEY, WINDOW_OVERLAY_METHODS } = await import('../shared/window-bridge-protocol.mjs');
+  const { telemetryStore } = await import('../src/store/telemetryStore.js');
+  const { uiStore } = await import('../src/store/uiStore.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNav = globalThis.navigator;
+  const prevTel = { ...telemetryStore.getState() };
+  const prevUi = { ...uiStore.getState() };
+
+  const { body, document: mockDoc, makeElement } = createMockDom();
+  const auxPane = makeElement('div');
+  auxPane.setAttribute('data-testid', 'aux-pane-split');
+  const tablist = makeElement('div');
+  tablist.setAttribute('role', 'tablist');
+
+  const monitorWrap = makeElement('div');
+  const monitorTab = makeElement('button');
+  monitorTab.setAttribute('role', 'tab');
+  monitorTab.textContent = 'Usage Monitor';
+  monitorTab.setRect({ left: 820, right: 940, top: 8, bottom: 32, width: 120, height: 24 });
+  const monitorClose = makeElement('button');
+  monitorClose.setAttribute('aria-label', 'Close Usage Monitor');
+  monitorClose.setRect({ left: 924, right: 938, top: 12, bottom: 26, width: 14, height: 14 });
+  let monitorCloseClicks = 0;
+  monitorClose.click = () => {
+    monitorCloseClicks += 1;
+  };
+  monitorWrap.appendChild(monitorTab);
+  monitorWrap.appendChild(monitorClose);
+
+  const effWrap = makeElement('div');
+  const effTab = makeElement('button');
+  effTab.setAttribute('role', 'tab');
+  effTab.textContent = 'Usage Efficiency';
+  effTab.setRect({ left: 950, right: 1090, top: 8, bottom: 32, width: 140, height: 24 });
+  const effClose = makeElement('button');
+  effClose.setAttribute('aria-label', 'Close Usage Efficiency');
+  effClose.setRect({ left: 1072, right: 1086, top: 12, bottom: 26, width: 14, height: 14 });
+  let effCloseClicks = 0;
+  effClose.click = () => {
+    effCloseClicks += 1;
+  };
+  effWrap.appendChild(effTab);
+  effWrap.appendChild(effClose);
+
+  tablist.appendChild(monitorWrap);
+  tablist.appendChild(effWrap);
+  auxPane.appendChild(tablist);
+  body.appendChild(auxPane);
+
+  globalThis.document = mockDoc;
+  globalThis.window = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    devicePixelRatio: 1,
+    location: { pathname: '/', search: '', hash: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    // Simulate hover-revealed close button with opacity: 0
+    getComputedStyle: (el) => ({
+      display: 'flex',
+      visibility: 'visible',
+      position: 'static',
+      opacity: el === effClose ? '0' : '1',
+    }),
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userAgent: 'Windows', platform: 'Win32' },
+    configurable: true,
+  });
+
+  let ov = null;
+  try {
+    ov = mountWindowOverlay();
+    const ok1 = ov[WINDOW_OVERLAY_METHODS.closeEfficiencyComparison]();
+    assert.equal(ok1, true);
+    assert.equal(effCloseClicks, 1, 'Must click hover-revealed Close Usage Efficiency button');
+    assert.equal(monitorCloseClicks, 0, 'Must never close Usage Monitor tab');
+
+    // Strategy 2: nested generic close control inside single-tab wrapper
+    effClose.remove();
+    const nestedClose = makeElement('button');
+    nestedClose.setAttribute('aria-label', 'Close tab');
+    nestedClose.textContent = '×';
+    nestedClose.setRect({ left: 1072, right: 1086, top: 12, bottom: 26, width: 14, height: 14 });
+    let nestedClicks = 0;
+    nestedClose.click = () => {
+      nestedClicks += 1;
+    };
+    effWrap.appendChild(nestedClose);
+
+    const ok2 = ov[WINDOW_OVERLAY_METHODS.closeEfficiencyComparison]();
+    assert.equal(ok2, true);
+    assert.equal(nestedClicks, 1, 'Must click nested close control inside Usage Efficiency single-tab wrapper');
+    assert.equal(monitorCloseClicks, 0, 'Must still never close Usage Monitor tab');
+  } finally {
+    ov?.dispose?.();
+    telemetryStore.setState(prevTel);
+    uiStore.setState(prevUi);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: prevNav,
+      configurable: true,
+    });
+    if (globalThis.window && globalThis.window[WINDOW_OVERLAY_KEY]) {
+      delete globalThis.window[WINDOW_OVERLAY_KEY];
+    }
+  }
+});

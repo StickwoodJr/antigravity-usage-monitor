@@ -1491,6 +1491,319 @@ test('sidecar.json registers dedicated /efficiency right-sidebar view & sidecar 
   );
   assert.equal(parentMessages.at(-1).payload.type, 'ag-usage:efficiency-compare-open-request');
   assert.equal(parentMessages.at(-1).payload.activeId, 'conv-two');
+
+  // Removing the last remaining item emits sync with autoClose: true
+  removeEfficiencyCompareConversation('conv-two');
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(parentMessages.at(-1).payload.type, 'ag-usage:efficiency-compare-sync');
+  assert.equal(parentMessages.at(-1).payload.items.length, 0);
+  assert.equal(parentMessages.at(-1).payload.autoClose, true);
+});
+
+test('computeQuotaEfficiency: whole-project efficiency over time (day/hour/session/turn, subagents, basename match, catalog)', () => {
+  const nowMs = Date.UTC(2026, 11, 4, 15, 0, 0);
+  const dayMs = 24 * 3600 * 1000;
+  const makeStep = (tMs, turnIndex, overrides = {}) => ({
+    createdAtMs: tMs,
+    modelKey: 'claude-sonnet-5-5',
+    modelDisplayName: 'Claude Sonnet 5.5',
+    thinkingLevel: 'medium',
+    stepStatus: 'done',
+    isTurnStart: true,
+    turnIndex,
+    inputTokens: 1500,
+    cacheReadTokens: 28000,
+    outputTokens: 800,
+    thinkingTokens: 150,
+    responseTokens: 650,
+    estimatedContextTokens: 30000,
+    toolProfile: { total: 2, edit: 1, read: 1, exec: 0, delegate: 0, mcp: 0, failed: 0 },
+    efficiencyTelemetryVersion: 1,
+    ...overrides,
+  });
+
+  // Project A: 4 conversations across 5 days + 1 subagent -> expects 'day' granularity
+  const projAConvs = [
+    {
+      cascadeId: 'proj-a-c1',
+      rootConversationId: 'proj-a-c1',
+      title: 'Day 1 Setup',
+      workspaceUri: 'file:///home/dev/Usage%20Monitor',
+      steps: [makeStep(nowMs - 4 * dayMs, 1), makeStep(nowMs - 4 * dayMs + 60_000, 2)],
+    },
+    {
+      cascadeId: 'proj-a-c1-sub',
+      rootConversationId: 'proj-a-c1',
+      isSubagent: true,
+      title: 'Subagent',
+      workspaceUri: 'file:///home/dev/Usage%20Monitor',
+      steps: [makeStep(nowMs - 4 * dayMs + 90_000, 1, { inputTokens: 800, cacheReadTokens: 12000 })],
+    },
+    {
+      cascadeId: 'proj-a-c2',
+      rootConversationId: 'proj-a-c2',
+      title: 'Day 2 Work',
+      workspaceUri: 'file:///home/dev/Usage%20Monitor',
+      steps: [makeStep(nowMs - 3 * dayMs, 1)],
+    },
+    {
+      cascadeId: 'proj-a-c3',
+      rootConversationId: 'proj-a-c3',
+      title: 'Day 3 Work',
+      workspaceUri: 'file:///home/dev/Usage%20Monitor',
+      steps: [makeStep(nowMs - 2 * dayMs, 1)],
+    },
+    {
+      cascadeId: 'proj-a-c4',
+      rootConversationId: 'proj-a-c4',
+      title: 'Day 5 Finish',
+      workspaceUri: 'file:///home/dev/Usage%20Monitor',
+      steps: [makeStep(nowMs - 10 * 60_000, 1)],
+    },
+  ];
+
+  // Project B: 4 distinct hours spanning 8 hours -> expects 'hour' granularity
+  const projBConvs = [0, 2, 5, 8].map((hAgo, idx) => ({
+    cascadeId: `proj-b-c${idx + 1}`,
+    rootConversationId: `proj-b-c${idx + 1}`,
+    title: `Hour Session ${idx + 1}`,
+    workspaceUri: 'file:///home/dev/HourlyApp',
+    steps: [makeStep(nowMs - (8 - hAgo) * 3600 * 1000, 1)],
+  }));
+
+  // Project C: 3 short sessions within 40 minutes -> expects 'session' granularity
+  const projCConvs = [0, 15, 30].map((mOff, idx) => ({
+    cascadeId: `proj-c-c${idx + 1}`,
+    rootConversationId: `proj-c-c${idx + 1}`,
+    title: `Sprint ${idx + 1}`,
+    workspaceUri: 'file:///home/dev/SprintApp',
+    steps: [makeStep(nowMs - (45 - mOff) * 60_000, 1)],
+  }));
+
+  // Project D: 1 conversation with 3 turns -> expects 'turn' granularity
+  const projDConvs = [
+    {
+      cascadeId: 'proj-d-c1',
+      rootConversationId: 'proj-d-c1',
+      title: 'Solo Chat',
+      workspaceUri: 'file:///home/dev/SoloRepo',
+      steps: [
+        makeStep(nowMs - 12 * 60_000, 1),
+        makeStep(nowMs - 8 * 60_000, 2),
+        makeStep(nowMs - 4 * 60_000, 3),
+      ],
+    },
+  ];
+
+  const res = computeQuotaEfficiency({
+    conversations: [...projAConvs, ...projBConvs, ...projCConvs, ...projDConvs],
+    range: 'all',
+    nowMs,
+    projectKeys: [
+      '/home/dev/usage monitor',
+      'Usage Monitor', // basename fallback (e.g., left-sidebar DOM / SSH)
+      'HourlyApp',
+      'SprintApp',
+      'SoloRepo',
+    ],
+    includeCatalog: true,
+  });
+
+  assert.ok(Array.isArray(res.series) && res.series.length === 5);
+  assert.ok(Array.isArray(res.availableProjects) && res.availableProjects.length === 4);
+  assert.ok(
+    res.availableProjects.some((p) => p.workspaceName === 'Usage Monitor' && p.conversationCount === 4),
+    'availableProjects catalog should list Usage Monitor with 4 root conversations'
+  );
+
+  const sExact = res.series[0];
+  const sBasename = res.series[1];
+  assert.equal(sExact.kind, 'project');
+  assert.equal(sExact.granularity, 'day');
+  assert.equal(sExact.found, true);
+  assert.equal(sExact.conversationCount, 4);
+  assert.equal(sExact.summary.calls, 6, 'Must roll up subagent step into project totals');
+  assert.equal(sExact.turns.length, 4, '4 active calendar days');
+  assert.ok(sExact.turns.every((pt) => pt.createdAtMs > 0 && pt.bucketGranularity === 'day' && pt.pointLabel.includes('session')));
+
+  assert.equal(sBasename.kind, 'project');
+  assert.equal(sBasename.found, true);
+  assert.equal(sBasename.conversationCount, 4, 'Basename match should resolve the same project');
+  assert.equal(sBasename.summary.calls, sExact.summary.calls);
+
+  const sHour = res.series[2];
+  assert.equal(sHour.granularity, 'hour');
+  assert.equal(sHour.turns.length, 4);
+
+  const sSession = res.series[3];
+  assert.equal(sSession.granularity, 'session');
+  assert.equal(sSession.turns.length, 3);
+  assert.ok(sSession.turns[0].pointLabel.includes('Sprint 1'));
+
+  const sTurn = res.series[4];
+  assert.equal(sTurn.granularity, 'turn');
+  assert.equal(sTurn.turns.length, 3);
+});
+
+test('api-actions: /api/efficiency supports projectKeys (GET JSON & POST array) with isolated memo keys', async () => {
+  const resA = await dispatchBridgeApiRequest('/api/efficiency', 'GET', {
+    range: 'all',
+    projectKeys: JSON.stringify(['proj-alpha-memo']),
+  });
+  const resB = await dispatchBridgeApiRequest('/api/efficiency', 'GET', {
+    range: 'all',
+    projectKeys: JSON.stringify(['proj-beta-memo']),
+  });
+  assert.equal(resA.status, 200);
+  assert.equal(resB.status, 200);
+  const bodyA = JSON.parse(resA.body);
+  const bodyB = JSON.parse(resB.body);
+  assert.ok(Array.isArray(bodyA.availableProjects));
+  assert.equal(bodyA.series[0]?.id, 'project:proj-alpha-memo');
+  assert.equal(bodyA.series[0]?.kind, 'project');
+  assert.equal(bodyB.series[0]?.id, 'project:proj-beta-memo');
+
+  const resPost = await dispatchBridgeApiRequest('/api/settings', 'POST', {
+    __efficiencyAction: 'get',
+    payload: { range: 'all', projectKeys: ['proj-alpha-memo'] },
+  });
+  assert.equal(resPost.status, 200);
+  const bodyPost = JSON.parse(resPost.body);
+  assert.equal(bodyPost.series[0]?.id, 'project:proj-alpha-memo');
+});
+
+test('ConversationEfficiencyView & MultiEfficiencyChart: project series badge, optgroups, and real-time calendar X-axis', async (t) => {
+  const { createMockDom } = await import('./mock-dom.mjs');
+  const { i18nStore, setI18nLanguage } = await import('../src/i18n/index.js');
+  const { telemetryStore } = await import('../src/store/telemetryStore.js');
+  const {
+    addEfficiencyCompareProject,
+    clearEfficiencyCompareConversations,
+    setEfficiencyAlign,
+    setEfficiencyLens,
+    uiStore,
+  } = await import('../src/store/uiStore.js');
+  const { ConversationEfficiencyView } = await import('../src/views/ConversationEfficiencyView.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLocale = i18nStore.getState().locale;
+  const { document } = createMockDom();
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 960,
+    innerHeight: 720,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  setI18nLanguage('en-US');
+
+  let view = null;
+  t.after(() => {
+    view?.destroy?.();
+    clearEfficiencyCompareConversations();
+    setEfficiencyLens('score');
+    setEfficiencyAlign('turn');
+    telemetryStore.setState(
+      { efficiencyCompareData: null, efficiencyCompareLoading: false, efficiencyCompareError: '', efficiencyCompareKey: '' },
+      { sync: true }
+    );
+    setI18nLanguage(prevLocale);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  clearEfficiencyCompareConversations();
+  addEfficiencyCompareProject(
+    { projectKey: '/workspace/usage monitor', workspaceName: 'Usage Monitor', title: 'Usage Monitor' },
+    { activateTab: false }
+  );
+  // Adding a project to an empty list auto-defaults align to timeline
+  assert.equal(uiStore.getState().efficiencyAlign, 'timeline');
+
+  const t1 = Date.UTC(2026, 11, 1, 12, 0, 0);
+  const t2 = Date.UTC(2026, 11, 2, 12, 0, 0);
+  const t3 = Date.UTC(2026, 11, 4, 12, 0, 0);
+  telemetryStore.setState(
+    {
+      efficiencyCompareLoading: false,
+      efficiencyCompareError: '',
+      efficiencyCompareKey: '||/workspace/usage monitor',
+      efficiencyCompareData: {
+        availableProjects: [
+          { workspaceKey: '/workspace/usage monitor', workspaceName: 'Usage Monitor', conversationCount: 5 },
+          { workspaceKey: '/workspace/other', workspaceName: 'Other Repo', conversationCount: 2 },
+        ],
+        availableConversations: [
+          { cascadeId: 'conv-1', title: 'Chat One', workspaceName: 'Usage Monitor' },
+        ],
+        series: [
+          {
+            id: 'project:/workspace/usage monitor',
+            cascadeId: 'project:/workspace/usage monitor',
+            kind: 'project',
+            projectKey: '/workspace/usage monitor',
+            workspaceKey: '/workspace/usage monitor',
+            workspaceName: 'Usage Monitor',
+            title: 'Usage Monitor',
+            conversationCount: 5,
+            granularity: 'day',
+            summary: {
+              calls: 24,
+              turns: 14,
+              turnCount: 14,
+              conversationCount: 5,
+              score: 79,
+              turnsPer1Pct5h: 3.1,
+              wastePct: 11.2,
+              cacheHitPct: 90.0,
+              avgContextTokens: 41000,
+              quotaPct: 4.5,
+              quotaBasis: '5h_observed',
+              subScores: { yield: 78, cache: 90, hygiene: 74, clean: 76 },
+              wasteBreakdown: { productivePct: 88.8, cachePct: 4.2, contextPct: 5.0, abortErrPct: 2.0 },
+            },
+            turns: [
+              { turn: 1, createdAtMs: t1, minuteOffset: 0, timeLabel: '12/01', pointLabel: '12/01 · 2 sessions · 5 turns', sessions: 2, turnsInBucket: 5, bucketGranularity: 'day', calls: 8, score: 72, turnsPer1Pct5h: 2.8, wastePct: 14, cacheHitPct: 88, contextTokens: 38000, quotaPct: 1.5 },
+              { turn: 2, createdAtMs: t2, minuteOffset: 1440, timeLabel: '12/02', pointLabel: '12/02 · 1 session · 4 turns', sessions: 1, turnsInBucket: 4, bucketGranularity: 'day', calls: 7, score: 80, turnsPer1Pct5h: 3.1, wastePct: 10, cacheHitPct: 90, contextTokens: 40000, quotaPct: 1.4 },
+              { turn: 3, createdAtMs: t3, minuteOffset: 4320, timeLabel: '12/04', pointLabel: '12/04 · 2 sessions · 5 turns', sessions: 2, turnsInBucket: 5, bucketGranularity: 'day', calls: 9, score: 85, turnsPer1Pct5h: 3.4, wastePct: 9, cacheHitPct: 92, contextTokens: 44000, quotaPct: 1.6 },
+            ],
+          },
+        ],
+      },
+    },
+    { sync: true }
+  );
+
+  view = ConversationEfficiencyView({ deferInitialFetch: true });
+  document.body.appendChild(view.el);
+
+  // Chip & breakdown card render Project badge and session metadata
+  const chipBadges = view.el.querySelectorAll('.eff-cmp-chip-row .eff-cmp-kind-badge');
+  assert.equal(chipBadges.length, 1);
+  assert.equal(chipBadges[0].hasAttribute('hidden'), false);
+  assert.equal(chipBadges[0].textContent, 'Project');
+  const chipMeta = view.el.querySelector('.eff-cmp-chip-meta').textContent;
+  assert.ok(chipMeta.includes('5 sessions') && chipMeta.includes('14 turns'));
+
+  const cardBadges = view.el.querySelectorAll('.eff-cmp-card .eff-cmp-kind-badge');
+  assert.equal(cardBadges.length, 1);
+  assert.equal(cardBadges[0].hasAttribute('hidden'), false);
+
+  // Catalog dropdown has Projects & Conversations optgroups
+  const optgroups = view.el.querySelectorAll('.eff-cmp-add-select optgroup');
+  assert.deepEqual(optgroups.map((g) => g.getAttribute('label')), ['Projects', 'Conversations']);
+
+  // Calendar timeline X-axis labels show dates (not relative +Nm)
+  const axisLabelsTimeline = view.el.querySelectorAll('.eff-axis-label').map((n) => n.textContent);
+  assert.ok(axisLabelsTimeline.some((txt) => /^\d{1,2}\/\d{2}/.test(txt)), `Expected calendar dates in X-axis: ${axisLabelsTimeline.join(', ')}`);
+  assert.ok(!axisLabelsTimeline.some((txt) => /^\+\d+m$/.test(txt)), 'Project timeline must not show +Nm');
+
+  // Sequential alignment for bucketed project uses bucket timeLabel instead of T1..TN
+  setEfficiencyAlign('turn');
+  await new Promise((r) => queueMicrotask(r));
+  const axisLabelsTurn = view.el.querySelectorAll('.eff-axis-label').map((n) => n.textContent);
+  assert.ok(axisLabelsTurn.includes('12/01') && axisLabelsTurn.includes('12/04'));
 });
 
 

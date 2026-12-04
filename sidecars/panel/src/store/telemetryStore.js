@@ -2314,30 +2314,70 @@ export async function fetchEfficiency({
 }
 
 /**
- * 懒加载拉取指定对话集合的逐回合配额效率对比数据（`GET /api/efficiency?conversationIds=...`）。
+ * 懒加载拉取指定对话/项目集合的配额效率对比数据（`GET /api/efficiency?conversationIds=...&projectKeys=...`）。
  */
 export async function fetchConversationEfficiency({
   conversationIds = [],
+  projectKeys = [],
+  items = null,
   force = false,
 } = {}) {
-  const seen = new Set();
+  const seenConv = new Set();
   const normIds = [];
-  const rawList = Array.isArray(conversationIds)
+  const seenProj = new Set();
+  const normProjects = [];
+
+  const pushConvId = (raw) => {
+    const clean = String(raw || '').trim().toLowerCase();
+    if (!clean || clean.startsWith('project:') || seenConv.has(clean)) return;
+    if (normIds.length >= 12) return;
+    seenConv.add(clean);
+    normIds.push(clean);
+  };
+  const pushProjKey = (raw) => {
+    let clean = String(raw || '').trim().toLowerCase();
+    if (clean.startsWith('project:')) clean = clean.slice('project:'.length).trim();
+    if (!clean || seenProj.has(clean)) return;
+    if (normProjects.length >= 12) return;
+    seenProj.add(clean);
+    normProjects.push(clean);
+  };
+
+  if (Array.isArray(items)) {
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      if (!it || typeof it !== 'object') continue;
+      if (it.kind === 'project' || String(it.id || '').toLowerCase().startsWith('project:')) {
+        pushProjKey(it.projectKey || it.workspaceKey || it.id || it.workspaceName || it.title);
+      } else {
+        pushConvId(it.id || it.cascadeId);
+      }
+    }
+  }
+
+  const rawConvList = Array.isArray(conversationIds)
     ? conversationIds
     : String(conversationIds || '').split(',');
-  for (let i = 0; i < rawList.length; i += 1) {
-    const clean = String(rawList[i] || '').trim().toLowerCase();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    normIds.push(clean);
-    if (normIds.length >= 12) break;
+  for (let i = 0; i < rawConvList.length; i += 1) {
+    const clean = String(rawConvList[i] || '').trim().toLowerCase();
+    if (clean.startsWith('project:')) pushProjKey(clean);
+    else pushConvId(clean);
+  }
+
+  const rawProjList = Array.isArray(projectKeys)
+    ? projectKeys
+    : String(projectKeys || '').split(',');
+  for (let i = 0; i < rawProjList.length; i += 1) {
+    pushProjKey(rawProjList[i]);
   }
 
   const st = telemetryStore.getState();
   const usageRev = String(
     st.telemetry?.usageRevision ?? st.telemetry?.consumption?.revision ?? ''
   );
-  const compareKey = normIds.join(',');
+  const convKey = normIds.join(',');
+  const projKey = normProjects.join('|');
+  const compareKey = `${convKey}||${projKey}`;
   const cacheKey = `cmp::${compareKey}::${usageRev}`;
 
   const now = Date.now();
@@ -2376,22 +2416,27 @@ export async function fetchConversationEfficiency({
     includeCatalog: '1',
   });
   if (normIds.length > 0) {
-    params.set('conversationIds', compareKey);
+    params.set('conversationIds', convKey);
+  }
+  if (normProjects.length > 0) {
+    params.set('projectKeys', JSON.stringify(normProjects));
   }
   if (force) params.set('force', '1');
 
+  const hasAnyTarget = normIds.length > 0 || normProjects.length > 0;
   const isValidComparePayload = (p) =>
     Boolean(
       p &&
         typeof p === 'object' &&
         p.summary &&
-        (normIds.length === 0 || Array.isArray(p.series))
+        (!hasAnyTarget || Array.isArray(p.series))
     );
 
   const postPayload = {
     range: 'all',
     includeCatalog: true,
     ...(normIds.length > 0 ? { conversationIds: normIds } : {}),
+    ...(normProjects.length > 0 ? { projectKeys: normProjects } : {}),
     ...(force ? { force: true } : {}),
   };
 

@@ -33,13 +33,81 @@ import {
 } from '../store/telemetryStore.js';
 import {
   addEfficiencyCompareConversation,
+  addEfficiencyCompareProject,
   clearEfficiencyCompareConversations,
+  isEfficiencyProjectItem,
+  matchesEfficiencyProjectItem,
   removeEfficiencyCompareConversation,
   setEfficiencyAlign,
   setEfficiencyLens,
   toggleEfficiencyCompareConversation,
   uiStore,
 } from '../store/uiStore.js';
+
+function buildSeriesLookupMap(seriesList) {
+  const map = new Map();
+  if (!Array.isArray(seriesList)) return map;
+  for (let i = 0; i < seriesList.length; i += 1) {
+    const s = seriesList[i];
+    if (!s || typeof s !== 'object') continue;
+    if (s.id) map.set(String(s.id).toLowerCase(), s);
+    if (s.cascadeId) map.set(String(s.cascadeId).toLowerCase(), s);
+    if (s.kind === 'project') {
+      if (s.projectKey) map.set(`project:${String(s.projectKey).toLowerCase()}`, s);
+      if (s.workspaceKey) map.set(`project:${String(s.workspaceKey).toLowerCase()}`, s);
+    }
+  }
+  return map;
+}
+
+function resolveSeriesForCompareItem(item, seriesById, seriesList) {
+  if (!item) return null;
+  const normId = String(item.id || '').trim().toLowerCase();
+  if (normId && seriesById.has(normId)) {
+    return seriesById.get(normId);
+  }
+  if (isEfficiencyProjectItem(item)) {
+    const pk = String(item.projectKey || '').trim().toLowerCase();
+    if (pk && seriesById.has(`project:${pk}`)) {
+      return seriesById.get(`project:${pk}`);
+    }
+    if (Array.isArray(seriesList)) {
+      for (let i = 0; i < seriesList.length; i += 1) {
+        const s = seriesList[i];
+        if (s?.kind === 'project' && matchesEfficiencyProjectItem(item, s)) {
+          return s;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function computeCompareRequestKey(compareItems) {
+  const convIds = [];
+  const seenConv = new Set();
+  const projKeys = [];
+  const seenProj = new Set();
+  for (let i = 0; i < compareItems.length; i += 1) {
+    const it = compareItems[i];
+    if (!it || typeof it !== 'object') continue;
+    if (isEfficiencyProjectItem(it)) {
+      let pk = String(it.projectKey || it.id || '').trim().toLowerCase();
+      if (pk.startsWith('project:')) pk = pk.slice('project:'.length).trim();
+      if (pk && !seenProj.has(pk) && projKeys.length < 12) {
+        seenProj.add(pk);
+        projKeys.push(pk);
+      }
+    } else {
+      const cid = String(it.id || '').trim().toLowerCase();
+      if (cid && !seenConv.has(cid) && convIds.length < 12) {
+        seenConv.add(cid);
+        convIds.push(cid);
+      }
+    }
+  }
+  return `${convIds.join(',')}||${projKeys.join('|')}`;
+}
 
 function formatSummaryMetricByLens(summary, lens) {
   if (!summary || !(Number(summary.calls) > 0)) return '--';
@@ -77,6 +145,7 @@ function createToggleChipRow({ onHoverChange }) {
   ]);
   const dotEl = h('span', { className: 'eff-cmp-dot' });
   const titleEl = h('span', { className: 'eff-cmp-chip-title' });
+  const kindBadgeEl = h('span', { className: 'eff-cmp-kind-badge', hidden: true });
   const wsEl = h('span', { className: 'eff-cmp-chip-ws', hidden: true });
   const metricEl = h('strong', { className: 'eff-cmp-chip-val text-mono' });
   const metaEl = h('span', { className: 'eff-cmp-chip-meta text-mono' });
@@ -106,7 +175,10 @@ function createToggleChipRow({ onHoverChange }) {
     switchInput,
     switchTrack,
     dotEl,
-    h('span', { className: 'eff-cmp-chip-text' }, [titleEl, wsEl]),
+    h('span', { className: 'eff-cmp-chip-text' }, [
+      h('span', { className: 'eff-cmp-chip-title-line' }, [titleEl, kindBadgeEl]),
+      wsEl,
+    ]),
   ]);
 
   const rowEl = h(
@@ -130,9 +202,11 @@ function createToggleChipRow({ onHoverChange }) {
     el: rowEl,
     update(item, seriesObj, lens) {
       rowState.id = item.id;
+      const isProject = isEfficiencyProjectItem(item) || seriesObj?.kind === 'project';
       const summary = seriesObj?.summary || null;
       const resolvedTitle = seriesObj?.title || item.title || item.id;
-      const resolvedWs = seriesObj?.workspaceName || item.workspaceName || '';
+      const rawWs = seriesObj?.workspaceName || item.workspaceName || '';
+      const resolvedWs = isProject && rawWs.toLowerCase() === resolvedTitle.toLowerCase() ? '' : isProject ? '' : rawWs;
 
       patchClasses(rowEl, { 'is-off': !item.enabled });
       patchStyleVar(rowEl, '--series-color', item.color || '#10b981');
@@ -140,6 +214,8 @@ function createToggleChipRow({ onHoverChange }) {
       patchAttr(switchInput, 'aria-label', t('eff.compareToggleAria', { title: resolvedTitle }));
       patchAttr(removeBtn, 'aria-label', t('eff.compareRemoveAria', { title: resolvedTitle }));
       patchText(titleEl, resolvedTitle);
+      patchText(kindBadgeEl, t('eff.compareProjectBadge'));
+      patchAttr(kindBadgeEl, 'hidden', !isProject);
       patchText(wsEl, resolvedWs);
       patchAttr(wsEl, 'hidden', !resolvedWs);
 
@@ -153,12 +229,24 @@ function createToggleChipRow({ onHoverChange }) {
       const turnsCount = Number(summary?.turnCount || summary?.turns || 0);
       const qPct = Number(summary?.quotaPct || 0);
       const pctText = qPct > 0 ? (qPct < 0.1 ? qPct.toFixed(2) : qPct.toFixed(1)) : '0.0';
-      patchText(
-        metaEl,
-        summary
-          ? t('eff.compareMetaTurnsQuota', { turns: turnsCount, pct: pctText })
-          : '--'
-      );
+      if (summary && isProject) {
+        const sessionsCount = Number(summary.conversationCount || seriesObj?.conversationCount || 0);
+        patchText(
+          metaEl,
+          t('eff.compareMetaProjectSessionsQuota', {
+            sessions: sessionsCount,
+            turns: turnsCount,
+            pct: pctText,
+          })
+        );
+      } else {
+        patchText(
+          metaEl,
+          summary
+            ? t('eff.compareMetaTurnsQuota', { turns: turnsCount, pct: pctText })
+            : '--'
+        );
+      }
     },
   };
 }
@@ -188,6 +276,7 @@ function createSubScoreRow(labelKey) {
 function createBreakdownCard() {
   const dotEl = h('span', { className: 'eff-cmp-dot' });
   const titleEl = h('h4', { className: 'eff-cmp-card-title' });
+  const kindBadgeEl = h('span', { className: 'eff-cmp-kind-badge', hidden: true });
   const wsEl = h('span', { className: 'eff-cmp-chip-ws', hidden: true });
   const headlineEl = h('strong', { className: 'eff-cmp-card-score text-mono' });
 
@@ -220,7 +309,10 @@ function createBreakdownCard() {
     h('div', { className: 'eff-cmp-card-head' }, [
       h('div', { className: 'eff-cmp-card-id' }, [
         dotEl,
-        h('div', { className: 'eff-cmp-card-titles' }, [titleEl, wsEl]),
+        h('div', { className: 'eff-cmp-card-titles' }, [
+          h('div', { className: 'eff-cmp-card-title-row' }, [titleEl, kindBadgeEl]),
+          wsEl,
+        ]),
       ]),
       headlineEl,
     ]),
@@ -263,11 +355,15 @@ function createBreakdownCard() {
   return {
     el: cardEl,
     update(item, seriesObj, lens) {
+      const isProject = isEfficiencyProjectItem(item) || seriesObj?.kind === 'project';
       const s = seriesObj?.summary || {};
       const title = seriesObj?.title || item.title || item.id;
-      const ws = seriesObj?.workspaceName || item.workspaceName || '';
+      const rawWs = seriesObj?.workspaceName || item.workspaceName || '';
+      const ws = isProject ? '' : rawWs;
       patchStyleVar(cardEl, '--series-color', item.color || '#10b981');
       patchText(titleEl, title);
+      patchText(kindBadgeEl, t('eff.compareProjectBadge'));
+      patchAttr(kindBadgeEl, 'hidden', !isProject);
       patchText(wsEl, ws);
       patchAttr(wsEl, 'hidden', !ws);
 
@@ -307,7 +403,15 @@ function createBreakdownCard() {
           ? formatUsd(s.costUsd || s.quotaPct || 0)
           : formatEffQuotaBurnShort(s);
       const turnsCount = Number(s.turnCount || s.turns || 0);
-      patchText(kvBurnVal, `${burnStr} (${t('eff.turnsCount', { turns: turnsCount })})`);
+      if (isProject) {
+        const sessionsCount = Number(s.conversationCount || seriesObj?.conversationCount || 0);
+        patchText(
+          kvBurnVal,
+          `${burnStr} (${t('cons.workspaceSessions', { count: sessionsCount })} · ${t('eff.turnsCount', { turns: turnsCount })})`
+        );
+      } else {
+        patchText(kvBurnVal, `${burnStr} (${t('eff.turnsCount', { turns: turnsCount })})`);
+      }
       patchText(
         kvCtxVal,
         Number(s.avgContextTokens) > 0 ? formatTokensPrecise(s.avgContextTokens) : '--'
@@ -437,24 +541,62 @@ export const ConversationEfficiencyView = defineComponent({
     });
 
     addSelectEl.addEventListener('change', () => {
-      const selectedCid = String(addSelectEl.value || '').trim().toLowerCase();
-      if (!selectedCid) return;
-      const catalog = telemetryStore.getState().efficiencyCompareData?.availableConversations || [];
-      const meta = catalog.find((c) => String(c.cascadeId || '').toLowerCase() === selectedCid);
-      addEfficiencyCompareConversation(
-        {
-          id: selectedCid,
-          title: meta?.title || '',
-          workspaceName: meta?.workspaceName || '',
-        },
-        { activateTab: false }
-      );
+      const rawVal = String(addSelectEl.value || '').trim();
+      if (!rawVal) return;
+      const effData = telemetryStore.getState().efficiencyCompareData || {};
+      if (rawVal.startsWith('project::')) {
+        const rawKey = rawVal.slice('project::'.length).trim();
+        const projectsCatalog = Array.isArray(effData.availableProjects)
+          ? effData.availableProjects
+          : [];
+        const normRaw = rawKey.toLowerCase();
+        const meta = projectsCatalog.find(
+          (p) =>
+            String(p?.workspaceKey || '').toLowerCase() === normRaw ||
+            String(p?.workspaceName || '').toLowerCase() === normRaw
+        );
+        addEfficiencyCompareProject(
+          {
+            projectKey: meta?.workspaceKey || rawKey,
+            workspaceName: meta?.workspaceName || rawKey,
+            title: meta?.workspaceName || rawKey,
+          },
+          { activateTab: false }
+        );
+      } else {
+        const selectedCid = (
+          rawVal.startsWith('conv::') ? rawVal.slice('conv::'.length) : rawVal
+        )
+          .trim()
+          .toLowerCase();
+        if (selectedCid) {
+          const catalog = Array.isArray(effData.availableConversations)
+            ? effData.availableConversations
+            : [];
+          const meta = catalog.find(
+            (c) => String(c.cascadeId || '').toLowerCase() === selectedCid
+          );
+          addEfficiencyCompareConversation(
+            {
+              id: selectedCid,
+              title: meta?.title || '',
+              workspaceName: meta?.workspaceName || '',
+            },
+            { activateTab: false }
+          );
+        }
+      }
       addSelectEl.value = '';
     });
 
-    function syncCatalogSelect(catalog, compareItems) {
+    function syncCatalogSelect(convCatalog, projectsCatalog, compareItems) {
       const existingSet = new Set(compareItems.map((i) => i.id));
-      const sig = `${catalog.map((c) => c.cascadeId).join(',')}::${compareItems.map((i) => i.id).join(',')}`;
+      const projSig = projectsCatalog
+        .map((p) => `${p.workspaceKey || p.workspaceName}:${p.conversationCount || 0}`)
+        .join('|');
+      const convSig = convCatalog.map((c) => c.cascadeId).join(',');
+      const itemsSig = compareItems.map((i) => i.id).join(',');
+      const sig = `${projSig}::${convSig}::${itemsSig}`;
       if (sig === lastCatalogSig) return;
       lastCatalogSig = sig;
 
@@ -463,26 +605,65 @@ export const ConversationEfficiencyView = defineComponent({
       }
       const placeholderOpt = h('option', { value: '', text: t('eff.compareAddPlaceholder') });
       addSelectEl.appendChild(placeholderOpt);
-      for (let i = 0; i < catalog.length; i += 1) {
-        const entry = catalog[i];
-        const cid = String(entry.cascadeId || '').toLowerCase();
-        if (!cid) continue;
-        const label = entry.workspaceName
-          ? `${entry.title} (${entry.workspaceName})`
-          : entry.title;
-        const opt = h('option', {
-          value: cid,
-          text: existingSet.has(cid) ? `✓ ${label}` : label,
-          disabled: existingSet.has(cid),
-        });
-        addSelectEl.appendChild(opt);
+
+      if (projectsCatalog.length > 0) {
+        const projGroup = h('optgroup', { label: t('eff.compareGroupProjects') });
+        for (let i = 0; i < projectsCatalog.length; i += 1) {
+          const p = projectsCatalog[i];
+          const pKey = String(p?.workspaceKey || p?.workspaceName || '').trim();
+          const pName = String(p?.workspaceName || pKey).trim();
+          if (!pKey) continue;
+          const already = compareItems.some((it) =>
+            matchesEfficiencyProjectItem(it, {
+              projectKey: pKey,
+              workspaceName: pName,
+              title: pName,
+            })
+          );
+          const label = t('eff.compareProjectSessionsOption', {
+            name: pName,
+            count: Number(p?.conversationCount || 0),
+          });
+          projGroup.appendChild(
+            h('option', {
+              value: `project::${pKey}`,
+              text: already ? `✓ ${label}` : label,
+              disabled: already,
+            })
+          );
+        }
+        addSelectEl.appendChild(projGroup);
+      }
+
+      if (convCatalog.length > 0) {
+        const convParent =
+          projectsCatalog.length > 0
+            ? h('optgroup', { label: t('eff.compareGroupConversations') })
+            : addSelectEl;
+        for (let i = 0; i < convCatalog.length; i += 1) {
+          const entry = convCatalog[i];
+          const cid = String(entry.cascadeId || '').toLowerCase();
+          if (!cid) continue;
+          const label = entry.workspaceName
+            ? `${entry.title} (${entry.workspaceName})`
+            : entry.title;
+          convParent.appendChild(
+            h('option', {
+              value: `conv::${cid}`,
+              text: existingSet.has(cid) ? `✓ ${label}` : label,
+              disabled: existingSet.has(cid),
+            })
+          );
+        }
+        if (convParent !== addSelectEl) {
+          addSelectEl.appendChild(convParent);
+        }
       }
     }
 
     function refreshComparisonDataIfNeeded(force = false) {
       const compareItems = uiStore.getState().efficiencyCompareItems || [];
-      const ids = compareItems.map((i) => i.id);
-      const idsKey = ids.join(',');
+      const idsKey = computeCompareRequestKey(compareItems);
       const telSt = telemetryStore.getState();
       if (
         !force &&
@@ -494,7 +675,7 @@ export const ConversationEfficiencyView = defineComponent({
         return;
       }
       lastRequestedIdsKey = idsKey;
-      fetchConversationEfficiency({ conversationIds: ids, force });
+      fetchConversationEfficiency({ items: compareItems, force });
     }
 
     function syncAll() {
@@ -507,10 +688,12 @@ export const ConversationEfficiencyView = defineComponent({
       const data = telSt.efficiencyCompareData || null;
       const seriesList = Array.isArray(data?.series) ? data.series : [];
       const catalog = Array.isArray(data?.availableConversations) ? data.availableConversations : [];
+      const projectsCatalog = Array.isArray(data?.availableProjects) ? data.availableProjects : [];
 
       patchAttr(backBtn, 'hidden', !props.showBackButton);
       patchText(titleEl, t('eff.compareTabTitle'));
       patchText(subtitleEl, t('eff.compareSubtitle'));
+      patchAttr(addSelectEl, 'aria-label', t('eff.compareAddPlaceholder'));
       patchText(clearBtnEl, t('eff.compareClearAll'));
       patchText(breakdownHeadingEl, t('eff.compareBreakdownTitle'));
 
@@ -538,21 +721,17 @@ export const ConversationEfficiencyView = defineComponent({
         t('eff.compareStripLabel', { active: activeCount, total: compareItems.length })
       );
       patchAttr(clearBtnEl, 'hidden', compareItems.length === 0);
-      syncCatalogSelect(catalog, compareItems);
+      syncCatalogSelect(catalog, projectsCatalog, compareItems);
 
-      const seriesById = new Map();
-      for (let i = 0; i < seriesList.length; i += 1) {
-        const s = seriesList[i];
-        if (s?.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
-      }
+      const seriesById = buildSeriesLookupMap(seriesList);
 
       const locale = i18nStore.getState().locale;
       patchKeyedList(stripListEl, compareItems, {
         keyFn: (item) => item.id,
         sigFn: (item) => {
-          const s = seriesById.get(item.id);
+          const s = resolveSeriesForCompareItem(item, seriesById, seriesList);
           const sum = s?.summary || null;
-          return `${item.enabled ? 1 : 0}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}`;
+          return `${item.kind || 'conversation'}:${item.enabled ? 1 : 0}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}:${sum?.conversationCount || 0}`;
         },
         createRow: () => {
           const row = createToggleChipRow({
@@ -564,7 +743,7 @@ export const ConversationEfficiencyView = defineComponent({
           return { el: row.el, refs: row };
         },
         updateRow: (row, item) => {
-          row.update(item, seriesById.get(item.id) || null, lens);
+          row.update(item, resolveSeriesForCompareItem(item, seriesById, seriesList), lens);
         },
       });
 
@@ -599,22 +778,22 @@ export const ConversationEfficiencyView = defineComponent({
       }
 
       const enabledItemsWithData = compareItems.filter(
-        (item) => item.enabled && seriesById.has(item.id)
+        (item) => item.enabled && Boolean(resolveSeriesForCompareItem(item, seriesById, seriesList))
       );
       patchAttr(breakdownSectionEl, 'hidden', enabledItemsWithData.length === 0);
       patchKeyedList(breakdownGridEl, enabledItemsWithData, {
         keyFn: (item) => item.id,
         sigFn: (item) => {
-          const s = seriesById.get(item.id);
+          const s = resolveSeriesForCompareItem(item, seriesById, seriesList);
           const sum = s?.summary || null;
-          return `${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}`;
+          return `${item.kind || 'conversation'}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}:${sum?.conversationCount || 0}`;
         },
         createRow: () => {
           const card = createBreakdownCard();
           return { el: card.el, refs: card };
         },
         updateRow: (card, item) => {
-          card.update(item, seriesById.get(item.id) || null, lens);
+          card.update(item, resolveSeriesForCompareItem(item, seriesById, seriesList), lens);
         },
       });
       viewScrollbar.refresh();

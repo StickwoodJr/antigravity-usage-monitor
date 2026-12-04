@@ -12,6 +12,10 @@ import { formatTokensPrecise } from '../../core/formatters.js';
 import { SVG_NS } from '../../icons/SvgIcon.js';
 import { t } from '../../i18n/index.js';
 import {
+  isEfficiencyProjectItem,
+  matchesEfficiencyProjectItem,
+} from '../../store/uiStore.js';
+import {
   buildEffSmoothSplinePath,
   formatEffQuotaBurnShort,
   readEffSlotLensValue,
@@ -19,6 +23,60 @@ import {
 } from './EfficiencyLineChart.js';
 
 let multiEffChartUid = 0;
+
+function pad2(n) {
+  return String(Math.max(0, Math.floor(Number(n) || 0))).padStart(2, '0');
+}
+
+function formatAbsoluteTimelineTick(ms, spanMs, sameDay, includeYear) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '--';
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const day = pad2(d.getDate());
+  const hh = pad2(d.getHours());
+  const mm = pad2(d.getMinutes());
+  if (spanMs <= 24 * 3600 * 1000 && sameDay) {
+    return `${hh}:${mm}`;
+  }
+  if (spanMs <= 72 * 3600 * 1000) {
+    return `${m}/${day} ${hh}:00`;
+  }
+  if (includeYear || spanMs > 90 * 24 * 3600 * 1000) {
+    return `${y}/${m}/${day}`;
+  }
+  return `${m}/${day}`;
+}
+
+function formatAbsoluteTooltipClock(ms, includeYear = false) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '--';
+  const datePart = includeYear
+    ? `${d.getFullYear()}/${d.getMonth() + 1}/${pad2(d.getDate())}`
+    : `${d.getMonth() + 1}/${pad2(d.getDate())}`;
+  return `${datePart} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function findMatchingSeriesForItem(item, seriesById, seriesList) {
+  if (!item) return null;
+  const normId = String(item.id || '').trim().toLowerCase();
+  if (normId && seriesById.has(normId)) {
+    return seriesById.get(normId);
+  }
+  if (isEfficiencyProjectItem(item)) {
+    const pk = String(item.projectKey || '').trim().toLowerCase();
+    if (pk && seriesById.has(`project:${pk}`)) {
+      return seriesById.get(`project:${pk}`);
+    }
+    for (let i = 0; i < seriesList.length; i += 1) {
+      const s = seriesList[i];
+      if (s?.kind === 'project' && matchesEfficiencyProjectItem(item, s)) {
+        return s;
+      }
+    }
+  }
+  return null;
+}
 
 function formatMultiLensValue(val, lens) {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return '--';
@@ -168,7 +226,10 @@ export function createMultiEfficiencyChart() {
           nearest = pt;
         }
       }
-      if (!nearest || (align === 'turn' && minDx > plotState.plotW * 0.14)) {
+      if (
+        !nearest ||
+        ((align === 'turn' || plotState.useAbsoluteTime) && minDx > plotState.plotW * 0.14)
+      ) {
         continue;
       }
 
@@ -197,15 +258,24 @@ export function createMultiEfficiencyChart() {
       return;
     }
 
-    const lead = matchedRows[0].pt.raw;
-    const headText =
-      align === 'timeline'
-        ? t('eff.compareTurnTooltipLabel', {
-            turn: lead.turn,
-            time: lead.timeLabel || '--',
-            min: lead.minuteOffset ?? 0,
-          })
-        : `Turn ${lead.turn} · ${lead.timeLabel || `+${lead.minuteOffset ?? 0}m`}`;
+    const leadRow =
+      matchedRows.find((r) => Math.abs(r.pt.x - snapX) < 0.5) || matchedRows[0];
+    const lead = leadRow.pt.raw;
+    let headText = '';
+    if (leadRow.ps.kind === 'project' || lead.pointLabel) {
+      headText = lead.pointLabel || lead.timeLabel || `Point ${lead.turn}`;
+    } else if (align === 'timeline') {
+      headText =
+        plotState.useAbsoluteTime && Number(lead.createdAtMs) > 0
+          ? `Turn ${lead.turn} · ${formatAbsoluteTooltipClock(lead.createdAtMs, plotState.includeYear)}`
+          : t('eff.compareTurnTooltipLabel', {
+              turn: lead.turn,
+              time: lead.timeLabel || '--',
+              min: lead.minuteOffset ?? 0,
+            });
+    } else {
+      headText = `Turn ${lead.turn} · ${lead.timeLabel || `+${lead.minuteOffset ?? 0}m`}`;
+    }
     patchText(tooltipHeaderEl, headText);
 
     for (let i = 0; i < matchedRows.length; i += 1) {
@@ -214,6 +284,18 @@ export function createMultiEfficiencyChart() {
       const wasteLabel = raw.topWasteCause?.key
         ? resolveEffWasteCauseLabel(raw.topWasteCause.key)
         : '';
+      const subParts = [];
+      if (
+        ps.kind === 'project' &&
+        matchedRows.length > 1 &&
+        raw.pointLabel &&
+        raw.pointLabel !== headText
+      ) {
+        subParts.push(raw.timeLabel || raw.pointLabel);
+      }
+      subParts.push(`${t('eff.ctxShort')} ${formatShortContext(raw.contextTokens)}`);
+      subParts.push(`${t('eff.cacheShort')} ${Math.round(Number(raw.cacheHitPct || 0))}%`);
+      subParts.push(formatEffQuotaBurnShort(raw));
 
       const row = h('div', { className: 'eff-multi-tip-item' }, [
         h('div', { className: 'eff-multi-tip-main' }, [
@@ -222,6 +304,14 @@ export function createMultiEfficiencyChart() {
             style: `background:${ps.color};`,
           }),
           h('span', { className: 'eff-multi-tip-name', text: ps.title }),
+          ...(ps.kind === 'project'
+            ? [
+                h('span', {
+                  className: 'eff-cmp-kind-badge is-compact',
+                  text: t('eff.compareProjectBadge'),
+                }),
+              ]
+            : []),
           h('strong', {
             className: 'eff-multi-tip-val text-mono',
             style: `color:${ps.color};`,
@@ -230,7 +320,7 @@ export function createMultiEfficiencyChart() {
         ]),
         h('div', {
           className: 'eff-multi-tip-sub text-mono',
-          text: `${t('eff.ctxShort')} ${formatShortContext(raw.contextTokens)} · ${t('eff.cacheShort')} ${Math.round(Number(raw.cacheHitPct || 0))}% · ${formatEffQuotaBurnShort(raw)}`,
+          text: subParts.join(' · '),
         }),
         ...(wasteLabel
           ? [
@@ -296,17 +386,25 @@ export function createMultiEfficiencyChart() {
     const seriesById = new Map();
     for (let i = 0; i < seriesList.length; i += 1) {
       const s = seriesList[i];
-      if (s?.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
+      if (!s || typeof s !== 'object') continue;
+      if (s.id) seriesById.set(String(s.id).toLowerCase(), s);
+      if (s.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
+      if (s.kind === 'project') {
+        if (s.projectKey) seriesById.set(`project:${String(s.projectKey).toLowerCase()}`, s);
+        if (s.workspaceKey) seriesById.set(`project:${String(s.workspaceKey).toLowerCase()}`, s);
+      }
     }
 
     const activeSeries = [];
     for (let i = 0; i < enabledItems.length; i += 1) {
       const item = enabledItems[i];
       if (!item?.enabled) continue;
-      const match = seriesById.get(String(item.id || '').toLowerCase());
+      const match = findMatchingSeriesForItem(item, seriesById, seriesList);
       if (!match || !Array.isArray(match.turns) || match.turns.length === 0) continue;
       activeSeries.push({
         id: item.id,
+        kind: match.kind || (isEfficiencyProjectItem(item) ? 'project' : 'conversation'),
+        granularity: String(match.granularity || ''),
         title: item.title || match.title || item.id,
         color: item.color || '#10b981',
         turns: match.turns,
@@ -336,6 +434,38 @@ export function createMultiEfficiencyChart() {
       yMax = Math.min(100, Math.ceil(maxW * 1.25));
     }
 
+    const hasProjectSeries = activeSeries.some((s) => s.kind === 'project');
+    let minTimeMs = Infinity;
+    let maxTimeMs = 0;
+    for (const s of activeSeries) {
+      for (const tr of s.turns) {
+        const tMs = Number(tr?.createdAtMs || 0);
+        if (tMs > 0) {
+          if (tMs < minTimeMs) minTimeMs = tMs;
+          if (tMs > maxTimeMs) maxTimeMs = tMs;
+        }
+      }
+    }
+    const hasValidTimestamps = Number.isFinite(minTimeMs) && maxTimeMs > 0;
+    const timeSpanMs =
+      hasValidTimestamps && maxTimeMs > minTimeMs ? maxTimeMs - minTimeMs : 0;
+    const useAbsoluteTime =
+      align === 'timeline' &&
+      hasValidTimestamps &&
+      (hasProjectSeries || timeSpanMs > 12 * 3600 * 1000);
+    const minDateObj = hasValidTimestamps ? new Date(minTimeMs) : null;
+    const maxDateObj = hasValidTimestamps ? new Date(maxTimeMs) : null;
+    const sameDay = Boolean(
+      minDateObj &&
+        maxDateObj &&
+        minDateObj.getFullYear() === maxDateObj.getFullYear() &&
+        minDateObj.getMonth() === maxDateObj.getMonth() &&
+        minDateObj.getDate() === maxDateObj.getDate()
+    );
+    const includeYear = Boolean(
+      minDateObj && maxDateObj && minDateObj.getFullYear() !== maxDateObj.getFullYear()
+    );
+
     let xMax = 1;
     if (align === 'timeline') {
       for (const s of activeSeries) {
@@ -355,6 +485,14 @@ export function createMultiEfficiencyChart() {
 
     const toX = (turnObj) => {
       if (align === 'timeline') {
+        if (useAbsoluteTime) {
+          if (timeSpanMs <= 0) return PAD_LEFT + plotW * 0.5;
+          const rawMs = Number(turnObj.createdAtMs || 0);
+          const effMs =
+            rawMs > 0 ? rawMs : minTimeMs + Math.max(0, Number(turnObj.minuteOffset || 0)) * 60_000;
+          const ratio = Math.max(0, Math.min(1, (effMs - minTimeMs) / timeSpanMs));
+          return PAD_LEFT + ratio * plotW;
+        }
         const m = Math.max(0, Number(turnObj.minuteOffset || 0));
         return PAD_LEFT + (m / Math.max(1, xMax)) * plotW;
       }
@@ -415,17 +553,54 @@ export function createMultiEfficiencyChart() {
     }
 
     // X axis labels
-    const xSteps = Math.min(6, Math.max(2, align === 'timeline' ? 6 : xMax));
+    const allBucketedProjects =
+      align === 'turn' &&
+      activeSeries.length > 0 &&
+      activeSeries.every(
+        (s) => s.kind === 'project' && s.granularity && s.granularity !== 'turn'
+      );
+    let longestProjectSeries = null;
+    if (allBucketedProjects) {
+      for (const s of activeSeries) {
+        if (!longestProjectSeries || s.turns.length > longestProjectSeries.turns.length) {
+          longestProjectSeries = s;
+        }
+      }
+    }
+
+    const singleAbsoluteTick = useAbsoluteTime && timeSpanMs <= 0;
+    const xSteps = singleAbsoluteTick
+      ? 1
+      : Math.min(6, Math.max(2, align === 'timeline' ? 6 : xMax));
     for (let i = 0; i < xSteps; i += 1) {
-      const ratio = xSteps === 1 ? 0 : i / (xSteps - 1);
+      const ratio = xSteps === 1 ? 0.5 : i / (xSteps - 1);
       const px = PAD_LEFT + ratio * plotW;
       const lbl = document.createElementNS(SVG_NS, 'text');
       patchAttr(lbl, 'x', px.toFixed(1));
       patchAttr(lbl, 'y', String(VIEW_H - 8));
-      patchAttr(lbl, 'text-anchor', i === 0 ? 'start' : i === xSteps - 1 ? 'end' : 'middle');
+      patchAttr(
+        lbl,
+        'text-anchor',
+        xSteps === 1 ? 'middle' : i === 0 ? 'start' : i === xSteps - 1 ? 'end' : 'middle'
+      );
       patchAttr(lbl, 'class', 'eff-axis-label');
       if (align === 'timeline') {
-        lbl.textContent = `+${Math.round(ratio * xMax)}m`;
+        if (useAbsoluteTime) {
+          const tickMs = singleAbsoluteTick ? minTimeMs : minTimeMs + ratio * timeSpanMs;
+          lbl.textContent = formatAbsoluteTimelineTick(tickMs, timeSpanMs, sameDay, includeYear);
+        } else {
+          lbl.textContent = `+${Math.round(ratio * xMax)}m`;
+        }
+      } else if (allBucketedProjects && longestProjectSeries) {
+        const idx =
+          xMax <= 1
+            ? 0
+            : Math.min(
+                longestProjectSeries.turns.length - 1,
+                Math.max(0, Math.round(ratio * (xMax - 1)))
+              );
+        lbl.textContent =
+          longestProjectSeries.turns[idx]?.timeLabel || `T${idx + 1}`;
       } else {
         const turnNum = xMax <= 1 ? 1 : Math.round(1 + ratio * (xMax - 1));
         lbl.textContent = `T${turnNum}`;
@@ -475,13 +650,33 @@ export function createMultiEfficiencyChart() {
       }
 
       if (pts.length > 0) {
-        // Split contiguous runs across >25m idle gaps when timeline-aligned
+        // Split contiguous runs across idle gaps when timeline-aligned
+        const absGapThresholdMs =
+          s.granularity === 'day'
+            ? 2.5 * 24 * 3600 * 1000
+            : s.granularity === 'hour'
+              ? 6 * 3600 * 1000
+              : Math.max(25 * 60_000, timeSpanMs * 0.14);
         const runs = [];
         let currentRun = [pts[0]];
         for (let i = 1; i < pts.length; i += 1) {
-          const prevMin = Number(pts[i - 1].raw.minuteOffset || 0);
-          const curMin = Number(pts[i].raw.minuteOffset || 0);
-          if (align === 'timeline' && curMin - prevMin > 25) {
+          let isIdleGap = false;
+          if (align === 'timeline') {
+            if (useAbsoluteTime) {
+              const prevMs = Number(pts[i - 1].raw.createdAtMs || 0);
+              const curMs = Number(pts[i].raw.createdAtMs || 0);
+              if (prevMs > 0 && curMs > prevMs && curMs - prevMs > absGapThresholdMs) {
+                isIdleGap = true;
+              }
+            } else {
+              const prevMin = Number(pts[i - 1].raw.minuteOffset || 0);
+              const curMin = Number(pts[i].raw.minuteOffset || 0);
+              if (curMin - prevMin > 25) {
+                isIdleGap = true;
+              }
+            }
+          }
+          if (isIdleGap) {
             runs.push(currentRun);
             currentRun = [pts[i]];
           } else {
@@ -552,6 +747,8 @@ export function createMultiEfficiencyChart() {
 
         plottedSeries.push({
           id: s.id,
+          kind: s.kind,
+          granularity: s.granularity,
           title: s.title,
           color: s.color,
           points: pts,
@@ -559,13 +756,15 @@ export function createMultiEfficiencyChart() {
       }
 
       seriesRootGroup.appendChild(gEl);
-      seriesGroupsMap.set(s.id, gEl);
+      seriesGroupsMap.set(String(s.id || '').toLowerCase(), gEl);
     }
 
     plotState = {
       plottedSeries,
       lens,
       align,
+      useAbsoluteTime,
+      includeYear,
       plotW,
       plotH,
     };

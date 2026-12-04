@@ -53,6 +53,39 @@ function normalizeCompareId(rawId) {
   return String(rawId || '').trim().toLowerCase();
 }
 
+export function normalizeEfficiencyProjectKey(rawKey) {
+  let clean = String(rawKey || '').trim().toLowerCase();
+  if (clean.startsWith('project:')) clean = clean.slice('project:'.length).trim();
+  return clean;
+}
+
+export function makeEfficiencyProjectId(rawKey) {
+  const key = normalizeEfficiencyProjectKey(rawKey);
+  return key ? `project:${key}` : '';
+}
+
+export function isEfficiencyProjectItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  return item.kind === 'project' || String(item.id || '').toLowerCase().startsWith('project:');
+}
+
+function projectNameBasename(raw) {
+  const s = String(raw || '').replace(/\\/g, '/').replace(/\/+$/, '').trim();
+  if (!s) return '';
+  const parts = s.split('/').filter(Boolean);
+  return (parts[parts.length - 1] || s).toLowerCase();
+}
+
+export function matchesEfficiencyProjectItem(item, { projectKey = '', workspaceKey = '', workspaceName = '', title = '' } = {}) {
+  if (!isEfficiencyProjectItem(item)) return false;
+  const itemKey = normalizeEfficiencyProjectKey(item.projectKey || item.id);
+  const targetKey = normalizeEfficiencyProjectKey(projectKey || workspaceKey || workspaceName || title);
+  if (itemKey && targetKey && itemKey === targetKey) return true;
+  const itemBase = projectNameBasename(item.workspaceName || item.title || itemKey);
+  const targetBase = projectNameBasename(workspaceName || title || targetKey);
+  return Boolean(itemBase && targetBase && itemBase === targetBase);
+}
+
 function pickNextCompareColor(existingItems) {
   const used = new Set((existingItems || []).map((item) => item?.color).filter(Boolean));
   for (let i = 0; i < EFFICIENCY_COMPARE_PALETTE.length; i += 1) {
@@ -67,19 +100,47 @@ export function sanitizeEfficiencyCompareItems(list) {
   const seen = new Set();
   for (let i = 0; i < src.length; i += 1) {
     const item = src[i];
-    const id = normalizeCompareId(item?.id || item?.cascadeId);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      id,
-      title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
-      workspaceName: String(item?.workspaceName || item?.project || '').trim(),
-      enabled: item?.enabled !== false,
-      color:
-        typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
-          ? item.color
-          : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
-    });
+    const isProj = isEfficiencyProjectItem(item);
+    if (isProj) {
+      const pKey = normalizeEfficiencyProjectKey(
+        item?.projectKey || item?.workspaceKey || item?.id || item?.workspaceName || item?.title
+      );
+      if (!pKey) continue;
+      const id = `project:${pKey}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const label =
+        String(item?.title || item?.workspaceName || '').trim() ||
+        pKey.split('/').filter(Boolean).pop() ||
+        pKey;
+      out.push({
+        id,
+        kind: 'project',
+        projectKey: pKey,
+        title: label,
+        workspaceName: String(item?.workspaceName || label).trim(),
+        enabled: item?.enabled !== false,
+        color:
+          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+            ? item.color
+            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+      });
+    } else {
+      const id = normalizeCompareId(item?.id || item?.cascadeId);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        kind: 'conversation',
+        title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
+        workspaceName: String(item?.workspaceName || item?.project || '').trim(),
+        enabled: item?.enabled !== false,
+        color:
+          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+            ? item.color
+            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+      });
+    }
     if (out.length >= 12) break;
   }
   return out;
@@ -181,6 +242,7 @@ export function addEfficiencyCompareConversation(meta = {}, { activateTab = true
       ...cur.slice(0, 11),
       {
         id,
+        kind: 'conversation',
         title: nextTitle || `Conversation ${id.slice(0, 8)}`,
         workspaceName: nextWs,
         enabled: true,
@@ -191,6 +253,68 @@ export function addEfficiencyCompareConversation(meta = {}, { activateTab = true
   writeEfficiencyCompareItems(nextItems);
   uiStore.setState({
     efficiencyCompareItems: nextItems,
+    ...(activateTab ? { efficiencyTabOpen: true, efficiencyTabActive: true } : {}),
+  });
+  return nextItems;
+}
+
+export function addEfficiencyCompareProject(meta = {}, { activateTab = true } = {}) {
+  const projectKey = normalizeEfficiencyProjectKey(
+    meta?.projectKey || meta?.workspaceKey || meta?.id || meta?.workspaceName || meta?.title
+  );
+  if (!projectKey) return uiStore.getState().efficiencyCompareItems;
+  const id = `project:${projectKey}`;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextLabel =
+    String(meta?.title || meta?.workspaceName || '').trim() ||
+    projectKey.split('/').filter(Boolean).pop() ||
+    projectKey;
+  const existingIdx = cur.findIndex((item) =>
+    matchesEfficiencyProjectItem(item, {
+      projectKey,
+      workspaceName: nextLabel,
+      title: nextLabel,
+    })
+  );
+  let nextItems;
+  if (existingIdx >= 0) {
+    nextItems = cur.map((item, idx) =>
+      idx === existingIdx
+        ? {
+            ...item,
+            id: item.projectKey?.includes('/') ? item.id : id,
+            kind: 'project',
+            projectKey: item.projectKey?.includes('/') ? item.projectKey : projectKey,
+            enabled: true,
+            title: nextLabel || item.title,
+            workspaceName: nextLabel || item.workspaceName,
+          }
+        : item
+    );
+  } else {
+    nextItems = [
+      ...cur.slice(0, 11),
+      {
+        id,
+        kind: 'project',
+        projectKey,
+        title: nextLabel,
+        workspaceName: nextLabel,
+        enabled: true,
+        color: pickNextCompareColor(cur),
+      },
+    ];
+  }
+  const hasOnlyProjects = nextItems.length > 0 && nextItems.every((it) => isEfficiencyProjectItem(it));
+  if (hasOnlyProjects && cur.length === 0) {
+    writeLocalUiPref('ag_um_eff_align', 'timeline');
+  }
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({
+    efficiencyCompareItems: nextItems,
+    ...(hasOnlyProjects && cur.length === 0 ? { efficiencyAlign: 'timeline' } : {}),
     ...(activateTab ? { efficiencyTabOpen: true, efficiencyTabActive: true } : {}),
   });
   return nextItems;

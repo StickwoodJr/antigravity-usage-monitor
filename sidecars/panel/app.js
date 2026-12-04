@@ -1953,24 +1953,29 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'eff.stratFootMetaNoCtx': '{turns} turns · Cache {cache}% · Err {err}%',
   'eff.compareTabTitle': 'Usage efficiency',
   'eff.compareSubtitle':
-    'Per-conversation efficiency across 5h quota turns, calibrated against your 30-day rolling baseline',
-  'eff.compareSubtitleShort': 'Compare 5h quota turns across conversations',
+    'Per-conversation and whole-project efficiency across 5h quota turns, calibrated against your 30-day rolling baseline',
+  'eff.compareSubtitleShort': 'Compare 5h quota turns across conversations and projects',
   'eff.compareAxisAria': 'Select X-axis alignment',
   'eff.compareAlignTurn': 'By turn',
   'eff.compareAlignTimeline': 'Timeline',
   'eff.compareStripLabel': 'Compared ({active} of {total} active)',
-  'eff.compareAddPlaceholder': 'Add conversation...',
+  'eff.compareAddPlaceholder': 'Add conversation or project...',
+  'eff.compareGroupProjects': 'Projects',
+  'eff.compareGroupConversations': 'Conversations',
+  'eff.compareProjectBadge': 'Project',
+  'eff.compareProjectSessionsOption': '{name} ({count} sessions)',
   'eff.compareClearAll': 'Clear all',
   'eff.compareBackToChat': 'Back to chat',
-  'eff.compareEmptyTitle': 'No conversations selected for efficiency comparison',
+  'eff.compareEmptyTitle': 'No conversations or projects selected for efficiency comparison',
   'eff.compareEmptyDesc':
-    'Open the three-dots menu on any conversation in the left sidebar and click Usage efficiency, or pick a conversation from Add conversation above.',
-  'eff.compareAllHiddenTitle': 'All selected conversations are toggled off',
-  'eff.compareAllHiddenDesc': 'Turn on one or more conversation switches above to plot them on the graph.',
+    'Open the three-dots menu on any conversation or project in the left sidebar and click Usage efficiency or Project efficiency, or pick one from the dropdown above.',
+  'eff.compareAllHiddenTitle': 'All selected items are toggled off',
+  'eff.compareAllHiddenDesc': 'Turn on one or more switches above to plot them on the graph.',
   'eff.compareToggleAria': 'Toggle {title}',
   'eff.compareRemoveAria': 'Remove {title} from comparison',
-  'eff.compareBreakdownTitle': 'Breakdown by conversation',
+  'eff.compareBreakdownTitle': 'Breakdown',
   'eff.compareMetaTurnsQuota': '{turns} turns · {pct}% 5h',
+  'eff.compareMetaProjectSessionsQuota': '{sessions} sessions · {turns} turns · {pct}% 5h',
   'eff.compareMetricStrategy': 'Dominant strategy',
   'eff.compareMetricBurn': '5h quota burn',
   'eff.compareMetricAvgCtx': 'Avg context',
@@ -1981,6 +1986,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'eff.compareWasteEvent': 'Waste event: {cause}',
   'eff.compareBaseline': '30d median · 50',
   'eff.compareOpenRowAria': 'Compare {title} in Usage efficiency',
+  'eff.compareOpenProjectAria': 'View quota efficiency over time for project {title}',
   'eff.compareActionBtn': 'Efficiency',
   'cons.workspaceUnbound': 'Unbound Workspace',
   'cons.workspaceSessions': '{count} sessions',
@@ -3026,24 +3032,29 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'eff.stratFootMetaNoCtx': '{turns} turns · Cache {cache}% · Err {err}%',
   'eff.compareTabTitle': 'Usage efficiency',
   'eff.compareSubtitle':
-    'Per-conversation efficiency across 5h quota turns, calibrated against your 30-day rolling baseline',
-  'eff.compareSubtitleShort': 'Compare 5h quota turns across conversations',
+    'Per-conversation and whole-project efficiency across 5h quota turns, calibrated against your 30-day rolling baseline',
+  'eff.compareSubtitleShort': 'Compare 5h quota turns across conversations and projects',
   'eff.compareAxisAria': 'Select X-axis alignment',
   'eff.compareAlignTurn': 'By turn',
   'eff.compareAlignTimeline': 'Timeline',
   'eff.compareStripLabel': 'Compared ({active} of {total} active)',
-  'eff.compareAddPlaceholder': 'Add conversation...',
+  'eff.compareAddPlaceholder': 'Add conversation or project...',
+  'eff.compareGroupProjects': 'Projects',
+  'eff.compareGroupConversations': 'Conversations',
+  'eff.compareProjectBadge': 'Project',
+  'eff.compareProjectSessionsOption': '{name} ({count} sessions)',
   'eff.compareClearAll': 'Clear all',
   'eff.compareBackToChat': 'Back to chat',
-  'eff.compareEmptyTitle': 'No conversations selected for efficiency comparison',
+  'eff.compareEmptyTitle': 'No conversations or projects selected for efficiency comparison',
   'eff.compareEmptyDesc':
-    'Open the three-dots menu on any conversation in the left sidebar and click Usage efficiency, or pick a conversation from Add conversation above.',
-  'eff.compareAllHiddenTitle': 'All selected conversations are toggled off',
-  'eff.compareAllHiddenDesc': 'Turn on one or more conversation switches above to plot them on the graph.',
+    'Open the three-dots menu on any conversation or project in the left sidebar and click Usage efficiency or Project efficiency, or pick one from the dropdown above.',
+  'eff.compareAllHiddenTitle': 'All selected items are toggled off',
+  'eff.compareAllHiddenDesc': 'Turn on one or more switches above to plot them on the graph.',
   'eff.compareToggleAria': 'Toggle {title}',
   'eff.compareRemoveAria': 'Remove {title} from comparison',
-  'eff.compareBreakdownTitle': 'Breakdown by conversation',
+  'eff.compareBreakdownTitle': 'Breakdown',
   'eff.compareMetaTurnsQuota': '{turns} turns · {pct}% 5h',
+  'eff.compareMetaProjectSessionsQuota': '{sessions} sessions · {turns} turns · {pct}% 5h',
   'eff.compareMetricStrategy': 'Dominant strategy',
   'eff.compareMetricBurn': '5h quota burn',
   'eff.compareMetricAvgCtx': 'Avg context',
@@ -3054,6 +3065,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'eff.compareWasteEvent': 'Waste event: {cause}',
   'eff.compareBaseline': '30d median · 50',
   'eff.compareOpenRowAria': 'Compare {title} in Usage efficiency',
+  'eff.compareOpenProjectAria': 'View quota efficiency over time for project {title}',
   'eff.compareActionBtn': 'Efficiency',
   'cons.workspaceUnbound': 'Unbound Workspace',
   'cons.workspaceSessions': '{count} sessions',
@@ -4697,6 +4709,7 @@ function installSidecarEfficiencyCompareMessageBridge({
 
   let applyingFromHost = false;
   let lastSyncedSig = '';
+  let lastSyncedCount = 0;
 
   const serializeSig = (items) => {
     try {
@@ -4707,7 +4720,9 @@ function installSidecarEfficiencyCompareMessageBridge({
   };
 
   if (typeof getItems === 'function') {
-    lastSyncedSig = serializeSig(getItems());
+    const initial = getItems();
+    lastSyncedSig = serializeSig(initial);
+    lastSyncedCount = Array.isArray(initial) ? initial.length : 0;
   }
 
   const onMessage = (event) => {
@@ -4724,7 +4739,9 @@ function installSidecarEfficiencyCompareMessageBridge({
     try {
       const applied =
         typeof onCommand === 'function' ? onCommand({ action, items, activeId }) : items;
-      lastSyncedSig = serializeSig(Array.isArray(applied) ? applied : items);
+      const effectiveList = Array.isArray(applied) ? applied : items;
+      lastSyncedSig = serializeSig(effectiveList);
+      lastSyncedCount = effectiveList.length;
     } finally {
       applyingFromHost = false;
     }
@@ -4753,13 +4770,16 @@ function installSidecarEfficiencyCompareMessageBridge({
       const list = Array.isArray(items) ? items : [];
       const sig = serializeSig(list);
       if (sig === lastSyncedSig) return;
+      const becameEmpty = lastSyncedCount > 0 && list.length === 0;
       lastSyncedSig = sig;
+      lastSyncedCount = list.length;
       try {
         window.parent.postMessage(
           {
             type: EFFICIENCY_COMPARE_MSG_TYPES.sync,
             view,
             items: list,
+            ...(becameEmpty ? { autoClose: true } : {}),
           },
           '*'
         );
@@ -9906,7 +9926,7 @@ return { abortSidecarApiKey, getWindowBridgeConfig, isWindowOverlayMode, deliver
 })();
 
 // --- src/store/uiStore.js ---
-const { getViewTabs, EFFICIENCY_COMPARE_STORAGE_KEY, EFFICIENCY_COMPARE_PALETTE, sanitizeEfficiencyCompareItems, readEfficiencyCompareItems, uiStore, setConsumptionTrendMode, setEfficiencyLens, setEfficiencyAlign, setStrategyGroupBy, addEfficiencyCompareConversation, toggleEfficiencyCompareConversation, removeEfficiencyCompareConversation, clearEfficiencyCompareConversations, setEfficiencyTabState, syncEfficiencyCompareFromStorage, setEfficiencyCompareItems, showUiToast, dismissUiToast, getVisibleMonitorView } = (() => {
+const { getViewTabs, EFFICIENCY_COMPARE_STORAGE_KEY, EFFICIENCY_COMPARE_PALETTE, normalizeEfficiencyProjectKey, makeEfficiencyProjectId, isEfficiencyProjectItem, matchesEfficiencyProjectItem, sanitizeEfficiencyCompareItems, readEfficiencyCompareItems, uiStore, setConsumptionTrendMode, setEfficiencyLens, setEfficiencyAlign, setStrategyGroupBy, addEfficiencyCompareConversation, addEfficiencyCompareProject, toggleEfficiencyCompareConversation, removeEfficiencyCompareConversation, clearEfficiencyCompareConversations, setEfficiencyTabState, syncEfficiencyCompareFromStorage, setEfficiencyCompareItems, showUiToast, dismissUiToast, getVisibleMonitorView } = (() => {
 /**
  * @fileoverview UI navigation and view state store.
  */
@@ -9960,6 +9980,39 @@ function normalizeCompareId(rawId) {
   return String(rawId || '').trim().toLowerCase();
 }
 
+function normalizeEfficiencyProjectKey(rawKey) {
+  let clean = String(rawKey || '').trim().toLowerCase();
+  if (clean.startsWith('project:')) clean = clean.slice('project:'.length).trim();
+  return clean;
+}
+
+function makeEfficiencyProjectId(rawKey) {
+  const key = normalizeEfficiencyProjectKey(rawKey);
+  return key ? `project:${key}` : '';
+}
+
+function isEfficiencyProjectItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  return item.kind === 'project' || String(item.id || '').toLowerCase().startsWith('project:');
+}
+
+function projectNameBasename(raw) {
+  const s = String(raw || '').replace(/\\/g, '/').replace(/\/+$/, '').trim();
+  if (!s) return '';
+  const parts = s.split('/').filter(Boolean);
+  return (parts[parts.length - 1] || s).toLowerCase();
+}
+
+function matchesEfficiencyProjectItem(item, { projectKey = '', workspaceKey = '', workspaceName = '', title = '' } = {}) {
+  if (!isEfficiencyProjectItem(item)) return false;
+  const itemKey = normalizeEfficiencyProjectKey(item.projectKey || item.id);
+  const targetKey = normalizeEfficiencyProjectKey(projectKey || workspaceKey || workspaceName || title);
+  if (itemKey && targetKey && itemKey === targetKey) return true;
+  const itemBase = projectNameBasename(item.workspaceName || item.title || itemKey);
+  const targetBase = projectNameBasename(workspaceName || title || targetKey);
+  return Boolean(itemBase && targetBase && itemBase === targetBase);
+}
+
 function pickNextCompareColor(existingItems) {
   const used = new Set((existingItems || []).map((item) => item?.color).filter(Boolean));
   for (let i = 0; i < EFFICIENCY_COMPARE_PALETTE.length; i += 1) {
@@ -9974,19 +10027,47 @@ function sanitizeEfficiencyCompareItems(list) {
   const seen = new Set();
   for (let i = 0; i < src.length; i += 1) {
     const item = src[i];
-    const id = normalizeCompareId(item?.id || item?.cascadeId);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      id,
-      title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
-      workspaceName: String(item?.workspaceName || item?.project || '').trim(),
-      enabled: item?.enabled !== false,
-      color:
-        typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
-          ? item.color
-          : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
-    });
+    const isProj = isEfficiencyProjectItem(item);
+    if (isProj) {
+      const pKey = normalizeEfficiencyProjectKey(
+        item?.projectKey || item?.workspaceKey || item?.id || item?.workspaceName || item?.title
+      );
+      if (!pKey) continue;
+      const id = `project:${pKey}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const label =
+        String(item?.title || item?.workspaceName || '').trim() ||
+        pKey.split('/').filter(Boolean).pop() ||
+        pKey;
+      out.push({
+        id,
+        kind: 'project',
+        projectKey: pKey,
+        title: label,
+        workspaceName: String(item?.workspaceName || label).trim(),
+        enabled: item?.enabled !== false,
+        color:
+          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+            ? item.color
+            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+      });
+    } else {
+      const id = normalizeCompareId(item?.id || item?.cascadeId);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        kind: 'conversation',
+        title: String(item?.title || '').trim() || `Conversation ${id.slice(0, 8)}`,
+        workspaceName: String(item?.workspaceName || item?.project || '').trim(),
+        enabled: item?.enabled !== false,
+        color:
+          typeof item?.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(item.color)
+            ? item.color
+            : EFFICIENCY_COMPARE_PALETTE[out.length % EFFICIENCY_COMPARE_PALETTE.length],
+      });
+    }
     if (out.length >= 12) break;
   }
   return out;
@@ -10088,6 +10169,7 @@ function addEfficiencyCompareConversation(meta = {}, { activateTab = true } = {}
       ...cur.slice(0, 11),
       {
         id,
+        kind: 'conversation',
         title: nextTitle || `Conversation ${id.slice(0, 8)}`,
         workspaceName: nextWs,
         enabled: true,
@@ -10098,6 +10180,68 @@ function addEfficiencyCompareConversation(meta = {}, { activateTab = true } = {}
   writeEfficiencyCompareItems(nextItems);
   uiStore.setState({
     efficiencyCompareItems: nextItems,
+    ...(activateTab ? { efficiencyTabOpen: true, efficiencyTabActive: true } : {}),
+  });
+  return nextItems;
+}
+
+function addEfficiencyCompareProject(meta = {}, { activateTab = true } = {}) {
+  const projectKey = normalizeEfficiencyProjectKey(
+    meta?.projectKey || meta?.workspaceKey || meta?.id || meta?.workspaceName || meta?.title
+  );
+  if (!projectKey) return uiStore.getState().efficiencyCompareItems;
+  const id = `project:${projectKey}`;
+  const cur = Array.isArray(uiStore.getState().efficiencyCompareItems)
+    ? uiStore.getState().efficiencyCompareItems
+    : [];
+  const nextLabel =
+    String(meta?.title || meta?.workspaceName || '').trim() ||
+    projectKey.split('/').filter(Boolean).pop() ||
+    projectKey;
+  const existingIdx = cur.findIndex((item) =>
+    matchesEfficiencyProjectItem(item, {
+      projectKey,
+      workspaceName: nextLabel,
+      title: nextLabel,
+    })
+  );
+  let nextItems;
+  if (existingIdx >= 0) {
+    nextItems = cur.map((item, idx) =>
+      idx === existingIdx
+        ? {
+            ...item,
+            id: item.projectKey?.includes('/') ? item.id : id,
+            kind: 'project',
+            projectKey: item.projectKey?.includes('/') ? item.projectKey : projectKey,
+            enabled: true,
+            title: nextLabel || item.title,
+            workspaceName: nextLabel || item.workspaceName,
+          }
+        : item
+    );
+  } else {
+    nextItems = [
+      ...cur.slice(0, 11),
+      {
+        id,
+        kind: 'project',
+        projectKey,
+        title: nextLabel,
+        workspaceName: nextLabel,
+        enabled: true,
+        color: pickNextCompareColor(cur),
+      },
+    ];
+  }
+  const hasOnlyProjects = nextItems.length > 0 && nextItems.every((it) => isEfficiencyProjectItem(it));
+  if (hasOnlyProjects && cur.length === 0) {
+    writeLocalUiPref('ag_um_eff_align', 'timeline');
+  }
+  writeEfficiencyCompareItems(nextItems);
+  uiStore.setState({
+    efficiencyCompareItems: nextItems,
+    ...(hasOnlyProjects && cur.length === 0 ? { efficiencyAlign: 'timeline' } : {}),
     ...(activateTab ? { efficiencyTabOpen: true, efficiencyTabActive: true } : {}),
   });
   return nextItems;
@@ -10194,7 +10338,7 @@ function dismissUiToast(toastId = 0) {
 function getVisibleMonitorView(state = uiStore.getState()) {
   return state.monitorVisible ? state.activeView : null;
 }
-return { getViewTabs, EFFICIENCY_COMPARE_STORAGE_KEY, EFFICIENCY_COMPARE_PALETTE, sanitizeEfficiencyCompareItems, readEfficiencyCompareItems, uiStore, setConsumptionTrendMode, setEfficiencyLens, setEfficiencyAlign, setStrategyGroupBy, addEfficiencyCompareConversation, toggleEfficiencyCompareConversation, removeEfficiencyCompareConversation, clearEfficiencyCompareConversations, setEfficiencyTabState, syncEfficiencyCompareFromStorage, setEfficiencyCompareItems, showUiToast, dismissUiToast, getVisibleMonitorView };
+return { getViewTabs, EFFICIENCY_COMPARE_STORAGE_KEY, EFFICIENCY_COMPARE_PALETTE, normalizeEfficiencyProjectKey, makeEfficiencyProjectId, isEfficiencyProjectItem, matchesEfficiencyProjectItem, sanitizeEfficiencyCompareItems, readEfficiencyCompareItems, uiStore, setConsumptionTrendMode, setEfficiencyLens, setEfficiencyAlign, setStrategyGroupBy, addEfficiencyCompareConversation, addEfficiencyCompareProject, toggleEfficiencyCompareConversation, removeEfficiencyCompareConversation, clearEfficiencyCompareConversations, setEfficiencyTabState, syncEfficiencyCompareFromStorage, setEfficiencyCompareItems, showUiToast, dismissUiToast, getVisibleMonitorView };
 })();
 
 // --- src/core/fileExportClient.js ---
@@ -12723,30 +12867,70 @@ async function fetchEfficiency({
 }
 
 /**
- * 懒加载拉取指定对话集合的逐回合配额效率对比数据（`GET /api/efficiency?conversationIds=...`）。
+ * 懒加载拉取指定对话/项目集合的配额效率对比数据（`GET /api/efficiency?conversationIds=...&projectKeys=...`）。
  */
 async function fetchConversationEfficiency({
   conversationIds = [],
+  projectKeys = [],
+  items = null,
   force = false,
 } = {}) {
-  const seen = new Set();
+  const seenConv = new Set();
   const normIds = [];
-  const rawList = Array.isArray(conversationIds)
+  const seenProj = new Set();
+  const normProjects = [];
+
+  const pushConvId = (raw) => {
+    const clean = String(raw || '').trim().toLowerCase();
+    if (!clean || clean.startsWith('project:') || seenConv.has(clean)) return;
+    if (normIds.length >= 12) return;
+    seenConv.add(clean);
+    normIds.push(clean);
+  };
+  const pushProjKey = (raw) => {
+    let clean = String(raw || '').trim().toLowerCase();
+    if (clean.startsWith('project:')) clean = clean.slice('project:'.length).trim();
+    if (!clean || seenProj.has(clean)) return;
+    if (normProjects.length >= 12) return;
+    seenProj.add(clean);
+    normProjects.push(clean);
+  };
+
+  if (Array.isArray(items)) {
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      if (!it || typeof it !== 'object') continue;
+      if (it.kind === 'project' || String(it.id || '').toLowerCase().startsWith('project:')) {
+        pushProjKey(it.projectKey || it.workspaceKey || it.id || it.workspaceName || it.title);
+      } else {
+        pushConvId(it.id || it.cascadeId);
+      }
+    }
+  }
+
+  const rawConvList = Array.isArray(conversationIds)
     ? conversationIds
     : String(conversationIds || '').split(',');
-  for (let i = 0; i < rawList.length; i += 1) {
-    const clean = String(rawList[i] || '').trim().toLowerCase();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    normIds.push(clean);
-    if (normIds.length >= 12) break;
+  for (let i = 0; i < rawConvList.length; i += 1) {
+    const clean = String(rawConvList[i] || '').trim().toLowerCase();
+    if (clean.startsWith('project:')) pushProjKey(clean);
+    else pushConvId(clean);
+  }
+
+  const rawProjList = Array.isArray(projectKeys)
+    ? projectKeys
+    : String(projectKeys || '').split(',');
+  for (let i = 0; i < rawProjList.length; i += 1) {
+    pushProjKey(rawProjList[i]);
   }
 
   const st = telemetryStore.getState();
   const usageRev = String(
     st.telemetry?.usageRevision ?? st.telemetry?.consumption?.revision ?? ''
   );
-  const compareKey = normIds.join(',');
+  const convKey = normIds.join(',');
+  const projKey = normProjects.join('|');
+  const compareKey = `${convKey}||${projKey}`;
   const cacheKey = `cmp::${compareKey}::${usageRev}`;
 
   const now = Date.now();
@@ -12785,22 +12969,27 @@ async function fetchConversationEfficiency({
     includeCatalog: '1',
   });
   if (normIds.length > 0) {
-    params.set('conversationIds', compareKey);
+    params.set('conversationIds', convKey);
+  }
+  if (normProjects.length > 0) {
+    params.set('projectKeys', JSON.stringify(normProjects));
   }
   if (force) params.set('force', '1');
 
+  const hasAnyTarget = normIds.length > 0 || normProjects.length > 0;
   const isValidComparePayload = (p) =>
     Boolean(
       p &&
         typeof p === 'object' &&
         p.summary &&
-        (normIds.length === 0 || Array.isArray(p.series))
+        (!hasAnyTarget || Array.isArray(p.series))
     );
 
   const postPayload = {
     range: 'all',
     includeCatalog: true,
     ...(normIds.length > 0 ? { conversationIds: normIds } : {}),
+    ...(normProjects.length > 0 ? { projectKeys: normProjects } : {}),
     ...(force ? { force: true } : {}),
   };
 
@@ -17368,6 +17557,60 @@ const { createMultiEfficiencyChart } = (() => {
 
 let multiEffChartUid = 0;
 
+function pad2(n) {
+  return String(Math.max(0, Math.floor(Number(n) || 0))).padStart(2, '0');
+}
+
+function formatAbsoluteTimelineTick(ms, spanMs, sameDay, includeYear) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '--';
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const day = pad2(d.getDate());
+  const hh = pad2(d.getHours());
+  const mm = pad2(d.getMinutes());
+  if (spanMs <= 24 * 3600 * 1000 && sameDay) {
+    return `${hh}:${mm}`;
+  }
+  if (spanMs <= 72 * 3600 * 1000) {
+    return `${m}/${day} ${hh}:00`;
+  }
+  if (includeYear || spanMs > 90 * 24 * 3600 * 1000) {
+    return `${y}/${m}/${day}`;
+  }
+  return `${m}/${day}`;
+}
+
+function formatAbsoluteTooltipClock(ms, includeYear = false) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '--';
+  const datePart = includeYear
+    ? `${d.getFullYear()}/${d.getMonth() + 1}/${pad2(d.getDate())}`
+    : `${d.getMonth() + 1}/${pad2(d.getDate())}`;
+  return `${datePart} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function findMatchingSeriesForItem(item, seriesById, seriesList) {
+  if (!item) return null;
+  const normId = String(item.id || '').trim().toLowerCase();
+  if (normId && seriesById.has(normId)) {
+    return seriesById.get(normId);
+  }
+  if (isEfficiencyProjectItem(item)) {
+    const pk = String(item.projectKey || '').trim().toLowerCase();
+    if (pk && seriesById.has(`project:${pk}`)) {
+      return seriesById.get(`project:${pk}`);
+    }
+    for (let i = 0; i < seriesList.length; i += 1) {
+      const s = seriesList[i];
+      if (s?.kind === 'project' && matchesEfficiencyProjectItem(item, s)) {
+        return s;
+      }
+    }
+  }
+  return null;
+}
+
 function formatMultiLensValue(val, lens) {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return '--';
   const n = Number(val);
@@ -17516,7 +17759,10 @@ function createMultiEfficiencyChart() {
           nearest = pt;
         }
       }
-      if (!nearest || (align === 'turn' && minDx > plotState.plotW * 0.14)) {
+      if (
+        !nearest ||
+        ((align === 'turn' || plotState.useAbsoluteTime) && minDx > plotState.plotW * 0.14)
+      ) {
         continue;
       }
 
@@ -17545,15 +17791,24 @@ function createMultiEfficiencyChart() {
       return;
     }
 
-    const lead = matchedRows[0].pt.raw;
-    const headText =
-      align === 'timeline'
-        ? t('eff.compareTurnTooltipLabel', {
-            turn: lead.turn,
-            time: lead.timeLabel || '--',
-            min: lead.minuteOffset ?? 0,
-          })
-        : `Turn ${lead.turn} · ${lead.timeLabel || `+${lead.minuteOffset ?? 0}m`}`;
+    const leadRow =
+      matchedRows.find((r) => Math.abs(r.pt.x - snapX) < 0.5) || matchedRows[0];
+    const lead = leadRow.pt.raw;
+    let headText = '';
+    if (leadRow.ps.kind === 'project' || lead.pointLabel) {
+      headText = lead.pointLabel || lead.timeLabel || `Point ${lead.turn}`;
+    } else if (align === 'timeline') {
+      headText =
+        plotState.useAbsoluteTime && Number(lead.createdAtMs) > 0
+          ? `Turn ${lead.turn} · ${formatAbsoluteTooltipClock(lead.createdAtMs, plotState.includeYear)}`
+          : t('eff.compareTurnTooltipLabel', {
+              turn: lead.turn,
+              time: lead.timeLabel || '--',
+              min: lead.minuteOffset ?? 0,
+            });
+    } else {
+      headText = `Turn ${lead.turn} · ${lead.timeLabel || `+${lead.minuteOffset ?? 0}m`}`;
+    }
     patchText(tooltipHeaderEl, headText);
 
     for (let i = 0; i < matchedRows.length; i += 1) {
@@ -17562,6 +17817,18 @@ function createMultiEfficiencyChart() {
       const wasteLabel = raw.topWasteCause?.key
         ? resolveEffWasteCauseLabel(raw.topWasteCause.key)
         : '';
+      const subParts = [];
+      if (
+        ps.kind === 'project' &&
+        matchedRows.length > 1 &&
+        raw.pointLabel &&
+        raw.pointLabel !== headText
+      ) {
+        subParts.push(raw.timeLabel || raw.pointLabel);
+      }
+      subParts.push(`${t('eff.ctxShort')} ${formatShortContext(raw.contextTokens)}`);
+      subParts.push(`${t('eff.cacheShort')} ${Math.round(Number(raw.cacheHitPct || 0))}%`);
+      subParts.push(formatEffQuotaBurnShort(raw));
 
       const row = h('div', { className: 'eff-multi-tip-item' }, [
         h('div', { className: 'eff-multi-tip-main' }, [
@@ -17570,6 +17837,14 @@ function createMultiEfficiencyChart() {
             style: `background:${ps.color};`,
           }),
           h('span', { className: 'eff-multi-tip-name', text: ps.title }),
+          ...(ps.kind === 'project'
+            ? [
+                h('span', {
+                  className: 'eff-cmp-kind-badge is-compact',
+                  text: t('eff.compareProjectBadge'),
+                }),
+              ]
+            : []),
           h('strong', {
             className: 'eff-multi-tip-val text-mono',
             style: `color:${ps.color};`,
@@ -17578,7 +17853,7 @@ function createMultiEfficiencyChart() {
         ]),
         h('div', {
           className: 'eff-multi-tip-sub text-mono',
-          text: `${t('eff.ctxShort')} ${formatShortContext(raw.contextTokens)} · ${t('eff.cacheShort')} ${Math.round(Number(raw.cacheHitPct || 0))}% · ${formatEffQuotaBurnShort(raw)}`,
+          text: subParts.join(' · '),
         }),
         ...(wasteLabel
           ? [
@@ -17644,17 +17919,25 @@ function createMultiEfficiencyChart() {
     const seriesById = new Map();
     for (let i = 0; i < seriesList.length; i += 1) {
       const s = seriesList[i];
-      if (s?.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
+      if (!s || typeof s !== 'object') continue;
+      if (s.id) seriesById.set(String(s.id).toLowerCase(), s);
+      if (s.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
+      if (s.kind === 'project') {
+        if (s.projectKey) seriesById.set(`project:${String(s.projectKey).toLowerCase()}`, s);
+        if (s.workspaceKey) seriesById.set(`project:${String(s.workspaceKey).toLowerCase()}`, s);
+      }
     }
 
     const activeSeries = [];
     for (let i = 0; i < enabledItems.length; i += 1) {
       const item = enabledItems[i];
       if (!item?.enabled) continue;
-      const match = seriesById.get(String(item.id || '').toLowerCase());
+      const match = findMatchingSeriesForItem(item, seriesById, seriesList);
       if (!match || !Array.isArray(match.turns) || match.turns.length === 0) continue;
       activeSeries.push({
         id: item.id,
+        kind: match.kind || (isEfficiencyProjectItem(item) ? 'project' : 'conversation'),
+        granularity: String(match.granularity || ''),
         title: item.title || match.title || item.id,
         color: item.color || '#10b981',
         turns: match.turns,
@@ -17684,6 +17967,38 @@ function createMultiEfficiencyChart() {
       yMax = Math.min(100, Math.ceil(maxW * 1.25));
     }
 
+    const hasProjectSeries = activeSeries.some((s) => s.kind === 'project');
+    let minTimeMs = Infinity;
+    let maxTimeMs = 0;
+    for (const s of activeSeries) {
+      for (const tr of s.turns) {
+        const tMs = Number(tr?.createdAtMs || 0);
+        if (tMs > 0) {
+          if (tMs < minTimeMs) minTimeMs = tMs;
+          if (tMs > maxTimeMs) maxTimeMs = tMs;
+        }
+      }
+    }
+    const hasValidTimestamps = Number.isFinite(minTimeMs) && maxTimeMs > 0;
+    const timeSpanMs =
+      hasValidTimestamps && maxTimeMs > minTimeMs ? maxTimeMs - minTimeMs : 0;
+    const useAbsoluteTime =
+      align === 'timeline' &&
+      hasValidTimestamps &&
+      (hasProjectSeries || timeSpanMs > 12 * 3600 * 1000);
+    const minDateObj = hasValidTimestamps ? new Date(minTimeMs) : null;
+    const maxDateObj = hasValidTimestamps ? new Date(maxTimeMs) : null;
+    const sameDay = Boolean(
+      minDateObj &&
+        maxDateObj &&
+        minDateObj.getFullYear() === maxDateObj.getFullYear() &&
+        minDateObj.getMonth() === maxDateObj.getMonth() &&
+        minDateObj.getDate() === maxDateObj.getDate()
+    );
+    const includeYear = Boolean(
+      minDateObj && maxDateObj && minDateObj.getFullYear() !== maxDateObj.getFullYear()
+    );
+
     let xMax = 1;
     if (align === 'timeline') {
       for (const s of activeSeries) {
@@ -17703,6 +18018,14 @@ function createMultiEfficiencyChart() {
 
     const toX = (turnObj) => {
       if (align === 'timeline') {
+        if (useAbsoluteTime) {
+          if (timeSpanMs <= 0) return PAD_LEFT + plotW * 0.5;
+          const rawMs = Number(turnObj.createdAtMs || 0);
+          const effMs =
+            rawMs > 0 ? rawMs : minTimeMs + Math.max(0, Number(turnObj.minuteOffset || 0)) * 60_000;
+          const ratio = Math.max(0, Math.min(1, (effMs - minTimeMs) / timeSpanMs));
+          return PAD_LEFT + ratio * plotW;
+        }
         const m = Math.max(0, Number(turnObj.minuteOffset || 0));
         return PAD_LEFT + (m / Math.max(1, xMax)) * plotW;
       }
@@ -17763,17 +18086,54 @@ function createMultiEfficiencyChart() {
     }
 
     // X axis labels
-    const xSteps = Math.min(6, Math.max(2, align === 'timeline' ? 6 : xMax));
+    const allBucketedProjects =
+      align === 'turn' &&
+      activeSeries.length > 0 &&
+      activeSeries.every(
+        (s) => s.kind === 'project' && s.granularity && s.granularity !== 'turn'
+      );
+    let longestProjectSeries = null;
+    if (allBucketedProjects) {
+      for (const s of activeSeries) {
+        if (!longestProjectSeries || s.turns.length > longestProjectSeries.turns.length) {
+          longestProjectSeries = s;
+        }
+      }
+    }
+
+    const singleAbsoluteTick = useAbsoluteTime && timeSpanMs <= 0;
+    const xSteps = singleAbsoluteTick
+      ? 1
+      : Math.min(6, Math.max(2, align === 'timeline' ? 6 : xMax));
     for (let i = 0; i < xSteps; i += 1) {
-      const ratio = xSteps === 1 ? 0 : i / (xSteps - 1);
+      const ratio = xSteps === 1 ? 0.5 : i / (xSteps - 1);
       const px = PAD_LEFT + ratio * plotW;
       const lbl = document.createElementNS(SVG_NS, 'text');
       patchAttr(lbl, 'x', px.toFixed(1));
       patchAttr(lbl, 'y', String(VIEW_H - 8));
-      patchAttr(lbl, 'text-anchor', i === 0 ? 'start' : i === xSteps - 1 ? 'end' : 'middle');
+      patchAttr(
+        lbl,
+        'text-anchor',
+        xSteps === 1 ? 'middle' : i === 0 ? 'start' : i === xSteps - 1 ? 'end' : 'middle'
+      );
       patchAttr(lbl, 'class', 'eff-axis-label');
       if (align === 'timeline') {
-        lbl.textContent = `+${Math.round(ratio * xMax)}m`;
+        if (useAbsoluteTime) {
+          const tickMs = singleAbsoluteTick ? minTimeMs : minTimeMs + ratio * timeSpanMs;
+          lbl.textContent = formatAbsoluteTimelineTick(tickMs, timeSpanMs, sameDay, includeYear);
+        } else {
+          lbl.textContent = `+${Math.round(ratio * xMax)}m`;
+        }
+      } else if (allBucketedProjects && longestProjectSeries) {
+        const idx =
+          xMax <= 1
+            ? 0
+            : Math.min(
+                longestProjectSeries.turns.length - 1,
+                Math.max(0, Math.round(ratio * (xMax - 1)))
+              );
+        lbl.textContent =
+          longestProjectSeries.turns[idx]?.timeLabel || `T${idx + 1}`;
       } else {
         const turnNum = xMax <= 1 ? 1 : Math.round(1 + ratio * (xMax - 1));
         lbl.textContent = `T${turnNum}`;
@@ -17823,13 +18183,33 @@ function createMultiEfficiencyChart() {
       }
 
       if (pts.length > 0) {
-        // Split contiguous runs across >25m idle gaps when timeline-aligned
+        // Split contiguous runs across idle gaps when timeline-aligned
+        const absGapThresholdMs =
+          s.granularity === 'day'
+            ? 2.5 * 24 * 3600 * 1000
+            : s.granularity === 'hour'
+              ? 6 * 3600 * 1000
+              : Math.max(25 * 60_000, timeSpanMs * 0.14);
         const runs = [];
         let currentRun = [pts[0]];
         for (let i = 1; i < pts.length; i += 1) {
-          const prevMin = Number(pts[i - 1].raw.minuteOffset || 0);
-          const curMin = Number(pts[i].raw.minuteOffset || 0);
-          if (align === 'timeline' && curMin - prevMin > 25) {
+          let isIdleGap = false;
+          if (align === 'timeline') {
+            if (useAbsoluteTime) {
+              const prevMs = Number(pts[i - 1].raw.createdAtMs || 0);
+              const curMs = Number(pts[i].raw.createdAtMs || 0);
+              if (prevMs > 0 && curMs > prevMs && curMs - prevMs > absGapThresholdMs) {
+                isIdleGap = true;
+              }
+            } else {
+              const prevMin = Number(pts[i - 1].raw.minuteOffset || 0);
+              const curMin = Number(pts[i].raw.minuteOffset || 0);
+              if (curMin - prevMin > 25) {
+                isIdleGap = true;
+              }
+            }
+          }
+          if (isIdleGap) {
             runs.push(currentRun);
             currentRun = [pts[i]];
           } else {
@@ -17900,6 +18280,8 @@ function createMultiEfficiencyChart() {
 
         plottedSeries.push({
           id: s.id,
+          kind: s.kind,
+          granularity: s.granularity,
           title: s.title,
           color: s.color,
           points: pts,
@@ -17907,13 +18289,15 @@ function createMultiEfficiencyChart() {
       }
 
       seriesRootGroup.appendChild(gEl);
-      seriesGroupsMap.set(s.id, gEl);
+      seriesGroupsMap.set(String(s.id || '').toLowerCase(), gEl);
     }
 
     plotState = {
       plottedSeries,
       lens,
       align,
+      useAbsoluteTime,
+      includeYear,
       plotW,
       plotH,
     };
@@ -35265,6 +35649,28 @@ const ConsumptionView = defineComponent({
           onClick: (e) => {
             e?.preventDefault?.();
             e?.stopPropagation?.();
+            if (rowState.isWorkspaceRow) {
+              if (!rowState.workspaceKey) return;
+              hideBreakdownPopover();
+              const nextItems = addEfficiencyCompareProject(
+                {
+                  projectKey: rowState.workspaceKey,
+                  workspaceName: rowState.title || '',
+                  title: rowState.title || '',
+                },
+                { activateTab: false }
+              );
+              const activeId = makeEfficiencyProjectId(rowState.workspaceKey);
+              if (
+                !postEfficiencyCompareOpenRequest({
+                  items: nextItems,
+                  activeId,
+                })
+              ) {
+                uiStore.setState({ activeView: 'efficiency' });
+              }
+              return;
+            }
             if (!rowState.cascadeId) return;
             hideBreakdownPopover();
             const nextItems = addEfficiencyCompareConversation(
@@ -35354,17 +35760,25 @@ const ConsumptionView = defineComponent({
           ? t('cons.workspaceUnbound')
           : String(item.label || item.workspacePath || '—').trim()
         : String(item.title || item.cascadeId || '—').trim();
+      refs.rowState.isWorkspaceRow = isWorkspaceRow;
+      refs.rowState.workspaceKey =
+        isWorkspaceRow && !item.isUnbound ? String(item.workspaceKey || '').trim() : '';
       refs.rowState.cascadeId = String(
         isWorkspaceRow ? item.latestCascadeId || '' : item.cascadeId || ''
       );
       refs.rowState.title = title;
       refs.rowState.canJump = item.canJump !== false && Boolean(refs.rowState.cascadeId);
       if (refs.effRowBtn) {
-        const showEffBtn = !isWorkspaceRow && Boolean(refs.rowState.cascadeId);
+        const showEffBtn = isWorkspaceRow
+          ? !item.isUnbound && Boolean(refs.rowState.workspaceKey)
+          : Boolean(refs.rowState.cascadeId);
         patchAttr(refs.effRowBtn, 'hidden', !showEffBtn);
         if (showEffBtn) {
-          patchAttr(refs.effRowBtn, 'aria-label', t('eff.compareOpenRowAria', { title }));
-          patchAttr(refs.effRowBtn, 'title', t('eff.compareOpenRowAria', { title }));
+          const effAria = isWorkspaceRow
+            ? t('eff.compareOpenProjectAria', { title })
+            : t('eff.compareOpenRowAria', { title });
+          patchAttr(refs.effRowBtn, 'aria-label', effAria);
+          patchAttr(refs.effRowBtn, 'title', effAria);
         }
       }
       patchClasses(refs.rowEl, {
@@ -36479,6 +36893,71 @@ const { ConversationEfficiencyView } = (() => {
  */
 
 
+function buildSeriesLookupMap(seriesList) {
+  const map = new Map();
+  if (!Array.isArray(seriesList)) return map;
+  for (let i = 0; i < seriesList.length; i += 1) {
+    const s = seriesList[i];
+    if (!s || typeof s !== 'object') continue;
+    if (s.id) map.set(String(s.id).toLowerCase(), s);
+    if (s.cascadeId) map.set(String(s.cascadeId).toLowerCase(), s);
+    if (s.kind === 'project') {
+      if (s.projectKey) map.set(`project:${String(s.projectKey).toLowerCase()}`, s);
+      if (s.workspaceKey) map.set(`project:${String(s.workspaceKey).toLowerCase()}`, s);
+    }
+  }
+  return map;
+}
+
+function resolveSeriesForCompareItem(item, seriesById, seriesList) {
+  if (!item) return null;
+  const normId = String(item.id || '').trim().toLowerCase();
+  if (normId && seriesById.has(normId)) {
+    return seriesById.get(normId);
+  }
+  if (isEfficiencyProjectItem(item)) {
+    const pk = String(item.projectKey || '').trim().toLowerCase();
+    if (pk && seriesById.has(`project:${pk}`)) {
+      return seriesById.get(`project:${pk}`);
+    }
+    if (Array.isArray(seriesList)) {
+      for (let i = 0; i < seriesList.length; i += 1) {
+        const s = seriesList[i];
+        if (s?.kind === 'project' && matchesEfficiencyProjectItem(item, s)) {
+          return s;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function computeCompareRequestKey(compareItems) {
+  const convIds = [];
+  const seenConv = new Set();
+  const projKeys = [];
+  const seenProj = new Set();
+  for (let i = 0; i < compareItems.length; i += 1) {
+    const it = compareItems[i];
+    if (!it || typeof it !== 'object') continue;
+    if (isEfficiencyProjectItem(it)) {
+      let pk = String(it.projectKey || it.id || '').trim().toLowerCase();
+      if (pk.startsWith('project:')) pk = pk.slice('project:'.length).trim();
+      if (pk && !seenProj.has(pk) && projKeys.length < 12) {
+        seenProj.add(pk);
+        projKeys.push(pk);
+      }
+    } else {
+      const cid = String(it.id || '').trim().toLowerCase();
+      if (cid && !seenConv.has(cid) && convIds.length < 12) {
+        seenConv.add(cid);
+        convIds.push(cid);
+      }
+    }
+  }
+  return `${convIds.join(',')}||${projKeys.join('|')}`;
+}
+
 function formatSummaryMetricByLens(summary, lens) {
   if (!summary || !(Number(summary.calls) > 0)) return '--';
   if (lens === 'yield') {
@@ -36515,6 +36994,7 @@ function createToggleChipRow({ onHoverChange }) {
   ]);
   const dotEl = h('span', { className: 'eff-cmp-dot' });
   const titleEl = h('span', { className: 'eff-cmp-chip-title' });
+  const kindBadgeEl = h('span', { className: 'eff-cmp-kind-badge', hidden: true });
   const wsEl = h('span', { className: 'eff-cmp-chip-ws', hidden: true });
   const metricEl = h('strong', { className: 'eff-cmp-chip-val text-mono' });
   const metaEl = h('span', { className: 'eff-cmp-chip-meta text-mono' });
@@ -36544,7 +37024,10 @@ function createToggleChipRow({ onHoverChange }) {
     switchInput,
     switchTrack,
     dotEl,
-    h('span', { className: 'eff-cmp-chip-text' }, [titleEl, wsEl]),
+    h('span', { className: 'eff-cmp-chip-text' }, [
+      h('span', { className: 'eff-cmp-chip-title-line' }, [titleEl, kindBadgeEl]),
+      wsEl,
+    ]),
   ]);
 
   const rowEl = h(
@@ -36568,9 +37051,11 @@ function createToggleChipRow({ onHoverChange }) {
     el: rowEl,
     update(item, seriesObj, lens) {
       rowState.id = item.id;
+      const isProject = isEfficiencyProjectItem(item) || seriesObj?.kind === 'project';
       const summary = seriesObj?.summary || null;
       const resolvedTitle = seriesObj?.title || item.title || item.id;
-      const resolvedWs = seriesObj?.workspaceName || item.workspaceName || '';
+      const rawWs = seriesObj?.workspaceName || item.workspaceName || '';
+      const resolvedWs = isProject && rawWs.toLowerCase() === resolvedTitle.toLowerCase() ? '' : isProject ? '' : rawWs;
 
       patchClasses(rowEl, { 'is-off': !item.enabled });
       patchStyleVar(rowEl, '--series-color', item.color || '#10b981');
@@ -36578,6 +37063,8 @@ function createToggleChipRow({ onHoverChange }) {
       patchAttr(switchInput, 'aria-label', t('eff.compareToggleAria', { title: resolvedTitle }));
       patchAttr(removeBtn, 'aria-label', t('eff.compareRemoveAria', { title: resolvedTitle }));
       patchText(titleEl, resolvedTitle);
+      patchText(kindBadgeEl, t('eff.compareProjectBadge'));
+      patchAttr(kindBadgeEl, 'hidden', !isProject);
       patchText(wsEl, resolvedWs);
       patchAttr(wsEl, 'hidden', !resolvedWs);
 
@@ -36591,12 +37078,24 @@ function createToggleChipRow({ onHoverChange }) {
       const turnsCount = Number(summary?.turnCount || summary?.turns || 0);
       const qPct = Number(summary?.quotaPct || 0);
       const pctText = qPct > 0 ? (qPct < 0.1 ? qPct.toFixed(2) : qPct.toFixed(1)) : '0.0';
-      patchText(
-        metaEl,
-        summary
-          ? t('eff.compareMetaTurnsQuota', { turns: turnsCount, pct: pctText })
-          : '--'
-      );
+      if (summary && isProject) {
+        const sessionsCount = Number(summary.conversationCount || seriesObj?.conversationCount || 0);
+        patchText(
+          metaEl,
+          t('eff.compareMetaProjectSessionsQuota', {
+            sessions: sessionsCount,
+            turns: turnsCount,
+            pct: pctText,
+          })
+        );
+      } else {
+        patchText(
+          metaEl,
+          summary
+            ? t('eff.compareMetaTurnsQuota', { turns: turnsCount, pct: pctText })
+            : '--'
+        );
+      }
     },
   };
 }
@@ -36626,6 +37125,7 @@ function createSubScoreRow(labelKey) {
 function createBreakdownCard() {
   const dotEl = h('span', { className: 'eff-cmp-dot' });
   const titleEl = h('h4', { className: 'eff-cmp-card-title' });
+  const kindBadgeEl = h('span', { className: 'eff-cmp-kind-badge', hidden: true });
   const wsEl = h('span', { className: 'eff-cmp-chip-ws', hidden: true });
   const headlineEl = h('strong', { className: 'eff-cmp-card-score text-mono' });
 
@@ -36658,7 +37158,10 @@ function createBreakdownCard() {
     h('div', { className: 'eff-cmp-card-head' }, [
       h('div', { className: 'eff-cmp-card-id' }, [
         dotEl,
-        h('div', { className: 'eff-cmp-card-titles' }, [titleEl, wsEl]),
+        h('div', { className: 'eff-cmp-card-titles' }, [
+          h('div', { className: 'eff-cmp-card-title-row' }, [titleEl, kindBadgeEl]),
+          wsEl,
+        ]),
       ]),
       headlineEl,
     ]),
@@ -36701,11 +37204,15 @@ function createBreakdownCard() {
   return {
     el: cardEl,
     update(item, seriesObj, lens) {
+      const isProject = isEfficiencyProjectItem(item) || seriesObj?.kind === 'project';
       const s = seriesObj?.summary || {};
       const title = seriesObj?.title || item.title || item.id;
-      const ws = seriesObj?.workspaceName || item.workspaceName || '';
+      const rawWs = seriesObj?.workspaceName || item.workspaceName || '';
+      const ws = isProject ? '' : rawWs;
       patchStyleVar(cardEl, '--series-color', item.color || '#10b981');
       patchText(titleEl, title);
+      patchText(kindBadgeEl, t('eff.compareProjectBadge'));
+      patchAttr(kindBadgeEl, 'hidden', !isProject);
       patchText(wsEl, ws);
       patchAttr(wsEl, 'hidden', !ws);
 
@@ -36745,7 +37252,15 @@ function createBreakdownCard() {
           ? formatUsd(s.costUsd || s.quotaPct || 0)
           : formatEffQuotaBurnShort(s);
       const turnsCount = Number(s.turnCount || s.turns || 0);
-      patchText(kvBurnVal, `${burnStr} (${t('eff.turnsCount', { turns: turnsCount })})`);
+      if (isProject) {
+        const sessionsCount = Number(s.conversationCount || seriesObj?.conversationCount || 0);
+        patchText(
+          kvBurnVal,
+          `${burnStr} (${t('cons.workspaceSessions', { count: sessionsCount })} · ${t('eff.turnsCount', { turns: turnsCount })})`
+        );
+      } else {
+        patchText(kvBurnVal, `${burnStr} (${t('eff.turnsCount', { turns: turnsCount })})`);
+      }
       patchText(
         kvCtxVal,
         Number(s.avgContextTokens) > 0 ? formatTokensPrecise(s.avgContextTokens) : '--'
@@ -36875,24 +37390,62 @@ const ConversationEfficiencyView = defineComponent({
     });
 
     addSelectEl.addEventListener('change', () => {
-      const selectedCid = String(addSelectEl.value || '').trim().toLowerCase();
-      if (!selectedCid) return;
-      const catalog = telemetryStore.getState().efficiencyCompareData?.availableConversations || [];
-      const meta = catalog.find((c) => String(c.cascadeId || '').toLowerCase() === selectedCid);
-      addEfficiencyCompareConversation(
-        {
-          id: selectedCid,
-          title: meta?.title || '',
-          workspaceName: meta?.workspaceName || '',
-        },
-        { activateTab: false }
-      );
+      const rawVal = String(addSelectEl.value || '').trim();
+      if (!rawVal) return;
+      const effData = telemetryStore.getState().efficiencyCompareData || {};
+      if (rawVal.startsWith('project::')) {
+        const rawKey = rawVal.slice('project::'.length).trim();
+        const projectsCatalog = Array.isArray(effData.availableProjects)
+          ? effData.availableProjects
+          : [];
+        const normRaw = rawKey.toLowerCase();
+        const meta = projectsCatalog.find(
+          (p) =>
+            String(p?.workspaceKey || '').toLowerCase() === normRaw ||
+            String(p?.workspaceName || '').toLowerCase() === normRaw
+        );
+        addEfficiencyCompareProject(
+          {
+            projectKey: meta?.workspaceKey || rawKey,
+            workspaceName: meta?.workspaceName || rawKey,
+            title: meta?.workspaceName || rawKey,
+          },
+          { activateTab: false }
+        );
+      } else {
+        const selectedCid = (
+          rawVal.startsWith('conv::') ? rawVal.slice('conv::'.length) : rawVal
+        )
+          .trim()
+          .toLowerCase();
+        if (selectedCid) {
+          const catalog = Array.isArray(effData.availableConversations)
+            ? effData.availableConversations
+            : [];
+          const meta = catalog.find(
+            (c) => String(c.cascadeId || '').toLowerCase() === selectedCid
+          );
+          addEfficiencyCompareConversation(
+            {
+              id: selectedCid,
+              title: meta?.title || '',
+              workspaceName: meta?.workspaceName || '',
+            },
+            { activateTab: false }
+          );
+        }
+      }
       addSelectEl.value = '';
     });
 
-    function syncCatalogSelect(catalog, compareItems) {
+    function syncCatalogSelect(convCatalog, projectsCatalog, compareItems) {
       const existingSet = new Set(compareItems.map((i) => i.id));
-      const sig = `${catalog.map((c) => c.cascadeId).join(',')}::${compareItems.map((i) => i.id).join(',')}`;
+      const projSig = projectsCatalog
+        .map((p) => `${p.workspaceKey || p.workspaceName}:${p.conversationCount || 0}`)
+        .join('|');
+      const convSig = convCatalog.map((c) => c.cascadeId).join(',');
+      const itemsSig = compareItems.map((i) => i.id).join(',');
+      const sig = `${projSig}::${convSig}::${itemsSig}`;
       if (sig === lastCatalogSig) return;
       lastCatalogSig = sig;
 
@@ -36901,26 +37454,65 @@ const ConversationEfficiencyView = defineComponent({
       }
       const placeholderOpt = h('option', { value: '', text: t('eff.compareAddPlaceholder') });
       addSelectEl.appendChild(placeholderOpt);
-      for (let i = 0; i < catalog.length; i += 1) {
-        const entry = catalog[i];
-        const cid = String(entry.cascadeId || '').toLowerCase();
-        if (!cid) continue;
-        const label = entry.workspaceName
-          ? `${entry.title} (${entry.workspaceName})`
-          : entry.title;
-        const opt = h('option', {
-          value: cid,
-          text: existingSet.has(cid) ? `✓ ${label}` : label,
-          disabled: existingSet.has(cid),
-        });
-        addSelectEl.appendChild(opt);
+
+      if (projectsCatalog.length > 0) {
+        const projGroup = h('optgroup', { label: t('eff.compareGroupProjects') });
+        for (let i = 0; i < projectsCatalog.length; i += 1) {
+          const p = projectsCatalog[i];
+          const pKey = String(p?.workspaceKey || p?.workspaceName || '').trim();
+          const pName = String(p?.workspaceName || pKey).trim();
+          if (!pKey) continue;
+          const already = compareItems.some((it) =>
+            matchesEfficiencyProjectItem(it, {
+              projectKey: pKey,
+              workspaceName: pName,
+              title: pName,
+            })
+          );
+          const label = t('eff.compareProjectSessionsOption', {
+            name: pName,
+            count: Number(p?.conversationCount || 0),
+          });
+          projGroup.appendChild(
+            h('option', {
+              value: `project::${pKey}`,
+              text: already ? `✓ ${label}` : label,
+              disabled: already,
+            })
+          );
+        }
+        addSelectEl.appendChild(projGroup);
+      }
+
+      if (convCatalog.length > 0) {
+        const convParent =
+          projectsCatalog.length > 0
+            ? h('optgroup', { label: t('eff.compareGroupConversations') })
+            : addSelectEl;
+        for (let i = 0; i < convCatalog.length; i += 1) {
+          const entry = convCatalog[i];
+          const cid = String(entry.cascadeId || '').toLowerCase();
+          if (!cid) continue;
+          const label = entry.workspaceName
+            ? `${entry.title} (${entry.workspaceName})`
+            : entry.title;
+          convParent.appendChild(
+            h('option', {
+              value: `conv::${cid}`,
+              text: existingSet.has(cid) ? `✓ ${label}` : label,
+              disabled: existingSet.has(cid),
+            })
+          );
+        }
+        if (convParent !== addSelectEl) {
+          addSelectEl.appendChild(convParent);
+        }
       }
     }
 
     function refreshComparisonDataIfNeeded(force = false) {
       const compareItems = uiStore.getState().efficiencyCompareItems || [];
-      const ids = compareItems.map((i) => i.id);
-      const idsKey = ids.join(',');
+      const idsKey = computeCompareRequestKey(compareItems);
       const telSt = telemetryStore.getState();
       if (
         !force &&
@@ -36932,7 +37524,7 @@ const ConversationEfficiencyView = defineComponent({
         return;
       }
       lastRequestedIdsKey = idsKey;
-      fetchConversationEfficiency({ conversationIds: ids, force });
+      fetchConversationEfficiency({ items: compareItems, force });
     }
 
     function syncAll() {
@@ -36945,10 +37537,12 @@ const ConversationEfficiencyView = defineComponent({
       const data = telSt.efficiencyCompareData || null;
       const seriesList = Array.isArray(data?.series) ? data.series : [];
       const catalog = Array.isArray(data?.availableConversations) ? data.availableConversations : [];
+      const projectsCatalog = Array.isArray(data?.availableProjects) ? data.availableProjects : [];
 
       patchAttr(backBtn, 'hidden', !props.showBackButton);
       patchText(titleEl, t('eff.compareTabTitle'));
       patchText(subtitleEl, t('eff.compareSubtitle'));
+      patchAttr(addSelectEl, 'aria-label', t('eff.compareAddPlaceholder'));
       patchText(clearBtnEl, t('eff.compareClearAll'));
       patchText(breakdownHeadingEl, t('eff.compareBreakdownTitle'));
 
@@ -36976,21 +37570,17 @@ const ConversationEfficiencyView = defineComponent({
         t('eff.compareStripLabel', { active: activeCount, total: compareItems.length })
       );
       patchAttr(clearBtnEl, 'hidden', compareItems.length === 0);
-      syncCatalogSelect(catalog, compareItems);
+      syncCatalogSelect(catalog, projectsCatalog, compareItems);
 
-      const seriesById = new Map();
-      for (let i = 0; i < seriesList.length; i += 1) {
-        const s = seriesList[i];
-        if (s?.cascadeId) seriesById.set(String(s.cascadeId).toLowerCase(), s);
-      }
+      const seriesById = buildSeriesLookupMap(seriesList);
 
       const locale = i18nStore.getState().locale;
       patchKeyedList(stripListEl, compareItems, {
         keyFn: (item) => item.id,
         sigFn: (item) => {
-          const s = seriesById.get(item.id);
+          const s = resolveSeriesForCompareItem(item, seriesById, seriesList);
           const sum = s?.summary || null;
-          return `${item.enabled ? 1 : 0}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}`;
+          return `${item.kind || 'conversation'}:${item.enabled ? 1 : 0}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}:${sum?.conversationCount || 0}`;
         },
         createRow: () => {
           const row = createToggleChipRow({
@@ -37002,7 +37592,7 @@ const ConversationEfficiencyView = defineComponent({
           return { el: row.el, refs: row };
         },
         updateRow: (row, item) => {
-          row.update(item, seriesById.get(item.id) || null, lens);
+          row.update(item, resolveSeriesForCompareItem(item, seriesById, seriesList), lens);
         },
       });
 
@@ -37037,22 +37627,22 @@ const ConversationEfficiencyView = defineComponent({
       }
 
       const enabledItemsWithData = compareItems.filter(
-        (item) => item.enabled && seriesById.has(item.id)
+        (item) => item.enabled && Boolean(resolveSeriesForCompareItem(item, seriesById, seriesList))
       );
       patchAttr(breakdownSectionEl, 'hidden', enabledItemsWithData.length === 0);
       patchKeyedList(breakdownGridEl, enabledItemsWithData, {
         keyFn: (item) => item.id,
         sigFn: (item) => {
-          const s = seriesById.get(item.id);
+          const s = resolveSeriesForCompareItem(item, seriesById, seriesList);
           const sum = s?.summary || null;
-          return `${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}`;
+          return `${item.kind || 'conversation'}:${item.color}:${item.title}:${item.workspaceName}:${lens}:${locale}:${sum?.calls || 0}:${sum?.score ?? ''}:${sum?.turns || 0}:${sum?.conversationCount || 0}`;
         },
         createRow: () => {
           const card = createBreakdownCard();
           return { el: card.el, refs: card };
         },
         updateRow: (card, item) => {
-          card.update(item, seriesById.get(item.id) || null, lens);
+          card.update(item, resolveSeriesForCompareItem(item, seriesById, seriesList), lens);
         },
       });
       viewScrollbar.refresh();
@@ -41005,6 +41595,121 @@ function findSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
   return null;
 }
 
+function isCloseButtonElementAlive(el) {
+  if (!el || isInsideOwnOverlay(el) || el.hidden === true || el.isConnected === false) {
+    return false;
+  }
+  if (el.getAttribute?.('aria-hidden') === 'true') return false;
+  const st = el.style;
+  if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+  return true;
+}
+
+function doesCloseLabelMatchPattern(rawLabel, labelPattern) {
+  const norm = normalizeMenuLabel(rawLabel);
+  if (!norm || !/\bclose\b/i.test(norm)) return false;
+  const stripped = norm
+    .replace(/^\s*close\s+/i, '')
+    .replace(/\s+close\s*$/i, '')
+    .replace(/\s+tab\s*$/i, '')
+    .trim();
+  return Boolean(stripped && labelPattern.test(stripped));
+}
+
+function isLikelyTabCloseControl(el) {
+  if (!el || !isCloseButtonElementAlive(el)) return false;
+  if (el.getAttribute?.('role') === 'tab' || el.classList?.contains?.('agy-aux-tab')) {
+    return false;
+  }
+  const label = normalizeMenuLabel(
+    `${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('title') || ''} ${el.getAttribute?.('data-testid') || ''} ${el.textContent || ''}`
+  );
+  if (/\b(?:close|dismiss|remove)\b|[×✕✖]/i.test(label)) return true;
+  if (!label && el.querySelector?.('svg')) return true;
+  return false;
+}
+
+function findSidebarExtensionCloseButton(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+    return null;
+  }
+  try {
+    // 1) Direct Close <Tab Name> aria-label / title match (preferring aux-pane-split)
+    const auxSplit = document.querySelector?.('[data-testid="aux-pane-split"]');
+    const scopedBtns = auxSplit?.querySelectorAll
+      ? Array.from(auxSplit.querySelectorAll('button, [role="button"]'))
+      : [];
+    const docBtns = Array.from(document.querySelectorAll('button, [role="button"]'));
+    const allBtns = scopedBtns.length > 0 ? [...scopedBtns, ...docBtns] : docBtns;
+    const seen = new Set();
+    for (const btn of allBtns) {
+      if (!btn || seen.has(btn)) continue;
+      seen.add(btn);
+      if (!isCloseButtonElementAlive(btn)) continue;
+      if (btn.closest?.('#ag-prism-pinned-tabs')) continue;
+      const aria = btn.getAttribute?.('aria-label') || '';
+      const title = btn.getAttribute?.('title') || '';
+      if (
+        doesCloseLabelMatchPattern(aria, labelPattern) ||
+        doesCloseLabelMatchPattern(title, labelPattern)
+      ) {
+        return btn;
+      }
+    }
+
+    // 2) Close control nested inside the matched tab or in its single-tab wrapper
+    const tab = findSidebarExtensionTab(labelPattern);
+    if (tab) {
+      if (typeof tab.querySelectorAll === 'function') {
+        const innerBtns = Array.from(tab.querySelectorAll('button, [role="button"]'));
+        for (const btn of innerBtns) {
+          if (btn !== tab && isLikelyTabCloseControl(btn)) return btn;
+        }
+      }
+      const wrapper = tab.parentElement;
+      if (wrapper && typeof wrapper.querySelectorAll === 'function') {
+        const tabsInWrapper = wrapper.querySelectorAll('.agy-aux-tab, [role="tab"]');
+        if (tabsInWrapper.length <= 1) {
+          const sibBtns = Array.from(wrapper.querySelectorAll('button, [role="button"]'));
+          for (const btn of sibBtns) {
+            if (btn !== tab && isLikelyTabCloseControl(btn)) return btn;
+          }
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function closeSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+  const closeBtn = findSidebarExtensionCloseButton(labelPattern);
+  if (closeBtn) {
+    triggerHostElementClick(closeBtn);
+    return true;
+  }
+  const tab = findSidebarExtensionTab(labelPattern);
+  if (!tab) return false;
+  try {
+    dispatchHostEvent(tab, 'pointerenter', { pointerType: 'mouse' });
+    dispatchHostEvent(tab, 'mouseenter', {});
+    dispatchHostEvent(tab, 'mouseover', {});
+  } catch {}
+  const hoveredClose = findSidebarExtensionCloseButton(labelPattern);
+  if (hoveredClose) {
+    triggerHostElementClick(hoveredClose);
+    return true;
+  }
+  scheduleSidebarOpenTimer(() => {
+    const delayedClose = findSidebarExtensionCloseButton(labelPattern);
+    if (delayedClose) {
+      triggerHostElementClick(delayedClose);
+    }
+  }, 35);
+  return true;
+}
+
 function ensureAuxPaneExpanded() {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
     return;
@@ -43931,7 +44636,7 @@ function mountWindowOverlay() {
     },
     [WINDOW_OVERLAY_METHODS.closeEfficiencyComparison]() {
       if (disposed) return false;
-      return true;
+      return closeSidebarExtensionTab(EFFICIENCY_SIDEBAR_LABEL_RE);
     },
     syncEfficiencyCompareItems(items) {
       if (disposed) return false;
@@ -44196,9 +44901,16 @@ async function bootstrapEfficiencySidebarApp(mountTarget = document.getElementBy
         immediate: false,
       }),
     onCommand: ({ items }) => {
+      const prevItems = uiStore.getState().efficiencyCompareItems || [];
       const applied = setEfficiencyCompareItems(items, { persist: true });
-      const ids = applied.map((it) => it.id);
-      void fetchConversationEfficiency({ conversationIds: ids, force: false });
+      if (
+        prevItems.length === 0 &&
+        applied.length > 0 &&
+        applied.every((it) => it.kind === 'project')
+      ) {
+        uiStore.setState({ efficiencyAlign: 'timeline' });
+      }
+      void fetchConversationEfficiency({ items: applied, force: false });
       return applied;
     },
   });

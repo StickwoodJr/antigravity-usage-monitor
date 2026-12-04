@@ -992,7 +992,8 @@ html[data-ag-cs-style]{
   }
   & .ag-eff-menu-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   & .ag-eff-menu-check{font-size:12px;font-weight:600;color:var(--success,#50A37B);flex-shrink:0;}
-  & [data-testid="conversation-row-sidebar"] .ag-eff-compare-dot{
+  & [data-testid="conversation-row-sidebar"] .ag-eff-compare-dot,
+  & [data-testid="project-header"] .ag-eff-compare-dot{
     width:7px;height:7px;border-radius:999px;flex-shrink:0;margin-left:4px;
     border:1.5px solid var(--ag-eff-dot-color,#10b981);background-color:var(--ag-eff-dot-color,#10b981);
     &[data-eff-state="off"]{background-color:transparent;}

@@ -1596,6 +1596,121 @@ function findSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
   return null;
 }
 
+function isCloseButtonElementAlive(el) {
+  if (!el || isInsideOwnOverlay(el) || el.hidden === true || el.isConnected === false) {
+    return false;
+  }
+  if (el.getAttribute?.('aria-hidden') === 'true') return false;
+  const st = el.style;
+  if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+  return true;
+}
+
+function doesCloseLabelMatchPattern(rawLabel, labelPattern) {
+  const norm = normalizeMenuLabel(rawLabel);
+  if (!norm || !/\bclose\b/i.test(norm)) return false;
+  const stripped = norm
+    .replace(/^\s*close\s+/i, '')
+    .replace(/\s+close\s*$/i, '')
+    .replace(/\s+tab\s*$/i, '')
+    .trim();
+  return Boolean(stripped && labelPattern.test(stripped));
+}
+
+function isLikelyTabCloseControl(el) {
+  if (!el || !isCloseButtonElementAlive(el)) return false;
+  if (el.getAttribute?.('role') === 'tab' || el.classList?.contains?.('agy-aux-tab')) {
+    return false;
+  }
+  const label = normalizeMenuLabel(
+    `${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('title') || ''} ${el.getAttribute?.('data-testid') || ''} ${el.textContent || ''}`
+  );
+  if (/\b(?:close|dismiss|remove)\b|[×✕✖]/i.test(label)) return true;
+  if (!label && el.querySelector?.('svg')) return true;
+  return false;
+}
+
+function findSidebarExtensionCloseButton(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+    return null;
+  }
+  try {
+    // 1) Direct Close <Tab Name> aria-label / title match (preferring aux-pane-split)
+    const auxSplit = document.querySelector?.('[data-testid="aux-pane-split"]');
+    const scopedBtns = auxSplit?.querySelectorAll
+      ? Array.from(auxSplit.querySelectorAll('button, [role="button"]'))
+      : [];
+    const docBtns = Array.from(document.querySelectorAll('button, [role="button"]'));
+    const allBtns = scopedBtns.length > 0 ? [...scopedBtns, ...docBtns] : docBtns;
+    const seen = new Set();
+    for (const btn of allBtns) {
+      if (!btn || seen.has(btn)) continue;
+      seen.add(btn);
+      if (!isCloseButtonElementAlive(btn)) continue;
+      if (btn.closest?.('#ag-prism-pinned-tabs')) continue;
+      const aria = btn.getAttribute?.('aria-label') || '';
+      const title = btn.getAttribute?.('title') || '';
+      if (
+        doesCloseLabelMatchPattern(aria, labelPattern) ||
+        doesCloseLabelMatchPattern(title, labelPattern)
+      ) {
+        return btn;
+      }
+    }
+
+    // 2) Close control nested inside the matched tab or in its single-tab wrapper
+    const tab = findSidebarExtensionTab(labelPattern);
+    if (tab) {
+      if (typeof tab.querySelectorAll === 'function') {
+        const innerBtns = Array.from(tab.querySelectorAll('button, [role="button"]'));
+        for (const btn of innerBtns) {
+          if (btn !== tab && isLikelyTabCloseControl(btn)) return btn;
+        }
+      }
+      const wrapper = tab.parentElement;
+      if (wrapper && typeof wrapper.querySelectorAll === 'function') {
+        const tabsInWrapper = wrapper.querySelectorAll('.agy-aux-tab, [role="tab"]');
+        if (tabsInWrapper.length <= 1) {
+          const sibBtns = Array.from(wrapper.querySelectorAll('button, [role="button"]'));
+          for (const btn of sibBtns) {
+            if (btn !== tab && isLikelyTabCloseControl(btn)) return btn;
+          }
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function closeSidebarExtensionTab(labelPattern = SIDEBAR_EXTENSION_LABEL_RE) {
+  const closeBtn = findSidebarExtensionCloseButton(labelPattern);
+  if (closeBtn) {
+    triggerHostElementClick(closeBtn);
+    return true;
+  }
+  const tab = findSidebarExtensionTab(labelPattern);
+  if (!tab) return false;
+  try {
+    dispatchHostEvent(tab, 'pointerenter', { pointerType: 'mouse' });
+    dispatchHostEvent(tab, 'mouseenter', {});
+    dispatchHostEvent(tab, 'mouseover', {});
+  } catch {}
+  const hoveredClose = findSidebarExtensionCloseButton(labelPattern);
+  if (hoveredClose) {
+    triggerHostElementClick(hoveredClose);
+    return true;
+  }
+  scheduleSidebarOpenTimer(() => {
+    const delayedClose = findSidebarExtensionCloseButton(labelPattern);
+    if (delayedClose) {
+      triggerHostElementClick(delayedClose);
+    }
+  }, 35);
+  return true;
+}
+
 function ensureAuxPaneExpanded() {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
     return;
@@ -4522,7 +4637,7 @@ export function mountWindowOverlay() {
     },
     [WINDOW_OVERLAY_METHODS.closeEfficiencyComparison]() {
       if (disposed) return false;
-      return true;
+      return closeSidebarExtensionTab(EFFICIENCY_SIDEBAR_LABEL_RE);
     },
     syncEfficiencyCompareItems(items) {
       if (disposed) return false;
