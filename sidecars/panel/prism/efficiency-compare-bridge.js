@@ -724,18 +724,152 @@
     } catch {}
     if (!title) title = String(row.textContent || '').trim().split('\n')[0].trim();
 
-    let workspaceName = '';
-    try {
-      const grp = row.closest && row.closest('div');
-      let p = grp;
-      for (let i = 0; i < 4 && p && !workspaceName; i += 1) {
-        const hdr = p.querySelector && p.querySelector('[data-testid="project-header"]');
-        if (hdr) workspaceName = extractProjectHeaderName(hdr);
-        p = p.parentElement;
-      }
-    } catch {}
+    const workspaceHdr = findProjectHeaderForRow(row);
+    const workspaceName = workspaceHdr ? extractProjectHeaderName(workspaceHdr) : '';
 
     return { id, title: title || ('Conversation ' + id.slice(0, 8)), workspaceName };
+  };
+
+  const getValidRect = (el) => {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    try {
+      const r = el.getBoundingClientRect();
+      if (!r) return null;
+      if (Number(r.height) > 0 || Number(r.width) > 0 || Number(r.top) > 0) return r;
+    } catch {}
+    return null;
+  };
+
+  const findPrecedingProjectHeaderInScope = (scope, row) => {
+    if (!scope || !row || typeof scope.querySelectorAll !== 'function') return null;
+    const hdrs = Array.from(scope.querySelectorAll('[data-testid="project-header"]')).filter(
+      (h) => h && !h.contains(row)
+    );
+    if (hdrs.length === 0) return null;
+    if (hdrs.length === 1) return hdrs[0];
+
+    // Prefer visual vertical ordering in real browsers (handles virtualized / flat lists accurately).
+    const rowRect = getValidRect(row);
+    if (rowRect) {
+      let bestHdr = null;
+      let bestTop = -Infinity;
+      let anyRect = false;
+      for (let i = 0; i < hdrs.length; i += 1) {
+        const hRect = getValidRect(hdrs[i]);
+        if (!hRect) continue;
+        anyRect = true;
+        if (hRect.top <= rowRect.top + 4 && hRect.top >= bestTop) {
+          bestTop = hRect.top;
+          bestHdr = hdrs[i];
+        }
+      }
+      if (bestHdr) return bestHdr;
+      if (anyRect) return null;
+    }
+
+    // Document-order fallback (works in JSDOM / mock DOMs without layout metrics).
+    const nodes = Array.from(
+      scope.querySelectorAll('[data-testid="project-header"], [data-testid="conversation-row-sidebar"]')
+    );
+    let lastHdr = null;
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (node === row) return lastHdr;
+      if (node.getAttribute && node.getAttribute('data-testid') === 'project-header') {
+        lastHdr = node;
+      }
+    }
+    if (typeof row.compareDocumentPosition === 'function') {
+      let preceding = null;
+      for (let i = 0; i < hdrs.length; i += 1) {
+        if ((hdrs[i].compareDocumentPosition(row) & 4) !== 0) {
+          preceding = hdrs[i];
+        }
+      }
+      if (preceding) return preceding;
+    }
+    return null;
+  };
+
+  const findProjectHeaderForRow = (row) => {
+    if (!row) return null;
+    const D = docOf();
+    try {
+      let p = row.parentElement;
+      for (let i = 0; i < 6 && p && p !== (D && D.body) && p !== (D && D.documentElement); i += 1) {
+        if (typeof p.querySelectorAll === 'function') {
+          const hdrs = p.querySelectorAll('[data-testid="project-header"]');
+          if (hdrs.length === 1) {
+            if (!hdrs[0].contains(row)) return hdrs[0];
+          } else if (hdrs.length > 1) {
+            return findPrecedingProjectHeaderInScope(p, row);
+          }
+        }
+        p = p.parentElement;
+      }
+      const sidebar = (D && D.querySelector && D.querySelector('[data-testid="sidebar-split"]')) || D;
+      return findPrecedingProjectHeaderInScope(sidebar, row);
+    } catch {}
+    return null;
+  };
+
+  const findConversationRowNearTarget = (rawTarget) => {
+    const targetEl = rawTarget && rawTarget.nodeType !== 1 ? rawTarget.parentElement : rawTarget;
+    if (!targetEl || targetEl.nodeType !== 1) return null;
+    const direct = targetEl.closest && targetEl.closest('[data-testid="conversation-row-sidebar"]');
+    if (direct) return direct;
+    const D = docOf();
+    let p = targetEl.parentElement;
+    for (let i = 0; i < 3 && p && p !== (D && D.body) && p !== (D && D.documentElement); i += 1) {
+      if (typeof p.querySelectorAll === 'function') {
+        if (p.querySelectorAll('[data-testid="project-header"]').length > 0) break;
+        const rows = p.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+        if (rows.length > 1) break;
+        if (rows.length === 1) return rows[0];
+      }
+      p = p.parentElement;
+    }
+    return null;
+  };
+
+  const findProjectHeaderNearTarget = (rawTarget) => {
+    const targetEl = rawTarget && rawTarget.nodeType !== 1 ? rawTarget.parentElement : rawTarget;
+    if (!targetEl || targetEl.nodeType !== 1) return null;
+    if (targetEl.closest && targetEl.closest('[data-testid="conversation-row-sidebar"]')) return null;
+    const direct = targetEl.closest && targetEl.closest('[data-testid="project-header"]');
+    if (direct) return direct;
+    const D = docOf();
+    let p = targetEl.parentElement;
+    for (let i = 0; i < 4 && p && p !== (D && D.body) && p !== (D && D.documentElement); i += 1) {
+      if (p.getAttribute && p.getAttribute('data-testid') === 'sidebar-split') break;
+      if (typeof p.querySelectorAll === 'function') {
+        const hdrs = p.querySelectorAll('[data-testid="project-header"]');
+        if (hdrs.length > 1) break;
+        if (hdrs.length === 1) {
+          const hdr = hdrs[0];
+          const convs = p.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+          if (convs.length === 0) return hdr;
+          // If the wrapper also holds conversation rows, only match if target is adjacent to
+          // or horizontally aligned with the project header (e.g. a sibling "..." menu button).
+          const prevSib = hdr.previousElementSibling;
+          const nextSib = hdr.nextElementSibling;
+          if (
+            (prevSib && (prevSib === targetEl || (prevSib.contains && prevSib.contains(targetEl)))) ||
+            (nextSib && (nextSib === targetEl || (nextSib.contains && nextSib.contains(targetEl))))
+          ) {
+            return hdr;
+          }
+          const tRect = getValidRect(targetEl);
+          const hRect = getValidRect(hdr);
+          if (tRect && hRect && Math.abs(tRect.top - hRect.top) <= 28) {
+            return hdr;
+          }
+          break;
+        }
+      }
+      p = p.parentElement;
+    }
+    return null;
   };
 
   const extractProjectHeaderName = (hdr) => {
@@ -1030,20 +1164,43 @@
     } catch {}
   };
 
+  const findOpenMenuTrigger = (menuEl) => {
+    const D = docOf();
+    if (!D || typeof D.querySelector !== 'function') return null;
+    try {
+      const menuId = menuEl && menuEl.getAttribute && menuEl.getAttribute('id');
+      if (menuId) {
+        const escaped = menuId.replace(/["\\]/g, '\\$&');
+        const ctrl = D.querySelector(`[aria-controls="${escaped}"]`);
+        if (ctrl) return ctrl;
+      }
+      const trigger =
+        D.querySelector('[aria-haspopup="menu"][aria-expanded="true"]') ||
+        D.querySelector('[aria-haspopup="menu"][data-state="open"]');
+      if (trigger) return trigger;
+    } catch {}
+    return null;
+  };
+
   const resolveMenuTargetMeta = (menuEl) => {
-    if (lastRowCtx && Date.now() - lastRowCtx.ts < 1200) {
+    if (lastRowCtx && Date.now() - lastRowCtx.ts < 3000) {
       return lastRowCtx;
     }
     const D = docOf();
     if (!D || typeof D.querySelector !== 'function') return null;
+    const trigger = findOpenMenuTrigger(menuEl);
+    const triggerRow = trigger ? findConversationRowNearTarget(trigger) : null;
+    const activeRow = !triggerRow && D.activeElement ? findConversationRowNearTarget(D.activeElement) : null;
     const expandedRow =
-      D.querySelector('[data-testid="conversation-row-sidebar"][aria-expanded="true"]') ||
+      triggerRow ||
+      activeRow ||
+      D.querySelector('[data-testid="conversation-row-sidebar"][aria-haspopup="menu"][aria-expanded="true"]') ||
       D.querySelector('[data-testid="conversation-row-sidebar"][data-state="open"]') ||
       D.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
     const meta = expandedRow ? extractRowMeta(expandedRow) : null;
     if (meta) return { ...meta, ts: Date.now() };
     if (
-      !(lastProjectCtx && Date.now() - lastProjectCtx.ts < 1200) &&
+      !(lastProjectCtx && Date.now() - lastProjectCtx.ts < 3000) &&
       menuEl &&
       CONV_MENU_TEXT_RE.test(String(menuEl.textContent || ''))
     ) {
@@ -1053,17 +1210,24 @@
     return null;
   };
 
-  const resolveProjectMenuTargetMeta = () => {
-    if (lastProjectCtx && Date.now() - lastProjectCtx.ts < 1200) {
+  const resolveProjectMenuTargetMeta = (menuEl) => {
+    if (lastProjectCtx && Date.now() - lastProjectCtx.ts < 3000) {
       return lastProjectCtx;
     }
     const D = docOf();
     if (!D || typeof D.querySelector !== 'function') return null;
-    const expandedHdr =
-      D.querySelector('[data-testid="project-header"][aria-expanded="true"]') ||
-      D.querySelector('[data-testid="project-header"][data-state="open"]') ||
-      D.querySelector('[data-testid="project-header"][data-selected="true"]');
-    const meta = expandedHdr ? extractProjectHeaderMeta(expandedHdr) : null;
+    // Never match plain [data-testid="project-header"][aria-expanded="true"], because every
+    // expanded project folder in the sidebar carries aria-expanded="true" and would always
+    // resolve to the very first project at the top of the list.
+    const trigger = findOpenMenuTrigger(menuEl);
+    const triggerHdr = trigger ? findProjectHeaderNearTarget(trigger) : null;
+    const activeHdr = !triggerHdr && D.activeElement ? findProjectHeaderNearTarget(D.activeElement) : null;
+    const openHdr =
+      triggerHdr ||
+      activeHdr ||
+      D.querySelector('[data-testid="project-header"][aria-haspopup="menu"][aria-expanded="true"]') ||
+      D.querySelector('[data-testid="project-header"][aria-haspopup="menu"][data-state="open"]');
+    const meta = openHdr ? extractProjectHeaderMeta(openHdr) : null;
     return meta ? { ...meta, ts: Date.now() } : null;
   };
 
@@ -1115,8 +1279,8 @@
     if (menuEl.matches && menuEl.matches('[data-testid="context-menu-submenu-popup"]')) return;
 
     const menuText = String(menuEl.textContent || '');
-    const isFreshRowCtx = Boolean(lastRowCtx && Date.now() - lastRowCtx.ts < 1200);
-    const isFreshProjCtx = Boolean(lastProjectCtx && Date.now() - lastProjectCtx.ts < 1200);
+    const isFreshRowCtx = Boolean(lastRowCtx && Date.now() - lastRowCtx.ts < 3000);
+    const isFreshProjCtx = Boolean(lastProjectCtx && Date.now() - lastProjectCtx.ts < 3000);
 
     const targetMeta =
       !isFreshProjCtx && (isFreshRowCtx || CONV_MENU_TEXT_RE.test(menuText))
@@ -1124,7 +1288,7 @@
         : null;
     const projectMeta =
       !targetMeta && (isFreshProjCtx || PROJECT_MENU_TEXT_RE.test(menuText))
-        ? resolveProjectMenuTargetMeta()
+        ? resolveProjectMenuTargetMeta(menuEl)
         : null;
 
     if ((!targetMeta || !targetMeta.id) && (!projectMeta || !projectMeta.projectKey)) return;
@@ -1254,7 +1418,7 @@
     if (!enabled || destroyed || !ev || !ev.target) return;
     const t = ev.target;
     if (t.closest && t.closest('.ag-eff-menu-item, .ag-pt-tab, #ag-usage-monitor-portal')) return;
-    const row = t.closest && t.closest('[data-testid="conversation-row-sidebar"]');
+    const row = findConversationRowNearTarget(t);
     if (row) {
       const meta = extractRowMeta(row);
       if (meta) {
@@ -1263,7 +1427,7 @@
       }
       return;
     }
-    const projHdr = t.closest && t.closest('[data-testid="project-header"]');
+    const projHdr = findProjectHeaderNearTarget(t);
     if (projHdr) {
       const pMeta = extractProjectHeaderMeta(projHdr);
       if (pMeta) {
@@ -1351,20 +1515,35 @@
       W.addEventListener('message', onWindowMessage);
     }
     if (!menuObserver && typeof G.MutationObserver === 'function' && D.body) {
+      let cachedConvView = null;
       menuObserver = new G.MutationObserver((muts) => {
         if (!enabled || destroyed) return;
         let sawSidebarMut = false;
+        if (!cachedConvView || cachedConvView.isConnected === false) {
+          cachedConvView = D.querySelector ? D.querySelector('[data-testid="conversation-view"]') : null;
+        }
+        const convView = cachedConvView;
         for (let i = 0; i < muts.length; i += 1) {
           const mut = muts[i];
+          const target = mut.target;
+          if (target && target.nodeType === 1) {
+            if (target.getAttribute && target.getAttribute('data-ag-owned') === '1') continue;
+            if (convView && (target === convView || (convView.contains && convView.contains(target)))) continue;
+          }
           if (mut.addedNodes) {
             for (let j = 0; j < mut.addedNodes.length; j += 1) {
               const n = mut.addedNodes[j];
               if (!n || n.nodeType !== 1) continue;
               if (n.getAttribute && n.getAttribute('data-ag-owned') === '1') continue;
+              if (n.getAttribute && n.getAttribute('data-testid') === 'conversation-view') {
+                cachedConvView = n;
+                continue;
+              }
               scanMenusInNode(n);
               if (
-                (n.matches && n.matches('[data-testid="conversation-row-sidebar"], [data-testid="project-header"]')) ||
-                (n.querySelector && n.querySelector('[data-testid="conversation-row-sidebar"], [data-testid="project-header"]'))
+                !sawSidebarMut &&
+                ((n.matches && n.matches('[data-testid="conversation-row-sidebar"], [data-testid="project-header"]')) ||
+                  (n.querySelector && n.querySelector('[data-testid="conversation-row-sidebar"], [data-testid="project-header"]')))
               ) {
                 sawSidebarMut = true;
               }

@@ -1806,4 +1806,210 @@ test('ConversationEfficiencyView & MultiEfficiencyChart: project series badge, o
   assert.ok(axisLabelsTurn.includes('12/01') && axisLabelsTurn.includes('12/04'));
 });
 
+test('efficiency-compare-bridge: multi-project flat sidebar resolves the clicked project (not the first expanded project)', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const vm = await import('node:vm');
+  const { fileURLToPath } = await import('node:url');
+  const { createMockDom } = await import('./mock-dom.mjs');
+
+  const effBridgePath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../prism/efficiency-compare-bridge.js'
+  );
+  const { document, body } = createMockDom({
+    onCreateElement(el) {
+      el.dataset = {};
+      el.click = function click() {
+        this.dispatchEvent({ type: 'click', target: this });
+      };
+    },
+  });
+
+  // Flat multi-project sidebar container where the FIRST project is expanded (aria-expanded="true")
+  // and each project's "..." menu button is a SIBLING of [data-testid="project-header"].
+  const sidebarSplit = document.createElement('div');
+  sidebarSplit.setAttribute('data-testid', 'sidebar-split');
+  const flatList = document.createElement('div');
+
+  const firstHeaderRow = document.createElement('div');
+  const firstHdr = document.createElement('button');
+  firstHdr.setAttribute('data-testid', 'project-header');
+  firstHdr.setAttribute('aria-expanded', 'true');
+  firstHdr.textContent = 'Onell Laptop Recommendation';
+  const firstMenuBtn = document.createElement('button');
+  firstMenuBtn.setAttribute('aria-haspopup', 'menu');
+  firstHeaderRow.appendChild(firstHdr);
+  firstHeaderRow.appendChild(firstMenuBtn);
+
+  const firstConv = document.createElement('div');
+  firstConv.setAttribute('data-testid', 'conversation-row-sidebar');
+  firstConv.setAttribute('href', '/c/44444444-4444-4444-8444-444444444444');
+  firstConv.textContent = 'Data Science Laptop Search';
+
+  const secondHeaderRow = document.createElement('div');
+  const secondHdr = document.createElement('button');
+  secondHdr.setAttribute('data-testid', 'project-header');
+  secondHdr.setAttribute('aria-expanded', 'true');
+  secondHdr.textContent = 'Usage Monitor';
+  const secondMenuBtn = document.createElement('button');
+  secondMenuBtn.setAttribute('aria-haspopup', 'menu');
+  const secondMenuIcon = document.createElement('span');
+  secondMenuBtn.appendChild(secondMenuIcon);
+  secondHeaderRow.appendChild(secondHdr);
+  secondHeaderRow.appendChild(secondMenuBtn);
+
+  const secondConv = document.createElement('div');
+  secondConv.setAttribute('data-testid', 'conversation-row-sidebar');
+  secondConv.setAttribute('href', '/c/55555555-5555-4555-8555-555555555555');
+  const secondConvTitle = document.createElement('span');
+  secondConvTitle.className = 'truncate';
+  secondConvTitle.textContent = 'Improve Pinned Conversations';
+  secondConv.appendChild(secondConvTitle);
+
+  flatList.appendChild(firstHeaderRow);
+  flatList.appendChild(firstConv);
+  flatList.appendChild(secondHeaderRow);
+  flatList.appendChild(secondConv);
+  sidebarSplit.appendChild(flatList);
+  body.appendChild(sidebarSplit);
+
+  const store = new Map();
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  const winListeners = new Map();
+  const mutObservers = [];
+  const locationObj = {
+    host: '127.0.0.1:45929',
+    pathname: '/c/55555555-5555-4555-8555-555555555555',
+    search: '',
+    href: 'https://127.0.0.1:45929/c/55555555-5555-4555-8555-555555555555',
+  };
+  class MockCustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  }
+  class TrackedObserver {
+    constructor(cb) {
+      this.cb = cb;
+      mutObservers.push(this);
+    }
+    observe() {}
+    disconnect() {}
+    emitAdded(node) {
+      this.cb([{ addedNodes: [node] }]);
+    }
+  }
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    __AGUsageMonitorOverlay: {
+      openEfficiencyComparison() { return true; },
+      closeEfficiencyComparison() { return true; },
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
+    dispatchEvent(ev) {
+      for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+    },
+  };
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    CustomEvent: MockCustomEvent,
+    MutationObserver: TrackedObserver,
+    setTimeout: (fn, delay = 0) => {
+      if (delay <= 80) {
+        fn();
+        return 0;
+      }
+      return 1;
+    },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(effBridgePath, 'utf8'), sandbox, {
+    filename: 'efficiency-compare-bridge.js',
+  });
+  const effApi = sandbox.__agPrismEfficiencyCompare;
+
+  const spawnPopup = (items) => {
+    const popup = document.createElement('div');
+    popup.setAttribute('data-testid', 'context-menu-popup');
+    popup.setAttribute('role', 'menu');
+    for (const txt of items) {
+      const it = document.createElement('div');
+      it.setAttribute('role', 'menuitem');
+      it.textContent = txt;
+      popup.appendChild(it);
+    }
+    body.appendChild(popup);
+    for (const obs of mutObservers) obs.emitAdded(popup);
+    return popup;
+  };
+
+  try {
+    effApi.sync();
+
+    // 1. Clicking sibling "..." icon next to Usage Monitor project header resolves Usage Monitor (NOT Onell)
+    windowObj.dispatchEvent({ type: 'pointerdown', button: 0, target: secondMenuIcon });
+    const pMenu = spawnPopup(['Pin Entire Project', 'Close Project']);
+    const pBtn = pMenu.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(pBtn, 'Sibling project menu trigger must inject Project efficiency');
+    assert.equal(pBtn.getAttribute('data-ag-eff-project'), 'usage monitor');
+    pBtn.click();
+    pMenu.remove();
+    assert.equal(effApi.getItems().length, 1);
+    assert.equal(effApi.getItems()[0].id, 'project:usage monitor');
+    assert.equal(firstHdr.querySelector('.ag-eff-compare-dot'), null, 'First project must NOT get dot');
+    assert.ok(secondHdr.querySelector('.ag-eff-compare-dot'), 'Clicked project must get dot');
+
+    // Clear item before next check
+    effApi.removeProject('usage monitor');
+    assert.equal(effApi.getItems().length, 0);
+
+    // 2. Even without a fresh pointerdown (e.g. keyboard open), open trigger aria-expanded="true" on
+    //    Usage Monitor's sibling button resolves Usage Monitor instead of Onell's expanded folder header
+    secondMenuBtn.setAttribute('aria-expanded', 'true');
+    const pMenuKb = spawnPopup(['Pin Entire Project', 'Close Project']);
+    const pBtnKb = pMenuKb.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(pBtnKb);
+    assert.equal(pBtnKb.getAttribute('data-ag-eff-project'), 'usage monitor');
+    pMenuKb.remove();
+    secondMenuBtn.removeAttribute('aria-expanded');
+
+    // 3. Clicking a conversation under Usage Monitor in a flat multi-project list resolves Usage Monitor
+    windowObj.dispatchEvent({ type: 'pointerdown', button: 0, target: secondConvTitle });
+    const cMenu = spawnPopup(['Rename', 'Archive']);
+    const cProjBtn = cMenu.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(cProjBtn, 'Conversation under second project must include Project efficiency');
+    assert.equal(cProjBtn.getAttribute('data-ag-eff-project'), 'usage monitor');
+    cMenu.remove();
+  } finally {
+    effApi.destroy();
+  }
+});
+
 

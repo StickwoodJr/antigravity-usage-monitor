@@ -37206,7 +37206,10 @@ function createBreakdownCard() {
     update(item, seriesObj, lens) {
       const isProject = isEfficiencyProjectItem(item) || seriesObj?.kind === 'project';
       const s = seriesObj?.summary || {};
-      const title = seriesObj?.title || item.title || item.id;
+      const title =
+        seriesObj?.found === false && item.title
+          ? item.title
+          : seriesObj?.title || item.title || item.id;
       const rawWs = seriesObj?.workspaceName || item.workspaceName || '';
       const ws = isProject ? '' : rawWs;
       patchStyleVar(cardEl, '--series-color', item.color || '#10b981');
