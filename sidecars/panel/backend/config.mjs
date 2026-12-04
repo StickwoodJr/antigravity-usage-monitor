@@ -8,13 +8,17 @@
  * 4. 跨子系统共享的内存态缓存容器（采用对象属性就地更新设计，兼容 ES Module 与 VM 沙箱）。
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeJsonAtomicSync } from './fs-atomic.mjs';
 import { isPlainObject } from './http-helpers.mjs';
-import { writeTrajectoryCacheFile } from './trajectory-cache-file.mjs';
+import {
+  writeJsonAtomicAsync,
+  writeTrajectoryCacheFile,
+  writeTrajectoryCacheFileAsync,
+} from './trajectory-cache-file.mjs';
 import {
   CACHE_RUNNING_SAVE_INTERVAL_MS,
   createTrajectoryCacheStore,
@@ -167,6 +171,7 @@ export const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
 export const CACHE_FILE = join(DATA_DIR, 'trajectory_usage_cache.json');
 export const REMOTE_CATALOG_CACHE_FILE = join(DATA_DIR, 'remote_pricing_cache.json');
 export const CLI_STATUS_SNAPSHOT_FILE = join(DATA_DIR, 'cli-status-snapshot.json');
+export const TELEMETRY_STARTUP_SNAPSHOT_FILE = join(DATA_DIR, 'telemetry-startup-snapshot.json');
 export const QUOTA_RESERVATION_STATE_FILE = join(DATA_DIR, 'quota_reservation_state.json');
 export const QUOTA_EFFICIENCY_LEDGER_FILE = join(DATA_DIR, 'quota-efficiency-ledger.json');
 
@@ -334,6 +339,17 @@ export function saveJson(filePath, data) {
 }
 
 /**
+ * Non-blocking async JSON writer for background snapshots (`cli-status-snapshot.json`,
+ * `telemetry-startup-snapshot.json`), falling back cleanly in test sandboxes.
+ */
+export function saveJsonAsync(filePath, data, opts = {}) {
+  if (typeof writeJsonAtomicAsync === 'function') {
+    return writeJsonAtomicAsync(filePath, data, opts).catch(() => false);
+  }
+  return Promise.resolve(saveJson(filePath, data));
+}
+
+/**
  * 读取用户设置并通过统一 Schema 归一化合并默认值，自动迁移旧版字段。
  */
 export function loadSettings() {
@@ -419,6 +435,10 @@ const localTrajectoryCacheStore = createTrajectoryCacheStore({
   cacheFilePath: CACHE_FILE,
   loadJsonFn: loadJson,
   writeCacheFn: (targetPath, dataObj) => saveJson(targetPath, dataObj),
+  writeCacheAsyncFn:
+    typeof writeTrajectoryCacheFileAsync === 'function'
+      ? (targetPath, dataObj) => writeTrajectoryCacheFileAsync(targetPath, dataObj)
+      : null,
   shouldBypassThrottleFn: (allowThrottleInTest) =>
     lsRuntimeEndpoint.addr === 'test.invalid' && !allowThrottleInTest,
   registerExitHook: true,
@@ -518,6 +538,13 @@ export const pluginUpdateState = {
  */
 export function clearRuntimeCaches() {
   if (!localTrajectoryCacheStore.clearCache()) return false;
+  try {
+    if (existsSync(TELEMETRY_STARTUP_SNAPSHOT_FILE)) {
+      unlinkSync(TELEMETRY_STARTUP_SNAPSHOT_FILE);
+    }
+  } catch {
+    // Ignore optional startup snapshot cleanup error
+  }
   externalDeepStatsMemo.sig = '';
   externalDeepStatsMemo.convos.clear();
   localSummaryMemo.sig = '';

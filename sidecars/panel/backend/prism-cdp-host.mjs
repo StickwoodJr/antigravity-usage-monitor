@@ -53,6 +53,7 @@ function persistNormalizedSettings(rawSettings) {
 
 const FALLBACK_DEVTOOLS_PORT = 9222;
 const CDP_HTTP_TIMEOUT_MS = 1200;
+const CDP_PORT_PROBE_TIMEOUT_MS = 350;
 
 /**
  * Pure top-level main-frame verification helper for `Runtime.bindingCalled` events.
@@ -428,41 +429,125 @@ export function createPrismCdpHost(options = {}) {
     await evaluateOnSession(session, expr);
   }
 
-  async function syncLazyChannelsOnSession(session, runtimeCfg) {
+  async function syncLazyChannelsOnSession(session, runtimeCfg, { forceRemove = false } = {}) {
     if (!session || session.closed) return;
+    if (!session.mountedLazyChannels) session.mountedLazyChannels = new Set();
+    const tasks = [];
+
     if ((runtimeCfg.homeLayout || 'studio') === 'studio') {
-      const expr = buildPrismHomeStudioExpression(runtimeCfg);
-      if (expr) await evaluateOnSession(session, expr);
-    } else {
-      await evaluateOnSession(session, HOME_STUDIO_REMOVE_EXPRESSION);
+      tasks.push(
+        (async () => {
+          const expr = buildPrismHomeStudioExpression(runtimeCfg);
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('homeStudio');
+          }
+        })()
+      );
+    } else if (forceRemove || session.mountedLazyChannels.has('homeStudio')) {
+      tasks.push(
+        evaluateOnSession(session, HOME_STUDIO_REMOVE_EXPRESSION).then(() => {
+          session.mountedLazyChannels.delete('homeStudio');
+        })
+      );
     }
 
     if (runtimeCfg.mascot && runtimeCfg.mascot !== 'off') {
-      const expr = buildPrismMascotExpression(runtimeCfg);
-      if (expr) await evaluateOnSession(session, expr);
-    } else {
-      await evaluateOnSession(session, MASCOT_REMOVE_EXPRESSION);
+      tasks.push(
+        (async () => {
+          const expr = buildPrismMascotExpression(runtimeCfg);
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('mascot');
+          }
+        })()
+      );
+    } else if (forceRemove || session.mountedLazyChannels.has('mascot')) {
+      tasks.push(
+        evaluateOnSession(session, MASCOT_REMOVE_EXPRESSION).then(() => {
+          session.mountedLazyChannels.delete('mascot');
+        })
+      );
     }
 
     if (runtimeCfg.omniModule !== 'off') {
-      const meta = await ensureOmniServer(true);
-      const expr = buildPrismOmniExpression(runtimeCfg, meta);
-      if (expr) await evaluateOnSession(session, expr);
-    } else {
-      await evaluateOnSession(session, OMNI_REMOVE_EXPRESSION);
+      tasks.push(
+        (async () => {
+          const meta = await ensureOmniServer(true);
+          const expr = buildPrismOmniExpression(runtimeCfg, meta);
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('omni');
+          }
+        })()
+      );
+    } else if (forceRemove || session.mountedLazyChannels.has('omni')) {
+      tasks.push(
+        evaluateOnSession(session, OMNI_REMOVE_EXPRESSION).then(() => {
+          session.mountedLazyChannels.delete('omni');
+        })
+      );
     }
 
     if (runtimeCfg.wallpaperEnabled) {
-      const wpSnap = await getWallpaperSnapshot(true);
-      const expr = buildPrismWallpaperExpression(runtimeCfg, wpSnap);
-      if (expr) await evaluateOnSession(session, expr);
+      tasks.push(
+        (async () => {
+          const wpSnap = await getWallpaperSnapshot(true);
+          const expr = buildPrismWallpaperExpression(runtimeCfg, wpSnap);
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('wallpaper');
+          }
+        })()
+      );
     } else if (session.settingsRequested) {
-      const wpSnap = await getWallpaperSnapshot(false);
-      const expr = buildPrismWallpaperExpression(runtimeCfg, wpSnap, { forceForSettings: true });
-      if (expr) await evaluateOnSession(session, expr);
-    } else {
-      await evaluateOnSession(session, WALLPAPER_REMOVE_EXPRESSION);
+      tasks.push(
+        (async () => {
+          const wpSnap = await getWallpaperSnapshot(false);
+          const expr = buildPrismWallpaperExpression(runtimeCfg, wpSnap, { forceForSettings: true });
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('wallpaper');
+          }
+        })()
+      );
+    } else if (forceRemove || session.mountedLazyChannels.has('wallpaper')) {
+      tasks.push(
+        evaluateOnSession(session, WALLPAPER_REMOVE_EXPRESSION).then(() => {
+          session.mountedLazyChannels.delete('wallpaper');
+        })
+      );
     }
+
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }
+
+  function registerNewDocumentScriptAsync(session, ch1) {
+    if (stopped || !session || session.closed || !ch1?.expression) return;
+    if (session.newDocCodeHash === ch1.codeHash) return;
+    const prevId = session.newDocScriptId;
+    session.newDocCodeHash = ch1.codeHash || null;
+    void (async () => {
+      try {
+        if (prevId) {
+          await session.socket
+            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prevId })
+            .catch(() => {});
+          if (session.newDocScriptId === prevId) session.newDocScriptId = null;
+        }
+        if (stopped || session.closed) return;
+        const res = await session.socket.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: ch1.expression,
+        });
+        session.newDocScriptId = res?.identifier || null;
+      } catch {
+        if (session.newDocCodeHash === ch1.codeHash) {
+          session.newDocCodeHash = null;
+        }
+      }
+    })();
   }
 
   function injectAllChannelsIntoSession(session) {
@@ -474,25 +559,9 @@ export function createPrismCdpHost(options = {}) {
         if (stopped || session.closed) return;
         const runtimeCfg = getRuntimeConfig();
         const ch1 = buildPrismChannel1Expression(runtimeCfg);
-        try {
-          if (ch1.expression && session.newDocCodeHash !== ch1.codeHash) {
-            if (session.newDocScriptId) {
-              await session.socket
-                .send('Page.removeScriptToEvaluateOnNewDocument', {
-                  identifier: session.newDocScriptId,
-                })
-                .catch(() => {});
-              session.newDocScriptId = null;
-            }
-            const res = await session.socket.send('Page.addScriptToEvaluateOnNewDocument', {
-              source: ch1.expression,
-            });
-            session.newDocScriptId = res?.identifier || null;
-            session.newDocCodeHash = ch1.codeHash || null;
-          }
-        } catch {}
         await evaluateOnSession(session, ch1.expression);
-        await syncLazyChannelsOnSession(session, runtimeCfg);
+        registerNewDocumentScriptAsync(session, ch1);
+        await syncLazyChannelsOnSession(session, runtimeCfg, { forceRemove: false });
       });
     session.injectChain = next;
     return next;
@@ -695,16 +764,17 @@ export function createPrismCdpHost(options = {}) {
         sock.close();
         return;
       }
-      await sock.send('Page.enable');
-      try {
-        const tree = await sock.send('Page.getFrameTree');
-        if (tree?.frameTree?.frame?.id) {
-          session.mainFrameId = String(tree.frameTree.frame.id);
-        }
-      } catch {}
-      await sock.send('Runtime.enable');
-      for (const bName of ['__agPrismSetting', '__agPrismHomeCall', '__agPrismOmniCall', '__agPrismWallpaperCall']) {
-        await sock.send('Runtime.addBinding', { name: bName }).catch(() => {});
+      const [, treeRes] = await Promise.all([
+        sock.send('Page.enable'),
+        sock.send('Page.getFrameTree').catch(() => null),
+        sock.send('Runtime.enable'),
+        sock.send('Runtime.addBinding', { name: '__agPrismSetting' }).catch(() => {}),
+        sock.send('Runtime.addBinding', { name: '__agPrismHomeCall' }).catch(() => {}),
+        sock.send('Runtime.addBinding', { name: '__agPrismOmniCall' }).catch(() => {}),
+        sock.send('Runtime.addBinding', { name: '__agPrismWallpaperCall' }).catch(() => {}),
+      ]);
+      if (treeRes?.frameTree?.frame?.id) {
+        session.mainFrameId = String(treeRes.frameTree.frame.id);
       }
       await injectAllChannelsIntoSession(session);
     } catch {
@@ -725,11 +795,14 @@ export function createPrismCdpHost(options = {}) {
         broadcastQueued = false;
         const runtimeCfg = getRuntimeConfig(nextSettings);
         const refreshExpr = buildRefreshConfigExpression(runtimeCfg);
-        for (const session of [...pageSessions.values()]) {
-          if (session.closed) continue;
-          await evaluateOnSession(session, refreshExpr);
-          await syncLazyChannelsOnSession(session, runtimeCfg);
-        }
+        await Promise.allSettled(
+          [...pageSessions.values()]
+            .filter((session) => !session.closed)
+            .map(async (session) => {
+              await evaluateOnSession(session, refreshExpr);
+              await syncLazyChannelsOnSession(session, runtimeCfg, { forceRemove: true });
+            })
+        );
         if (runtimeCfg.omniModule === 'off' && omniServer) {
           const srv = omniServer;
           omniServer = null;
@@ -754,15 +827,28 @@ export function createPrismCdpHost(options = {}) {
     const perfT0 = performance.now();
     try {
     const ports = findReadOnlyDevToolsPorts();
-    for (const port of ports) {
-      if (stopped) return;
-      const list = await fetchLocalJson(`http://127.0.0.1:${port}/json/list`);
-      if (!Array.isArray(list) || list.length === 0) continue;
+    if (ports.length === 0) return;
+    const probeResults = await Promise.all(
+      ports.map(async (port) => {
+        const list = await fetchLocalJson(
+          `http://127.0.0.1:${port}/json/list`,
+          CDP_PORT_PROBE_TIMEOUT_MS
+        );
+        return { port, list };
+      })
+    );
+    const matched = probeResults.find((r) => Array.isArray(r.list) && r.list.length > 0);
+    if (!matched || stopped) return;
 
-      if (!browserSocket || browserSocket.closed || browserPort !== port) {
-        const ver = await fetchLocalJson(`http://127.0.0.1:${port}/json/version`);
-        const bWs = ver?.webSocketDebuggerUrl;
-        if (bWs) {
+    const { port, list } = matched;
+    const tasks = [];
+
+    if (!browserSocket || browserSocket.closed || browserPort !== port) {
+      tasks.push(
+        (async () => {
+          const ver = await fetchLocalJson(`http://127.0.0.1:${port}/json/version`, CDP_PORT_PROBE_TIMEOUT_MS);
+          const bWs = ver?.webSocketDebuggerUrl;
+          if (!bWs || stopped) return;
           browserSocket?.close?.();
           const sock = new MinimalCdpSocket(bWs, {
             onEvent(method, params) {
@@ -801,15 +887,17 @@ export function createPrismCdpHost(options = {}) {
           } catch {
             sock.close();
           }
-        }
-      }
+        })()
+      );
+    }
 
-      for (const t of list) {
-        if (isHostTargetCandidate(t)) {
-          await attachPageTarget(t);
-        }
+    for (const t of list) {
+      if (isHostTargetCandidate(t)) {
+        tasks.push(attachPageTarget(t));
       }
-      break;
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
     }
     } finally {
       recordBackendPerfSpan('prismCdp.scanTargets', performance.now() - perfT0);

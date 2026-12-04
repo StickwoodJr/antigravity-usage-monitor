@@ -1084,7 +1084,7 @@
   }
 
   const invRim = () => { prismRimCtl.invalidateMetrics?.(); prismRimCtl.markDirty(); };
-  function applyRootAttrs(forceAbsorbed = false) {
+  function applyRootAttrs(forceAbsorbed = false, bootFrame0 = false) {
     const html = D.documentElement;
     if (!html) return;
     const palette = getEffectivePalette();
@@ -1122,11 +1122,22 @@
       else if (ha(html, 'data-ag-cs-cjk')) ra(html, 'data-ag-cs-cjk');
 
       syncMotionOffStyle(motionLv === 'off');
-      syncAbsorbedModules(forceAbsorbed);
+      if (!bootFrame0) syncAbsorbedModules(forceAbsorbed);
       const tv = 'data-ag-prism-thought-view';
       if (getThoughtTranslateMode() === 'off') { if (ha(html, tv)) ra(html, tv); }
       else setAttrIfChanged(html, tv, getThoughtView());
       syncCaretListeners(cfg.smoothCaret !== false);
+
+      const themeKey = `${palette}|${lightPreset}|${dark ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
+      const metricsKey = `${lang}|${getCodeFont()}|${isCodeLigaturesEnabled() ? 1 : 0}|${getCornerStyle()}|${cfg.composerRestyle === false ? 0 : 1}`;
+      if (bootFrame0) {
+        lastAppliedTelemetry = telemetryMod;
+        lastAppliedMotion = motionLv;
+        lastAppliedLang = lang;
+        lastThemeKey = themeKey;
+        lastMetricsKey = metricsKey;
+        return;
+      }
 
       if (telemetryMod !== lastAppliedTelemetry) {
         const prevTel = lastAppliedTelemetry;
@@ -1150,13 +1161,11 @@
         lastAppliedLang = lang;
         if (prevLang) refreshOpenUiForLanguage();
       }
-      const themeKey = `${palette}|${lightPreset}|${dark ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
       if (themeKey !== lastThemeKey) {
         lastThemeKey = themeKey;
         refreshOptics();
         try { hostEnhancerCtl.onThemeChange?.(); } catch {}
       }
-      const metricsKey = `${lang}|${getCodeFont()}|${isCodeLigaturesEnabled() ? 1 : 0}|${getCornerStyle()}|${cfg.composerRestyle === false ? 0 : 1}`;
       if (metricsKey !== lastMetricsKey) {
         const hadPrev = lastMetricsKey !== '';
         lastMetricsKey = metricsKey;
@@ -2272,8 +2281,9 @@
 
   let hadModelPanelOpen = false;
 
-  const runSync = (forceFull = false) => {
+  const runSync = (forceFull = false, opts = null) => {
     if (destroyed) return;
+    const deferHeavyBoot = Boolean(opts?.deferHeavyBoot);
     const t0 = performance.now();
     if (forceFull) markAllDirty();
 
@@ -2314,19 +2324,19 @@
 
     // ── Phase 2: Pure Mutate ──
     runGuardedMut(() => {
-      applyRootAttrs(effectiveFull);
+      applyRootAttrs(effectiveFull && !deferHeavyBoot);
       if (actualRouteJump) {
         for (const a of ['data-ag-cs-stage-glide', 'data-ag-cs-sonar', 'data-ag-cs-caustic']) {
           qa(D, `[${a}]`).forEach((el) => ra(el, a));
         }
       }
-      if (effectiveFull || flags.m) {
+      if (!deferHeavyBoot && (effectiveFull || flags.m)) {
         stampBgCmdWrap(effectiveFull ? D : bgCmdNodes);
       }
-      if (effectiveFull || flags.l || flags.r) {
+      if (!deferHeavyBoot && (effectiveFull || flags.l || flags.r)) {
         syncBleedTables();
       }
-      if (effectiveFull || turboRoots) {
+      if (!deferHeavyBoot && (effectiveFull || turboRoots)) {
         syncHostTurbo(effectiveFull ? D : turboRoots);
       }
       if (effectiveFull || flags.r || flags.s || flags.a || !axE || axE[K_IC] === false) {
@@ -2351,10 +2361,10 @@
         }
       }
 
-      if (flags.f || flags.r || flags.t) {
+      if (!deferHeavyBoot && (flags.f || flags.r || flags.t)) {
         try { rippleCtl.sync(); } catch {}
       }
-      if (flags.f || flags.r || flags.c || flags.t) {
+      if (!deferHeavyBoot && (flags.f || flags.r || flags.c || flags.t)) {
         try { convAuraCtl.sync(true); } catch {}
       }
       const modelPanelNow = measured.modelPanelNow;
@@ -2374,7 +2384,7 @@
         if (flags.s && measured.sidebarSnap) streamChoreoCtl.syncSidebarSelectionGlide(measured.sidebarSnap);
         if (flags.cf) streamChoreoCtl.syncHeroCCaustics(measured.visibleChangedHeaders);
       }
-      if (!deferHeavyConvWork && (flags.f || flags.r || flags.c || flags.l)) {
+      if (!deferHeavyBoot && !deferHeavyConvWork && (flags.f || flags.r || flags.c || flags.l)) {
         streamChoreoCtl.syncDualStreamEngine();
       }
       if (flags.f || flags.o) {
@@ -2382,7 +2392,7 @@
         syncPopupOverlayMirrors();
       }
 
-      if (routeJumped || flags.r || flags.o) {
+      if (!deferHeavyBoot && (routeJumped || flags.r || flags.o)) {
         prismRimCtl.markDirty();
       }
 
@@ -2435,7 +2445,7 @@
             }
           }
         );
-      } else {
+      } else if (!deferHeavyBoot) {
         if (flags.f) {
           syncHostAnimatedIcons(null);
         } else if (routeJumped) {
@@ -2464,11 +2474,11 @@
     if (effectiveFull || flags.c || flags.r || routeJumped) {
       try { W.__agPrismPeriodicPicker?.onHostTriggerChanged?.(); } catch {}
     }
-    if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.c || flags.b || flags.t || flags.s || flags.g || flags.o)) {
+    if (!deferHeavyBoot && !deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.c || flags.b || flags.t || flags.s || flags.g || flags.o)) {
       const enhFlags = routeJumped ? { ...flags, f: true } : flags;
       scheduleHostEnhancerSync(!!(flags.f || routeJumped || flags.g || flags.o || (flags.t && !isConvRunning())), enhFlags);
     }
-    if (!deferHeavyConvWork) {
+    if (!deferHeavyBoot && !deferHeavyConvWork) {
       if (flags.f || routeJumped) {
         streamChoreoCtl.syncWorkedForAutoUnfold();
       } else if (flags.l) {
@@ -3042,9 +3052,39 @@
 
   let pollTimer = null;
   let coreTornDown = false;
+  const bootSliceCancels = new Set();
+  const cancelBootSlices = () => {
+    for (const cancel of bootSliceCancels) {
+      try { cancel(); } catch {}
+    }
+    bootSliceCancels.clear();
+  };
+  const scheduleBootSlice = (fn, { idle = false, delayMs = 0 } = {}) => {
+    if (destroyed) return;
+    let done = false;
+    let cancelFn = null;
+    const run = () => {
+      if (done || destroyed) return;
+      done = true;
+      if (cancelFn) bootSliceCancels.delete(cancelFn);
+      try { fn(); } catch {}
+    };
+    if (idle && isFn(W.requestIdleCallback) && !D.hidden) {
+      const id = W.requestIdleCallback(run, { timeout: Math.max(80, delayMs || 120) });
+      cancelFn = () => { done = true; try { W.cancelIdleCallback?.(id); } catch {} };
+    } else if (!idle && !D.hidden && isFn(W.requestAnimationFrame)) {
+      const id = W.requestAnimationFrame(run);
+      cancelFn = () => { done = true; try { W.cancelAnimationFrame?.(id); } catch {} };
+    } else {
+      const id = ST(run, delayMs);
+      cancelFn = () => { done = true; CT(id); };
+    }
+    bootSliceCancels.add(cancelFn);
+  };
   const teardownCore = () => {
     if (coreTornDown) return;
     coreTornDown = destroyed = true;
+    cancelBootSlices();
     activePaneCard = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null;
     latestPaneModelMap.clear();
     const safe = (fn) => { try { fn?.(); } catch {} };
@@ -3117,7 +3157,11 @@
     const root = de();
     if (destroyed || lifecycleStarted || !root) return;
     lifecycleStarted = true;
-    flattenMainStyleSheet();
+    const bootT0 = performance.now();
+
+    // Frame 0 (<3 ms): critical root theme attributes + lightweight observers only
+    applyRootAttrs(false, true);
+    syncMotionSpringTokens();
     observer.observe(root, {
       childList: true,
       subtree: true,
@@ -3131,14 +3175,49 @@
       if (isFn(motionEngine?.bindMicroInteractions)) try { motionBinding = motionEngine.bindMicroInteractions(W); } catch {}
     }
 
-    syncMotionSpringTokens();
     restartPollTimer();
     if (isFn(D.hasFocus) && !D.hasFocus()) onWinBlur();
-
     ensureHooks(true);
-    markAllDirty();
-    runSync(true);
-    if (homeStudioCtl.wasHero() && cfg.homeLayout === 'studio') homeStudioCtl.scheduleUsageRollupRefresh(1800);
+    try { G.__agPerfProbe?.recordSpan?.('uiRuntime.bootFrame0', +(performance.now() - bootT0).toFixed(3)); } catch {}
+
+    // Progressive boot slices across frames/idle so startup never causes >50 ms long tasks
+    scheduleBootSlice(() => {
+      if (destroyed) return;
+      flattenMainStyleSheet();
+      syncAbsorbedModules(true);
+      markAllDirty();
+      runSync(true, { deferHeavyBoot: true });
+
+      scheduleBootSlice(() => {
+        if (destroyed) return;
+        const s2t0 = performance.now();
+        runGuardedMut(() => {
+          try { rippleCtl.sync(); } catch {}
+          try { convAuraCtl.sync(true); } catch {}
+          stampBgCmdWrap(D);
+          syncBleedTables();
+          syncHostTurbo(D);
+          streamChoreoCtl.syncDualStreamEngine();
+          prismRimCtl.markDirty();
+        });
+        try { G.__agPerfProbe?.recordSpan?.('uiRuntime.bootSlice2', +(performance.now() - s2t0).toFixed(3)); } catch {}
+
+        scheduleBootSlice(() => {
+          if (destroyed) return;
+          const s3t0 = performance.now();
+          runGuardedMut(() => {
+            syncHostAnimatedIcons(null);
+            if (getThoughtTranslateMode() !== 'off') {
+              try { W.__agPrismThought?.scan?.(); } catch {}
+            }
+          });
+          scheduleHostEnhancerSync(true, { f: true });
+          streamChoreoCtl.syncWorkedForAutoUnfold();
+          if (homeStudioCtl.wasHero() && cfg.homeLayout === 'studio') homeStudioCtl.scheduleUsageRollupRefresh(1800);
+          try { G.__agPerfProbe?.recordSpan?.('uiRuntime.bootSlice3', +(performance.now() - s3t0).toFixed(3)); } catch {}
+        }, { idle: true, delayMs: 48 });
+      }, { idle: false, delayMs: 16 });
+    }, { idle: false, delayMs: 0 });
   };
 
   const prismRuntimeApi = {
@@ -3149,6 +3228,7 @@
     flattenCss: flattenMainStyleSheet,
     saveSettingsBatch,
     refreshConfig(next) {
+      cancelBootSlices();
       if (next && typeof next === 'object') {
         if (next.__uiSlice) ensureLiteLocalesShim(next.__uiSlice);
         const fromFile = !!(next.__fromFile);
@@ -3173,6 +3253,7 @@
     },
     sync() {
       if (!destroyed) {
+        cancelBootSlices();
         lastAbsorbedSyncKey = '';
         runSync(true);
       }

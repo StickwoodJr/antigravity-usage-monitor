@@ -28,18 +28,37 @@ export function hydrateTrajectoryCacheObject(rawLoaded) {
       }
       const rawSteps = Array.isArray(entry.steps) ? entry.steps : [];
       if (!Array.isArray(entry.steps)) migrated = true;
-      const objectSteps = rawSteps.filter((s) => isPlainObject(s));
-      if (objectSteps.length !== rawSteps.length) migrated = true;
-      const normalizedSteps = objectSteps.map((s) => {
-        const norm = normalizeCachedStep(s);
-        if (norm !== s) migrated = true;
-        return norm;
-      });
-      const finalSteps = inferCompactionStepModels(normalizedSteps);
-      for (let i = 0; i < finalSteps.length; i += 1) {
-        if (finalSteps[i] !== normalizedSteps[i]) {
+      let normalizedSteps = rawSteps;
+      let copiedSteps = false;
+      for (let i = 0; i < rawSteps.length; i += 1) {
+        const s = rawSteps[i];
+        if (!isPlainObject(s)) {
           migrated = true;
-          break;
+          if (!copiedSteps) {
+            normalizedSteps = rawSteps.slice(0, i);
+            copiedSteps = true;
+          }
+          continue;
+        }
+        const norm = normalizeCachedStep(s);
+        if (norm !== s) {
+          migrated = true;
+          if (!copiedSteps) {
+            normalizedSteps = rawSteps.slice(0, i);
+            copiedSteps = true;
+          }
+          normalizedSteps.push(norm);
+        } else if (copiedSteps) {
+          normalizedSteps.push(s);
+        }
+      }
+      const finalSteps = inferCompactionStepModels(normalizedSteps);
+      if (finalSteps !== normalizedSteps) {
+        for (let i = 0; i < finalSteps.length; i += 1) {
+          if (finalSteps[i] !== normalizedSteps[i]) {
+            migrated = true;
+            break;
+          }
         }
       }
       const nextEntry = { ...entry, steps: finalSteps };
@@ -80,6 +99,7 @@ export function createTrajectoryCacheStore({
   cacheFilePath,
   loadJsonFn,
   writeCacheFn = null,
+  writeCacheAsyncFn = null,
   shouldBypassThrottleFn = () => false,
   registerExitHook = false,
 }) {
@@ -147,6 +167,33 @@ export function createTrajectoryCacheStore({
     return ok;
   }
 
+  function flushTrajectoryCacheAsync() {
+    if (typeof writeCacheAsyncFn !== 'function') {
+      return Promise.resolve(flushTrajectoryCacheNow());
+    }
+    ensureLoaded();
+    cancelFlushTimer();
+    if (!cacheFilePath) {
+      state.needsSave = false;
+      return Promise.resolve(true);
+    }
+    state.needsSave = false;
+    state.lastSavedAtMs = Date.now();
+    return Promise.resolve(writeCacheAsyncFn(cacheFilePath, cacheObj))
+      .then((ok) => {
+        if (!ok) {
+          state.needsSave = true;
+        } else {
+          state.lastSavedAtMs = Date.now();
+        }
+        return Boolean(ok);
+      })
+      .catch(() => {
+        state.needsSave = true;
+        return false;
+      });
+  }
+
   function persistTrajectoryCacheIfNeeded({
     hasRunningSessions = false,
     allowThrottleInTest = false,
@@ -161,21 +208,30 @@ export function createTrajectoryCacheStore({
     }
     const nowMs = Date.now();
     const elapsedMs = nowMs - (state.lastSavedAtMs || 0);
-    if (
+    const shouldFlushSoon =
       !hasRunningSessions ||
       state.lastSavedAtMs === 0 ||
-      elapsedMs >= CACHE_RUNNING_SAVE_INTERVAL_MS
-    ) {
+      elapsedMs >= CACHE_RUNNING_SAVE_INTERVAL_MS;
+    if (shouldFlushSoon && typeof writeCacheAsyncFn !== 'function') {
       flushTrajectoryCacheNow();
       return;
     }
     state.needsSave = true;
+    const delayMs = shouldFlushSoon
+      ? 120
+      : Math.max(100, CACHE_RUNNING_SAVE_INTERVAL_MS - elapsedMs);
+    if (state.flushTimer && shouldFlushSoon) {
+      cancelFlushTimer();
+    }
     if (!state.flushTimer) {
-      const delayMs = Math.max(100, CACHE_RUNNING_SAVE_INTERVAL_MS - elapsedMs);
       const timer = setTimeout(() => {
         state.flushTimer = null;
         if (state.needsSave) {
-          flushTrajectoryCacheNow();
+          if (typeof writeCacheAsyncFn === 'function') {
+            flushTrajectoryCacheAsync();
+          } else {
+            flushTrajectoryCacheNow();
+          }
         }
       }, delayMs);
       if (timer && typeof timer.unref === 'function') {

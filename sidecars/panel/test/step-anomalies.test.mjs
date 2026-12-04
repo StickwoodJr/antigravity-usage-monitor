@@ -900,8 +900,8 @@ test('Compiled styles.css centers odometer capsule slot text and ships both clas
   );
 
   // Universal Classic + Modern UI compaction & anomaly styling (anomaly overrides compaction if both occur)
-  const classicCompactIdx = builtCss.indexOf('tr.is-compaction {');
-  const classicWarnIdx = builtCss.indexOf('tr.is-anomaly-warn {');
+  const classicCompactIdx = builtCss.search(/tr\.is-compaction\s*\{/);
+  const classicWarnIdx = builtCss.search(/tr\.is-anomaly-warn\s*\{/);
   assert.ok(classicCompactIdx > 0 && classicWarnIdx > classicCompactIdx, 'Classic tr.is-compaction precedes tr.is-anomaly-warn');
   assert.match(builtCss, /tr\.is-compaction\s*\{[^}]*var\(--accent-primary\)/);
   assert.match(builtCss, /\[data-modern-ui="true"\][\s\S]*?tr\.is-compaction[\s\S]*?var\(--accent-primary\)/);

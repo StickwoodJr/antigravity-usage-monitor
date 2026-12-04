@@ -12,11 +12,12 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from '../backend/config.mjs';
+import { compactCssText, compactJs } from '../shared/js-compactor.mjs';
 
 const PRISM_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STYLE_ID = 'ag-prism-css';
 const PRISM_VERSION = '1.0.8-beta.3';
-const BUNDLE_CACHE_SCHEMA_VERSION = 1;
+const BUNDLE_CACHE_SCHEMA_VERSION = 2;
 const DEFAULT_CACHE_FILENAME = '.prism-bundle-cache.json';
 
 const CHANNEL1_JS_PARTS = Object.freeze([
@@ -42,6 +43,8 @@ const CHANNEL1_JS_PARTS = Object.freeze([
 ]);
 
 let _memChannel1Base = null;
+let _memChannel1Expr = null;
+let _memLocaleSlices = null;
 const _memChannelAssets = new Map();
 
 function sha256Hex(text) {
@@ -66,39 +69,7 @@ export function verifyCompiledExpression(expr, label = 'prism-expr') {
  * and `calc(...)` spacing.
  */
 export function compactCss(rawCss) {
-  const src = String(rawCss || '');
-  let out = '';
-  let quote = '';
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (quote) {
-      out += ch;
-      if (ch === '\\' && i + 1 < src.length) {
-        out += src[++i];
-      } else if (ch === quote) {
-        quote = '';
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      out += ch;
-      continue;
-    }
-    if (ch === '/' && src[i + 1] === '*') {
-      const end = src.indexOf('*/', i + 2);
-      if (end < 0) break;
-      i = end + 1;
-      continue;
-    }
-    if (ch === '\r' || ch === '\n' || ch === '\t') {
-      if (out.length > 0 && !/[\s{}:;,]$/.test(out)) out += ' ';
-      continue;
-    }
-    if (ch === ' ' && (out.length === 0 || /\s$/.test(out))) continue;
-    out += ch;
-  }
-  return out.trim();
+  return compactCssText(rawCss);
 }
 
 function getFileSig(filePath) {
@@ -106,34 +77,64 @@ function getFileSig(filePath) {
   return `${st.mtimeMs}:${st.size}`;
 }
 
-function readLocalesSliceForLang(lang) {
+const UI_SLICE_KEYS = Object.freeze([
+  'sectionTitle', 'foldExpandHint', 'foldCollapseHint', 'tabOverview', 'tabModels', 'tabQuotas',
+  'kpiSessions', 'kpiCalls', 'kpiTokens', 'kpiDays', 'kpiCacheHit', 'kpiFavModel',
+  'homeScopeAll', 'homeScopeActive', 'homeScopeActiveCount', 'homeScopeArchivedCount',
+  'homeLocalOnlyTag', 'homeLocalScopeNote', 'quotaPoolsTitle', 'quotaEmptyHint', 'quotaLoading',
+  'quotaLow', 'quotaTight', 'quotaHealthy', 'weeklyLabel', 'fiveHourLabel', 'refreshBtnTitle',
+  'thinkingEllipsis', 'workspaceAll', 'workspaceFilterAria', 'noModelUsage', 'showLess',
+  'tokensInShort', 'tokensOutShort', 'cacheShort', 'cacheRead', 'sessionsUnit', 'subagentsUnit',
+  'tokenUnit', 'swarmBadge', 'optHost', 'optWarm', 'optObsidian', 'optLightCrystal',
+  'optLightAlabaster', 'optMotionOff', 'optMotionSubtle', 'optMotionStandard', 'optMotionUltra',
+]);
+
+function normalizeLocaleLang(lang) {
+  return String(lang || '').toLowerCase().startsWith('zh')
+    ? /tw|hk|mo|hant/i.test(String(lang)) ? 'zh-TW' : 'zh-CN'
+    : 'en';
+}
+
+function extractAllLocaleSlices(locPath) {
+  const code = fs.readFileSync(locPath, 'utf8');
+  const sandbox = { globalThis: null, window: null };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+  vm.runInNewContext(code, sandbox, { timeout: 250 });
+  const mod = sandbox.__agCsLocales;
+  if (!mod || typeof mod.getUiStrings !== 'function') return null;
+  const byLang = {};
+  for (const normLang of ['en', 'zh-CN', 'zh-TW']) {
+    const picked = mod.getUiStrings(normLang) || {};
+    byLang[normLang] = UI_SLICE_KEYS.map((k) => (typeof picked[k] === 'string' ? picked[k] : ''));
+  }
+  return byLang;
+}
+
+function readLocalesSliceForLang(lang, diskCache = null, cachePath = '') {
   const locPath = path.join(PRISM_DIR, 'i18n-locales.js');
   if (!fs.existsSync(locPath)) return null;
   try {
-    const code = fs.readFileSync(locPath, 'utf8');
-    const sandbox = { globalThis: null, window: null };
-    sandbox.globalThis = sandbox;
-    sandbox.window = sandbox;
-    vm.runInNewContext(code, sandbox, { timeout: 250 });
-    const mod = sandbox.__agCsLocales;
-    if (!mod || typeof mod.getUiStrings !== 'function') return null;
-    const normLang = String(lang || '').toLowerCase().startsWith('zh')
-      ? /tw|hk|mo|hant/i.test(String(lang)) ? 'zh-TW' : 'zh-CN'
-      : 'en';
-    const sliceKeys = [
-      'sectionTitle', 'foldExpandHint', 'foldCollapseHint', 'tabOverview', 'tabModels', 'tabQuotas',
-      'kpiSessions', 'kpiCalls', 'kpiTokens', 'kpiDays', 'kpiCacheHit', 'kpiFavModel',
-      'homeScopeAll', 'homeScopeActive', 'homeScopeActiveCount', 'homeScopeArchivedCount',
-      'homeLocalOnlyTag', 'homeLocalScopeNote', 'quotaPoolsTitle', 'quotaEmptyHint', 'quotaLoading',
-      'quotaLow', 'quotaTight', 'quotaHealthy', 'weeklyLabel', 'fiveHourLabel', 'refreshBtnTitle',
-      'thinkingEllipsis', 'workspaceAll', 'workspaceFilterAria', 'noModelUsage', 'showLess',
-      'tokensInShort', 'tokensOutShort', 'cacheShort', 'cacheRead', 'sessionsUnit', 'subagentsUnit',
-      'tokenUnit', 'swarmBadge', 'optHost', 'optWarm', 'optObsidian', 'optLightCrystal',
-      'optLightAlabaster', 'optMotionOff', 'optMotionSubtle', 'optMotionStandard', 'optMotionUltra',
-    ];
-    const picked = mod.getUiStrings(normLang) || {};
-    const vals = sliceKeys.map((k) => (typeof picked[k] === 'string' ? picked[k] : ''));
-    return { active: normLang, keys: sliceKeys, vals: { [normLang]: vals } };
+    const sig = getFileSig(locPath);
+    const normLang = normalizeLocaleLang(lang);
+    if (_memLocaleSlices && _memLocaleSlices.sig === sig && _memLocaleSlices.byLang?.[normLang]) {
+      return { active: normLang, keys: UI_SLICE_KEYS, vals: { [normLang]: _memLocaleSlices.byLang[normLang] } };
+    }
+    const diskLoc = diskCache?.localeSlices;
+    if (diskLoc && diskLoc.sig === sig && diskLoc.byLang && Array.isArray(diskLoc.byLang[normLang])) {
+      _memLocaleSlices = { sig, byLang: diskLoc.byLang };
+      return { active: normLang, keys: UI_SLICE_KEYS, vals: { [normLang]: diskLoc.byLang[normLang] } };
+    }
+    const byLang = extractAllLocaleSlices(locPath);
+    if (!byLang || !byLang[normLang]) return null;
+    _memLocaleSlices = { sig, byLang };
+    if (cachePath && diskCache && (!diskCache.localeSlices || diskCache.localeSlices.sig !== sig)) {
+      writeVerifiedDiskCacheAtomic(cachePath, {
+        ...diskCache,
+        localeSlices: { sig, byLang },
+      });
+    }
+    return { active: normLang, keys: UI_SLICE_KEYS, vals: { [normLang]: byLang[normLang] } };
   } catch {
     return null;
   }
@@ -203,8 +204,9 @@ function readAndVerifyJs(relPath, extraPrepend = '') {
   const full = path.join(PRISM_DIR, relPath);
   const src = fs.readFileSync(full, 'utf8');
   const wrapped = extraPrepend ? `${extraPrepend}\n${src}` : src;
-  new vm.Script(wrapped, { filename: relPath });
-  return wrapped;
+  const compacted = compactJs(wrapped);
+  new vm.Script(compacted, { filename: relPath });
+  return compacted;
 }
 
 function getOrCompileChannel1Base(opts = null) {
@@ -217,7 +219,32 @@ function getOrCompileChannel1Base(opts = null) {
   const cachePath = resolveCachePath(opts);
 
   if (_memChannel1Base && _memChannel1Base.sourceSig === sourceSig && !opts?.forceRecompile) {
-    return { ..._memChannel1Base, fromCache: true };
+    return { ..._memChannel1Base, fromCache: true, diskCache: null, cachePath };
+  }
+
+  let disk = null;
+  if (cachePath && !opts?.forceRecompile) {
+    disk = readVerifiedDiskCache(cachePath);
+    const ent = disk?.channel1;
+    if (
+      ent &&
+      ent.sourceSig === sourceSig &&
+      ent.sourceHash &&
+      ent.bundleCode &&
+      ent.minCss &&
+      ent.codeHash &&
+      sha256Hex(`${ent.codeHash}\0${ent.minCss}\0${ent.bundleCode}`) === ent.payloadSha256
+    ) {
+      const hit = {
+        sourceSig,
+        sourceHash: ent.sourceHash,
+        codeHash: ent.codeHash,
+        minCss: ent.minCss,
+        bundleCode: ent.bundleCode,
+      };
+      _memChannel1Base = hit;
+      return { ...hit, fromCache: true, diskCache: disk, cachePath };
+    }
   }
 
   const hashHasher = crypto.createHash('sha256');
@@ -237,7 +264,6 @@ function getOrCompileChannel1Base(opts = null) {
   const sourceHash = hashHasher.digest('hex');
 
   if (cachePath && !opts?.forceRecompile) {
-    const disk = readVerifiedDiskCache(cachePath);
     const ent = disk?.channel1;
     if (
       ent &&
@@ -255,14 +281,23 @@ function getOrCompileChannel1Base(opts = null) {
         bundleCode: ent.bundleCode,
       };
       _memChannel1Base = hit;
-      return { ...hit, fromCache: true };
+      writeVerifiedDiskCacheAtomic(cachePath, {
+        ...disk,
+        channel1: {
+          ...ent,
+          sourceSig,
+          updatedAt: Date.now(),
+        },
+      });
+      return { ...hit, fromCache: true, diskCache: disk, cachePath };
     }
   }
 
   const minCss = compactCss(cssRaw);
   const chunks = partSources.map(({ rel, body }) => {
-    new vm.Script(body, { filename: rel });
-    return `;\n/* === ${rel} === */\n${body}`;
+    const compacted = compactJs(body);
+    new vm.Script(compacted, { filename: rel });
+    return `;\n${compacted}`;
   });
   const bundleCode = `function __AG_INJ_BUNDLE__() {\n${chunks.join('\n')}\n}`;
   new vm.Script(bundleCode, { filename: 'channel1-bundle.js' });
@@ -272,22 +307,41 @@ function getOrCompileChannel1Base(opts = null) {
   const compiled = { sourceSig, sourceHash, codeHash, minCss, bundleCode };
   _memChannel1Base = compiled;
 
-  if (cachePath) {
-    const existing = readVerifiedDiskCache(cachePath) || {};
-    writeVerifiedDiskCacheAtomic(cachePath, {
-      ...existing,
-      channel1: {
-        sourceHash,
-        codeHash,
-        minCss,
-        bundleCode,
-        payloadSha256,
-        updatedAt: Date.now(),
-      },
-    });
+  let localeSlices = disk?.localeSlices || null;
+  try {
+    const locPath = path.join(PRISM_DIR, 'i18n-locales.js');
+    if (fs.existsSync(locPath)) {
+      const locSig = getFileSig(locPath);
+      if (!localeSlices || localeSlices.sig !== locSig) {
+        const byLang = extractAllLocaleSlices(locPath);
+        if (byLang) {
+          localeSlices = { sig: locSig, byLang };
+          _memLocaleSlices = localeSlices;
+        }
+      }
+    }
+  } catch {
+    // Non-fatal locale pre-cache failure
   }
 
-  return { ...compiled, fromCache: false };
+  const nextDisk = {
+    ...(disk || {}),
+    ...(localeSlices ? { localeSlices } : {}),
+    channel1: {
+      sourceSig,
+      sourceHash,
+      codeHash,
+      minCss,
+      bundleCode,
+      payloadSha256,
+      updatedAt: Date.now(),
+    },
+  };
+  if (cachePath) {
+    writeVerifiedDiskCacheAtomic(cachePath, nextDisk);
+  }
+
+  return { ...compiled, fromCache: false, diskCache: nextDisk, cachePath };
 }
 
 /**
@@ -295,7 +349,11 @@ function getOrCompileChannel1Base(opts = null) {
  */
 export function buildPrismChannel1Expression(runtimeCfg = {}, opts = null) {
   const base = getOrCompileChannel1Base(opts);
-  const uiSlice = readLocalesSliceForLang(runtimeCfg?.language || runtimeCfg?.lang || 'en');
+  const uiSlice = readLocalesSliceForLang(
+    runtimeCfg?.language || runtimeCfg?.lang || 'en',
+    base.diskCache,
+    base.cachePath
+  );
   const bootCfg = {
     binding: '__agPrismSetting',
     ...runtimeCfg,
@@ -303,6 +361,21 @@ export function buildPrismChannel1Expression(runtimeCfg = {}, opts = null) {
     ...(uiSlice ? { __uiSlice: uiSlice } : {}),
   };
   const cfgJson = JSON.stringify(bootCfg);
+  if (
+    base.fromCache &&
+    _memChannel1Expr &&
+    _memChannel1Expr.codeHash === base.codeHash &&
+    _memChannel1Expr.cfgJson === cfgJson
+  ) {
+    return {
+      expression: _memChannel1Expr.expression,
+      codeHash: base.codeHash,
+      sourceHash: base.sourceHash,
+      byteLength: _memChannel1Expr.byteLength,
+      fromCache: true,
+    };
+  }
+
   const cssJson = JSON.stringify(base.minCss);
   const hashJson = JSON.stringify(base.codeHash);
 
@@ -354,12 +427,21 @@ export function buildPrismChannel1Expression(runtimeCfg = {}, opts = null) {
     return { ok: false, status: 'no-document' };
   })()`;
 
-  verifyCompiledExpression(expression, 'channel1');
+  if (!base.fromCache) {
+    verifyCompiledExpression(expression, 'channel1');
+  }
+  const byteLength = Buffer.byteLength(expression, 'utf8');
+  _memChannel1Expr = {
+    codeHash: base.codeHash,
+    cfgJson,
+    expression,
+    byteLength,
+  };
   return {
     expression,
     codeHash: base.codeHash,
     sourceHash: base.sourceHash,
-    byteLength: Buffer.byteLength(expression, 'utf8'),
+    byteLength,
     fromCache: base.fromCache,
   };
 }
@@ -398,12 +480,12 @@ export function buildRefreshConfigExpression(runtimeCfg = {}) {
 function getLazyPartCached(name, files) {
   const sig = files.map((f) => `${f}:${getFileSig(path.join(PRISM_DIR, f))}`).join('|');
   const prev = _memChannelAssets.get(name);
-  if (prev && prev.sig === sig) return prev;
+  if (prev && prev.sig === sig) return { ...prev, fromCache: true };
   const code = files.map((f) => readAndVerifyJs(f)).join(';\n');
   const codeHash = shortHash(code);
   const res = { sig, code, codeHash };
   _memChannelAssets.set(name, res);
-  return res;
+  return { ...res, fromCache: false };
 }
 
 export const HOME_STUDIO_REMOVE_EXPRESSION = `(() => {
@@ -417,7 +499,7 @@ export const HOME_STUDIO_REMOVE_EXPRESSION = `(() => {
 
 export function buildPrismHomeStudioExpression(runtimeCfg = {}) {
   if ((runtimeCfg?.homeLayout || 'studio') !== 'studio') return '';
-  const { code, codeHash } = getLazyPartCached('homeStudio', ['home-studio-panel.js']);
+  const { code, codeHash, fromCache } = getLazyPartCached('homeStudio', ['home-studio-panel.js']);
   const hashJson = JSON.stringify(codeHash);
   const expr = `(() => {
     ${buildHostGuardSnippet()}
@@ -436,7 +518,7 @@ export function buildPrismHomeStudioExpression(runtimeCfg = {}) {
     try { (window.__agPrism || window.__agClaudeStyle)?.syncHomeStudio?.(); } catch {}
     return { ok: true, status: 'mounted', codeHash: targetHash };
   })()`;
-  verifyCompiledExpression(expr, 'homeStudio');
+  if (!fromCache) verifyCompiledExpression(expr, 'homeStudio');
   return expr;
 }
 
@@ -454,7 +536,7 @@ export const SETTINGS_REMOVE_EXPRESSION = `(() => {
 })()`;
 
 export function buildPrismSettingsExpression() {
-  const { code, codeHash } = getLazyPartCached('settings', [
+  const { code, codeHash, fromCache } = getLazyPartCached('settings', [
     'i18n-locales.js',
     'assets/brand-mark-svg.js',
     'mascots/tavern-atlas-data.js',
@@ -481,7 +563,7 @@ export function buildPrismSettingsExpression() {
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, status: 'mounted', codeHash: targetHash };
   })()`;
-  verifyCompiledExpression(expr, 'settings');
+  if (!fromCache) verifyCompiledExpression(expr, 'settings');
   return expr;
 }
 
@@ -497,7 +579,7 @@ export const OMNI_REMOVE_EXPRESSION = `(() => {
 
 export function buildPrismOmniExpression(runtimeCfg = {}, omniMeta = null) {
   if (runtimeCfg?.omniModule === 'off') return '';
-  const { code, codeHash } = getLazyPartCached('omni', ['omni/omni-client.js']);
+  const { code, codeHash, fromCache } = getLazyPartCached('omni', ['omni/omni-client.js']);
   const hashJson = JSON.stringify(codeHash);
   const cfgJson = JSON.stringify(runtimeCfg || {});
   const metaJson = JSON.stringify(omniMeta || null);
@@ -526,7 +608,7 @@ export function buildPrismOmniExpression(runtimeCfg = {}, omniMeta = null) {
     }
     return { ok: false, status: 'no-factory' };
   })()`;
-  verifyCompiledExpression(expr, 'omni');
+  if (!fromCache) verifyCompiledExpression(expr, 'omni');
   return expr;
 }
 
@@ -549,7 +631,7 @@ export function buildPrismWallpaperExpression(runtimeCfg = {}, wpConfig = null, 
   if (!wpEnabled && !forceForSettings) {
     return '';
   }
-  const { code, codeHash } = getLazyPartCached('wallpaper', [
+  const { code, codeHash, fromCache } = getLazyPartCached('wallpaper', [
     'wallpaper/wallpaper-client.js',
     'wallpaper/wallpaper-settings-ui.js',
   ]);
@@ -578,7 +660,7 @@ export function buildPrismWallpaperExpression(runtimeCfg = {}, wpConfig = null, 
     try { document.getElementById('ag-cs-settings-sec')?.__prismMountWp?.(); } catch {}
     return { ok: true, status: 'mounted', codeHash: targetHash };
   })()`;
-  verifyCompiledExpression(expr, 'wallpaper');
+  if (!fromCache) verifyCompiledExpression(expr, 'wallpaper');
   return expr;
 }
 
@@ -602,7 +684,7 @@ export function buildPrismMascotExpression(runtimeCfg = {}) {
   if (mascotMode === 'off' || mascotMode === 'false') {
     return '';
   }
-  const { code, codeHash } = getLazyPartCached('mascot', ['mascots/dual-mascot-rig.js']);
+  const { code, codeHash, fromCache } = getLazyPartCached('mascot', ['mascots/dual-mascot-rig.js']);
   const hashJson = JSON.stringify(codeHash);
   const expr = `(() => {
     ${buildHostGuardSnippet()}
@@ -621,6 +703,6 @@ export function buildPrismMascotExpression(runtimeCfg = {}) {
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, status: 'mounted', codeHash: targetHash };
   })()`;
-  verifyCompiledExpression(expr, 'mascot');
+  if (!fromCache) verifyCompiledExpression(expr, 'mascot');
   return expr;
 }

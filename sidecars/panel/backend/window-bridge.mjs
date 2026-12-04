@@ -1466,6 +1466,34 @@ export function createWindowBridgeController(options) {
   const targetClassifyCache = new Map();
   let nodeDepsPromise = null;
   const allowedDynamicOrigins = new Set();
+  let persistedAssetCache = null;
+  let inFlightAssetLoad = null;
+
+  async function getBridgeAssets(ver) {
+    const key = String(ver || '');
+    if (persistedAssetCache && persistedAssetCache.bundleVersion === key) {
+      return persistedAssetCache;
+    }
+    if (inFlightAssetLoad && inFlightAssetLoad.bundleVersion === key) {
+      return inFlightAssetLoad.promise;
+    }
+    const loadPromise = Promise.all([
+      readAssetFn('styles.css'),
+      readAssetFn('app.js'),
+    ])
+      .then(([stylesCss, appJs]) => {
+        const loaded = { bundleVersion: key, stylesCss, appJs };
+        persistedAssetCache = loaded;
+        return loaded;
+      })
+      .finally(() => {
+        if (inFlightAssetLoad?.promise === loadPromise) {
+          inFlightAssetLoad = null;
+        }
+      });
+    inFlightAssetLoad = { bundleVersion: key, promise: loadPromise };
+    return loadPromise;
+  }
 
   async function loadNodeDeps() {
     if (!nodeDepsPromise) {
@@ -2424,8 +2452,11 @@ export function createWindowBridgeController(options) {
         ...targets.map((t) => String(t.webSocketDebuggerUrl || '')).filter(Boolean),
         ...collectAllChatDebuggerUrls(targets),
       ];
-      for (const wsUrl of new Set(allDisposeUrls)) {
-        if (await disposeSingleTarget(wsUrl)) removed += 1;
+      const disposeSettled = await Promise.allSettled(
+        Array.from(new Set(allDisposeUrls), (wsUrl) => disposeSingleTarget(wsUrl))
+      );
+      for (const item of disposeSettled) {
+        if (item.status === 'fulfilled' && item.value === true) removed += 1;
       }
       hadInjectedTargets = false;
       hadInjectedChatFrames = false;
@@ -2489,7 +2520,9 @@ export function createWindowBridgeController(options) {
       }
     })()`;
 
-    let cachedAssets = null;
+    if (forceReinject) {
+      persistedAssetCache = null;
+    }
     let injected = 0;
     let aliveCount = 0;
     let relayedRpcCount = 0;
@@ -2587,35 +2620,49 @@ export function createWindowBridgeController(options) {
         }
       }
 
-      if (!cachedAssets) {
-        const [stylesCss, appJs] = await Promise.all([
-          readAssetFn('styles.css'),
-          readAssetFn('app.js'),
-        ]);
-        cachedAssets = { stylesCss, appJs };
-      }
+      const INITIAL_TELEMETRY_BUDGET_MS = 250;
+      const routeMatch = String(targetObj.url || '').match(/\/c\/([a-f0-9-]{36})(?:[/?#]|$)/i);
+      const targetConvId = routeMatch ? routeMatch[1] : ideRouteId || probedRouteId;
 
-      let initialTelemetry = null;
-      try {
-        const routeMatch = String(targetObj.url || '').match(/\/c\/([a-f0-9-]{36})(?:[/?#]|$)/i);
-        const targetConvId = routeMatch ? routeMatch[1] : ideRouteId || probedRouteId;
-        const initOut = await invokeApiHandler(
-          '/api/telemetry',
-          'GET',
-          {
-            conversationId: targetConvId,
-            range: 'today',
-            stepDetails: 'display',
-            stepRevision: '',
-          },
-          targetEndpointId
-        );
-        if (Number(initOut?.status || 200) === 200 && initOut?.body) {
-          initialTelemetry = JSON.parse(initOut.body);
-        }
-      } catch {
-        // 预取首帧遥测异常不阻塞注入本身
-      }
+      const prefetchInitialTelemetry = () => {
+        let budgetTimer = null;
+        const apiPromise = Promise.resolve()
+          .then(() =>
+            invokeApiHandler(
+              '/api/telemetry',
+              'GET',
+              {
+                conversationId: targetConvId,
+                range: 'today',
+                stepDetails: 'display',
+                stepRevision: '',
+              },
+              targetEndpointId
+            )
+          )
+          .then((initOut) => {
+            if (Number(initOut?.status || 200) === 200 && initOut?.body) {
+              return JSON.parse(initOut.body);
+            }
+            return null;
+          })
+          .catch(() => null);
+        const timeoutPromise = new Promise((resolve) => {
+          budgetTimer = setTimeout(() => resolve(null), INITIAL_TELEMETRY_BUDGET_MS);
+          budgetTimer.unref?.();
+        });
+        return Promise.race([apiPromise, timeoutPromise]).finally(() => {
+          if (budgetTimer) {
+            clearTimeout(budgetTimer);
+            budgetTimer = null;
+          }
+        });
+      };
+
+      const [loadedAssets, initialTelemetry] = await Promise.all([
+        getBridgeAssets(bundleVersion),
+        prefetchInitialTelemetry(),
+      ]);
 
       const bridgeConfigJson = JSON.stringify({
         port,
@@ -2628,13 +2675,13 @@ export function createWindowBridgeController(options) {
         endpointLabel: targetEndpointLabel,
         [WINDOW_BRIDGE_ROUTE_KEY]: ideRouteId || '',
         isIdeChatFrame: Boolean(isIdeChatFrame),
-        stylesCss: cachedAssets.stylesCss,
+        stylesCss: loadedAssets.stylesCss,
         initialTelemetry,
       });
       const injectionScript = `(() => {
         ${windowBridgeRef} = ${bridgeConfigJson};
       })();
-      ${cachedAssets.appJs}
+      ${loadedAssets.appJs}
       (() => {
         const ov = ${windowOverlayRef};
         const alive = Boolean(ov?.[${overlayMethods.ensureAlive}]?.());
@@ -2669,44 +2716,53 @@ export function createWindowBridgeController(options) {
     }
 
     if (mountMode !== 'composer' && (hadInjectedChatFrames || forceReinject)) {
-      for (const chatWsUrl of collectAllChatDebuggerUrls(targets)) {
-        await disposeSingleTarget(chatWsUrl);
-      }
+      await Promise.allSettled(
+        Array.from(new Set(collectAllChatDebuggerUrls(targets)), (chatWsUrl) => disposeSingleTarget(chatWsUrl))
+      );
       hadInjectedChatFrames = false;
     }
 
-    for (const target of targets) {
-      try {
-        if (mountMode === 'composer' && target.isIdeWorkbench) {
-          const chatList = Array.isArray(target.ideChatTargets) ? target.ideChatTargets : [];
-          let chatComposerActive = false;
-          for (const chatTarget of chatList) {
-            if (!chatTarget.webSocketDebuggerUrl) continue;
-            try {
-              const chatState = await syncSingleTarget(chatTarget, {
-                ideRouteOverride: chatTarget.cascadeId || target.ideRouteCascadeId,
-                isIdeChatFrame: true,
-              });
-              if (chatState.alive && chatState.visible && chatState.dockKind === 'composer') {
-                chatComposerActive = true;
+    await Promise.allSettled(
+      targets.map(async (target) => {
+        try {
+          if (mountMode === 'composer' && target.isIdeWorkbench) {
+            const chatList = Array.isArray(target.ideChatTargets) ? target.ideChatTargets : [];
+            const validChatTargets = chatList.filter((ct) => Boolean(ct?.webSocketDebuggerUrl));
+            let chatComposerActive = false;
+            if (validChatTargets.length > 0) {
+              const chatResults = await Promise.allSettled(
+                validChatTargets.map((chatTarget) =>
+                  syncSingleTarget(chatTarget, {
+                    ideRouteOverride: chatTarget.cascadeId || target.ideRouteCascadeId,
+                    isIdeChatFrame: true,
+                  })
+                )
+              );
+              for (const res of chatResults) {
+                if (
+                  res.status === 'fulfilled' &&
+                  res.value?.alive &&
+                  res.value?.visible &&
+                  res.value?.dockKind === 'composer'
+                ) {
+                  chatComposerActive = true;
+                }
               }
-            } catch {
-              // 单个聊天子视图异常不阻断主窗口兜底
             }
+            if (chatComposerActive) {
+              await disposeSingleTarget(target.webSocketDebuggerUrl);
+            } else {
+              await syncSingleTarget(target);
+            }
+            return;
           }
-          if (chatComposerActive) {
-            await disposeSingleTarget(target.webSocketDebuggerUrl);
-          } else {
-            await syncSingleTarget(target);
-          }
-          continue;
-        }
 
-        await syncSingleTarget(target);
-      } catch {
-        // 单个窗口注入异常不阻断其他窗口
-      }
-    }
+          await syncSingleTarget(target);
+        } catch {
+          // 单个窗口注入异常不阻断其他窗口
+        }
+      })
+    );
 
     pruneStaleRemoteEndpoints(activeRemoteWsUrls, undefined, activeRemoteSidecarWsUrls);
     cdpFallbackActive = sawCdpTransport;
@@ -2919,7 +2975,7 @@ export function createWindowBridgeController(options) {
         .finally(() => {
           scheduleNextPoll();
         });
-    }, 120);
+    }, 0);
     initialTimer.unref?.();
   }
 
@@ -2956,9 +3012,9 @@ export function createWindowBridgeController(options) {
             ...targets.map((t) => String(t.webSocketDebuggerUrl || '')).filter(Boolean),
             ...collectAllChatDebuggerUrls(targets),
           ];
-          for (const wsUrl of new Set(allUrls)) {
-            await evaluateOnTarget(wsUrl, disposeExpr).catch(() => {});
-          }
+          await Promise.allSettled(
+            Array.from(new Set(allUrls), (wsUrl) => evaluateOnTarget(wsUrl, disposeExpr).catch(() => {}))
+          );
         }
       } finally {
         stopped = prevStopped;

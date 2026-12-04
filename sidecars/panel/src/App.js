@@ -59,15 +59,19 @@ export const App = defineComponent({
       },
     });
 
-    const overviewView = LiveOverviewView();
-    const consumptionView = ConsumptionView();
-    const stepsView = StepsDetailView();
-    const settingsView = SettingsView();
-    const convEfficiencyView = ConversationEfficiencyView({
-      showBackButton: true,
-      deferInitialFetch: uiStore.getState().activeView !== 'efficiency',
-      onBack: () => uiStore.setState({ activeView: 'consumption' }),
-    });
+    const mountedViews = Object.create(null);
+    const viewFactories = {
+      overview: () => LiveOverviewView(),
+      consumption: () => ConsumptionView(),
+      steps: () => StepsDetailView(),
+      settings: () => SettingsView(),
+      efficiency: () =>
+        ConversationEfficiencyView({
+          showBackButton: true,
+          deferInitialFetch: uiStore.getState().activeView !== 'efficiency',
+          onBack: () => uiStore.setState({ activeView: 'consumption' }),
+        }),
+    };
 
     const globalBridgeNotice = BridgeStatusNotice({
       dismissible: true,
@@ -99,20 +103,36 @@ export const App = defineComponent({
       patchAttr(bannerSlotEl, 'hidden', globalBridgeNotice.el.hasAttribute('hidden'));
     }
 
+    const initialActiveView = uiStore.getState().activeView || 'overview';
     const viewMap = {
-      overview: overviewView.el,
-      consumption: consumptionView.el,
-      steps: stepsView.el,
-      settings: settingsView.el,
-      efficiency: convEfficiencyView.el,
+      overview: h('div', { className: 'view-pane view-pane-host', 'data-view-pane': 'overview', hidden: initialActiveView !== 'overview' }),
+      consumption: h('div', { className: 'view-pane view-pane-host', 'data-view-pane': 'consumption', hidden: initialActiveView !== 'consumption' }),
+      steps: h('div', { className: 'view-pane view-pane-host', 'data-view-pane': 'steps', hidden: initialActiveView !== 'steps' }),
+      settings: h('div', { className: 'view-pane view-pane-host', 'data-view-pane': 'settings', hidden: initialActiveView !== 'settings' }),
+      efficiency: h('div', { className: 'view-pane view-pane-host', 'data-view-pane': 'efficiency', hidden: initialActiveView !== 'efficiency' }),
     };
 
+    function ensureViewMounted(viewKey) {
+      if (mountedViews[viewKey]) return mountedViews[viewKey];
+      const factory = viewFactories[viewKey];
+      const hostEl = viewMap[viewKey];
+      if (!factory || !hostEl) return null;
+      const view = factory();
+      if (view?.el?.classList) {
+        view.el.classList.remove('view-pane');
+        view.el.classList.add('view-pane-inner');
+      }
+      hostEl.appendChild(view.el);
+      mountedViews[viewKey] = view;
+      return view;
+    }
+
     const stageEl = h('div', { className: 'viewport-stage' }, [
-      overviewView.el,
-      consumptionView.el,
-      stepsView.el,
-      settingsView.el,
-      convEfficiencyView.el,
+      viewMap.overview,
+      viewMap.consumption,
+      viewMap.steps,
+      viewMap.settings,
+      viewMap.efficiency,
     ]);
 
     const toastMsgEl = h('span', { className: 'app-toast-msg' });
@@ -283,22 +303,23 @@ export const App = defineComponent({
       (st) => st.activeView,
       (activeView) => {
         topPillNav.setValue(activeView === 'efficiency' ? 'consumption' : activeView);
+        const mounted = ensureViewMounted(activeView);
         for (const [key, paneEl] of Object.entries(viewMap)) {
           patchAttr(paneEl, 'hidden', key !== activeView);
         }
         if (activeView === 'overview') {
-          overviewView.refs?.viewScrollbar?.refresh();
+          mounted?.refs?.viewScrollbar?.refresh();
         } else if (activeView === 'consumption') {
-          consumptionView.refs?.viewScrollbar?.refresh();
+          mounted?.refs?.viewScrollbar?.refresh();
         } else if (activeView === 'steps') {
-          stepsView.refs?.refreshStepTableViewport?.();
-          stepsView.refs?.stepsScroll?.refresh();
-          stepsView.refs?.modelsScroll?.refresh();
+          mounted?.refs?.refreshStepTableViewport?.();
+          mounted?.refs?.stepsScroll?.refresh();
+          mounted?.refs?.modelsScroll?.refresh();
         } else if (activeView === 'settings') {
-          settingsView.refs?.viewScrollbar?.refresh();
+          mounted?.refs?.viewScrollbar?.refresh();
         } else if (activeView === 'efficiency') {
-          convEfficiencyView.refs?.viewScrollbar?.refresh();
-          convEfficiencyView.refresh?.(false);
+          mounted?.refs?.viewScrollbar?.refresh();
+          mounted?.refresh?.(false);
         }
         syncStepsBadge();
         syncGlobalBridgeBanner();
@@ -374,11 +395,9 @@ export const App = defineComponent({
       globalBridgeNotice.destroy();
       sessionHeader.destroy();
       topPillNav.destroy();
-      overviewView.destroy();
-      consumptionView.destroy();
-      stepsView.destroy();
-      settingsView.destroy();
-      convEfficiencyView.destroy();
+      for (const view of Object.values(mountedViews)) {
+        view?.destroy?.();
+      }
     });
 
     return {
@@ -389,10 +408,21 @@ export const App = defineComponent({
         globalBridgeNotice,
         toastEl,
         toastActionBtn,
-        overviewView,
-        consumptionView,
-        stepsView,
-        settingsView,
+        get overviewView() {
+          return mountedViews.overview || null;
+        },
+        get consumptionView() {
+          return mountedViews.consumption || null;
+        },
+        get stepsView() {
+          return mountedViews.steps || null;
+        },
+        get settingsView() {
+          return mountedViews.settings || null;
+        },
+        get convEfficiencyView() {
+          return mountedViews.efficiency || null;
+        },
       },
     };
   },

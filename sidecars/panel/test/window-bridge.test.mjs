@@ -1318,8 +1318,8 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     const hoverWidgetsHost = hoverTipEl.querySelector('.wm-hover-widgets');
     assert.equal(
       hoverWidgetsHost.children.length,
-      3,
-      'Default hoverModules mounts 3 standalone widgets (metrics + context + quotas)'
+      0,
+      'Hover widgets remain lazily unmounted until first hover'
     );
     assert.equal(
       multiPanelEl.querySelector('.wm-multi-empty-hint'),
@@ -1331,6 +1331,11 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(ov.isMultiOpen(), false, 'Mutual exclusion closes unpinned multi-session panel');
     assert.equal(ov.isHoverOpen(), true);
     assert.equal(hoverTipEl.hasAttribute('hidden'), false);
+    assert.equal(
+      hoverWidgetsHost.children.length,
+      3,
+      'Default hoverModules mounts 3 standalone widgets (metrics + context + quotas) on first hover'
+    );
 
     // Transient mouseleave while pointer remains inside capsule rect (900..1080 x 6..32) must NOT close hover HUD
     capsuleBtn.dispatchEvent({ type: 'mouseleave', clientX: 960, clientY: 18 });
@@ -4795,16 +4800,17 @@ test('v1.5 feedback E2E: sticky bridge port/token across hot-reloads, CDP->HTTP 
     const popEl = portalHost.shadowRoot.querySelector('.wm-popover-panel');
     assert.equal(popEl.style.width, '540px', 'Base overview width starts at 540px');
 
-    // Switch to Steps tab (index 2 of top pill nav)
+    // Switch to Steps tab (index 2 of top pill nav — lazily mounts StepsDetailView on first visit)
     const navPills = popEl.querySelectorAll('.pill-tab');
+    navPills[2].dispatchEvent({ type: 'click', stopPropagation() {} });
+    await Promise.resolve();
+    await Promise.resolve();
     const tableViewport = popEl.querySelector('.table-viewport.is-step-table');
     const stepTable = tableViewport.querySelector('.steps-data-table');
     tableViewport.clientWidth = 506;
     popEl.offsetWidth = 540;
     stepTable.scrollWidth = 660;
     stepTable.offsetWidth = 660;
-
-    navPills[2].dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 25));
 
     // Adaptive width expands popover to fit wide 660px table (+ 34px chrome + 4px buffer = 698px)

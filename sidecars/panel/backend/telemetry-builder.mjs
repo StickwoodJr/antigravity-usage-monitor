@@ -22,12 +22,15 @@ import {
 } from '../trajectory-metrics.mjs';
 import {
   CLI_STATUS_SNAPSHOT_FILE,
+  TELEMETRY_STARTUP_SNAPSHOT_FILE,
   computeRuntimeCodeVersion,
   inFlightRequests,
+  loadJson,
   loadSettings,
   lsRuntimeEndpoint,
   roundMetric,
   saveJson,
+  saveJsonAsync,
 } from './config.mjs';
 import { getEndpointCacheStore } from './endpoint-registry.mjs';
 import { getContextWindowGroups, getContextWindowModels } from './context-windows.mjs';
@@ -62,17 +65,28 @@ import {
 const MAX_RECENT_QUICK_STATS = 30;
 const MAX_CONVERSATION_ASSEMBLY_CACHE = 8;
 const MAX_TELEMETRY_SNAPSHOT_ENDPOINTS = 8;
+const BOOT_SNAPSHOT_MAX_AGE_MS = 24 * 3600 * 1000;
+const BOOT_SNAPSHOT_WRITE_INTERVAL_MS = 15_000;
 const POOL_PRIORITY_ORDER = ['Gemini', 'Argon', 'Carbon', 'Claude & GPT'];
 const inFlightTelemetrySources = new Map();
+const inFlightAllTrajByEndpoint = new Map();
 const trajectoryModelFacts = new WeakMap();
 let agentStepPrepCache = new WeakMap();
 const conversationAssemblyCache = new Map();
 const lastCompletedTelemetrySnapshotsByEndpoint = new Map();
+let cachedBootStartupSnapshot = null;
+let bootStartupSnapshotLoaded = false;
+let lastBootStartupSnapshotWriteAtMs = 0;
 
 export function clearTelemetryBuilderMemo(endpointId = null) {
   if (endpointId) {
     const epKey = String(endpointId);
     lastCompletedTelemetrySnapshotsByEndpoint.delete(epKey);
+    if (epKey === LOCAL_ENDPOINT_ID) {
+      cachedBootStartupSnapshot = null;
+      bootStartupSnapshotLoaded = false;
+      lastBootStartupSnapshotWriteAtMs = 0;
+    }
     const prefix = `${epKey}::`;
     for (const key of Array.from(conversationAssemblyCache.keys())) {
       if (key.startsWith(prefix)) {
@@ -85,7 +99,94 @@ export function clearTelemetryBuilderMemo(endpointId = null) {
   agentStepPrepCache = new WeakMap();
   conversationAssemblyCache.clear();
   lastCompletedTelemetrySnapshotsByEndpoint.clear();
+  cachedBootStartupSnapshot = null;
+  bootStartupSnapshotLoaded = false;
+  lastBootStartupSnapshotWriteAtMs = 0;
   clearUsageAggregatorMemo();
+}
+
+function readBootStartupSnapshotCached() {
+  if (bootStartupSnapshotLoaded) return cachedBootStartupSnapshot;
+  bootStartupSnapshotLoaded = true;
+  if (lsRuntimeEndpoint.addr === 'test.invalid') return null;
+  try {
+    const raw = loadJson(TELEMETRY_STARTUP_SNAPSHOT_FILE, null);
+    if (!raw || typeof raw !== 'object' || !raw.payload || typeof raw.payload !== 'object') {
+      return null;
+    }
+    const savedAtMs = Number(raw.savedAtMs || 0);
+    if (!savedAtMs || Date.now() - savedAtMs > BOOT_SNAPSHOT_MAX_AGE_MS) {
+      return null;
+    }
+    if (!raw.payload.activeConversation || !Array.isArray(raw.payload.conversations)) {
+      return null;
+    }
+    cachedBootStartupSnapshot = raw.payload;
+    return cachedBootStartupSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+function tryBuildBootStartupTelemetry(requestedConvId, filterOpts = {}) {
+  const snap = readBootStartupSnapshotCached();
+  if (!snap) return null;
+  const scope = String(filterOpts?.scope || '');
+  if (scope === 'consumption' || scope === 'consumption-presets') {
+    return null;
+  }
+  const reqId = String(requestedConvId || '').trim().toLowerCase();
+  const snapActiveId = String(snap.activeConversation?.cascadeId || '').trim().toLowerCase();
+  if (reqId && snapActiveId && reqId !== snapActiveId) {
+    return null;
+  }
+  return {
+    ...snap,
+    timestamp: new Date().toISOString(),
+    uiBundleVersion: computeRuntimeCodeVersion(),
+    settings: loadSettings(),
+    bootSnapshot: true,
+  };
+}
+
+function compactPayloadForBootSnapshot(finalPayload) {
+  const ac = finalPayload?.activeConversation;
+  if (!ac || typeof ac !== 'object') return finalPayload;
+  const trimSteps = (arr, limit) =>
+    Array.isArray(arr) && arr.length > limit ? arr.slice(arr.length - limit) : arr;
+  const compactAgents = Array.isArray(ac.agents)
+    ? ac.agents.map((ag) =>
+        ag && typeof ag === 'object' && Array.isArray(ag.recentSteps) && ag.recentSteps.length > 10
+          ? { ...ag, recentSteps: trimSteps(ag.recentSteps, 10) }
+          : ag
+      )
+    : ac.agents;
+  return {
+    ...finalPayload,
+    activeConversation: {
+      ...ac,
+      recentSteps: trimSteps(ac.recentSteps, 20),
+      agents: compactAgents,
+    },
+  };
+}
+
+function persistBootStartupSnapshotAsync(finalPayload, nowMs) {
+  if (
+    lastBootStartupSnapshotWriteAtMs > 0 &&
+    nowMs - lastBootStartupSnapshotWriteAtMs < BOOT_SNAPSHOT_WRITE_INTERVAL_MS
+  ) {
+    return;
+  }
+  lastBootStartupSnapshotWriteAtMs = nowMs;
+  const compact = compactPayloadForBootSnapshot(finalPayload);
+  cachedBootStartupSnapshot = compact;
+  bootStartupSnapshotLoaded = true;
+  saveJsonAsync(
+    TELEMETRY_STARTUP_SNAPSHOT_FILE,
+    { savedAtMs: nowMs, payload: compact },
+    { indent: 0 }
+  );
 }
 
 /**
@@ -796,24 +897,46 @@ export function buildAgentUnitTelemetry({
   };
 }
 
+function getDedupedAllTrajectoriesRpc(endpoint = null, forceRefresh = false) {
+  if (forceRefresh) {
+    return callLsRpc('GetAllCascadeTrajectories', {}, 5000, endpoint).catch(() => ({}));
+  }
+  const epKey = endpoint?.isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
+  const existing = inFlightAllTrajByEndpoint.get(epKey);
+  if (existing) return existing;
+  const pending = callLsRpc('GetAllCascadeTrajectories', {}, 5000, endpoint)
+    .catch(() => ({}))
+    .finally(() => {
+      if (inFlightAllTrajByEndpoint.get(epKey) === pending) {
+        inFlightAllTrajByEndpoint.delete(epKey);
+      }
+    });
+  inFlightAllTrajByEndpoint.set(epKey, pending);
+  return pending;
+}
+
 async function readTelemetrySources(
   requestedConvId,
   forceQuotaRefresh,
   currentAccountName,
   accountScope,
   userStatus,
-  endpoint = null
+  endpoint = null,
+  prefetched = null
 ) {
   const isRemote = Boolean(endpoint && endpoint.isRemote);
-  const localSummaries = isRemote
-    ? { available: false, summariesObj: {}, sideQuestionParents: {} }
-    : readLocalSummarySnapshot(undefined, { forceRefresh: forceQuotaRefresh });
+  const localSummaries =
+    prefetched?.localSummaries ||
+    (isRemote
+      ? { available: false, summariesObj: {}, sideQuestionParents: {} }
+      : readLocalSummarySnapshot(undefined, { forceRefresh: forceQuotaRefresh }));
   const [allTrajRes, officialQuotaInfo, contextModelCatalog] = await Promise.all([
     localSummaries.available
       ? Promise.resolve(null)
-      : callLsRpc('GetAllCascadeTrajectories', {}, 5000, endpoint).catch(() => ({})),
+      : prefetched?.allTrajPromise ||
+        getDedupedAllTrajectoriesRpc(endpoint, forceQuotaRefresh),
     userStatus ? getOfficialQuotaSummary(forceQuotaRefresh, currentAccountName, endpoint) : null,
-    getContextModelCatalog(endpoint),
+    prefetched?.contextModelCatalogPromise || getContextModelCatalog(endpoint),
   ]);
 
   const sessions = await enumerateAndSyncConversations({
@@ -835,11 +958,18 @@ function getTelemetrySources(
   currentAccountName,
   accountScope,
   userStatus,
-  endpoint = null
+  endpoint = null,
+  prefetched = null
 ) {
   const endpointKey = endpoint?.isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
   const read = () => readTelemetrySources(
-    requestedConvId, forceQuotaRefresh, currentAccountName, accountScope, userStatus, endpoint
+    requestedConvId,
+    forceQuotaRefresh,
+    currentAccountName,
+    accountScope,
+    userStatus,
+    endpoint,
+    prefetched
   );
   if (forceQuotaRefresh) return read();
   const key = JSON.stringify([endpointKey, requestedConvId || '', accountScope, Boolean(userStatus)]);
@@ -1892,6 +2022,21 @@ export async function buildTelemetryPayloadInternal(
   const cacheStore = getEndpointCacheStore(endpoint);
 
   const settings = loadSettings();
+  const localSummaries = isRemote
+    ? { available: false, summariesObj: {}, sideQuestionParents: {} }
+    : readLocalSummarySnapshot(undefined, { forceRefresh: forceQuotaRefresh });
+  const canPrefetchOnCurrentEndpoint = Boolean(
+    !isRemote && (lsRuntimeEndpoint.baseUrl || lsRuntimeEndpoint.addr === 'test.invalid')
+  );
+  let prefetched = canPrefetchOnCurrentEndpoint
+    ? {
+        localSummaries,
+        allTrajPromise: localSummaries.available
+          ? null
+          : getDedupedAllTrajectoriesRpc(endpoint, forceQuotaRefresh),
+        contextModelCatalogPromise: getContextModelCatalog(endpoint),
+      }
+    : { localSummaries, allTrajPromise: null, contextModelCatalogPromise: null };
   let userStatus = await callLsRpc('GetUserStatus', {}, 5000, endpoint)
     .then((data) => data?.userStatus)
     .catch(() => null);
@@ -1911,6 +2056,7 @@ export async function buildTelemetryPayloadInternal(
       lsRuntimeEndpoint.baseUrl &&
       (lsRuntimeEndpoint.baseUrl !== prevBaseUrl || lsRuntimeEndpoint.csrfToken !== prevCsrf)
     ) {
+      prefetched = { localSummaries, allTrajPromise: null, contextModelCatalogPromise: null };
       userStatus = await callLsRpc('GetUserStatus', {})
         .then((data) => data?.userStatus)
         .catch(() => null);
@@ -1921,7 +2067,7 @@ export async function buildTelemetryPayloadInternal(
     userStatus && !userStatus.userTier && !userStatus.planStatus ? 'signedOut' : 'unknown';
   const accountScope = accountStatus === 'signedOut' ? null : currentAccountName;
   const { officialQuotaInfo, contextModelCatalog, sessions } = await getTelemetrySources(
-    requestedConvId, forceQuotaRefresh, currentAccountName, accountScope, userStatus, endpoint
+    requestedConvId, forceQuotaRefresh, currentAccountName, accountScope, userStatus, endpoint, prefetched
   );
   const { conversations, activeConvSummary, activeCascadeId } = sessions;
 
@@ -2553,10 +2699,16 @@ export async function buildTelemetryPayloadInternal(
   });
 
   if (!isRemote && lsRuntimeEndpoint.addr !== 'test.invalid') {
+    const nowMs = Date.now();
     try {
-      saveJson(CLI_STATUS_SNAPSHOT_FILE, buildCliStatusSnapshot(finalPayload, Date.now()));
+      saveJsonAsync(CLI_STATUS_SNAPSHOT_FILE, buildCliStatusSnapshot(finalPayload, nowMs));
     } catch {
       // 快照落盘属于旁路辅助能力，任何异常绝不阻断主遥测响应
+    }
+    try {
+      persistBootStartupSnapshotAsync(finalPayload, nowMs);
+    } catch {
+      // 启动快照落盘属于旁路加速能力，绝不阻断主遥测响应
     }
   }
 
@@ -2946,6 +3098,39 @@ export function buildTelemetryPayload(
   }
   const rangeSig = `${filterOpts.range || 'all'}:${filterOpts.startMs || 0}:${filterOpts.endMs || 0}`;
   const key = `${endpointKey}::${requestedConvId || '__auto__'}::${forceQuotaRefresh ? 'force' : 'normal'}::${rangeSig}`;
+  if (
+    !forceQuotaRefresh &&
+    endpointKey === LOCAL_ENDPOINT_ID &&
+    lsRuntimeEndpoint.addr !== 'test.invalid' &&
+    !filterOpts?.waitForLive &&
+    !lastCompletedTelemetrySnapshotsByEndpoint.has(LOCAL_ENDPOINT_ID)
+  ) {
+    const bootPayload = tryBuildBootStartupTelemetry(requestedConvId, filterOpts);
+    if (bootPayload) {
+      if (!inFlightRequests.has(key)) {
+        let bgResolve;
+        const bg = new Promise((resolve) => {
+          bgResolve = resolve;
+        });
+        inFlightRequests.set(key, bg);
+        const kick = () => {
+          buildTelemetryPayloadInternal(requestedConvId, false, filterOpts)
+            .catch(() => null)
+            .finally(() => {
+              inFlightRequests.delete(key);
+              bgResolve(null);
+            });
+        };
+        if (typeof setTimeout === 'function') {
+          const t = setTimeout(kick, 0);
+          if (t && typeof t.unref === 'function') t.unref();
+        } else {
+          Promise.resolve().then(kick);
+        }
+      }
+      return Promise.resolve(bootPayload);
+    }
+  }
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key);
   }

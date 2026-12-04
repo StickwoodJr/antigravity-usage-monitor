@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
+import { compactCssText, compactJs } from '../shared/js-compactor.mjs';
 
 const PANEL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -585,9 +586,9 @@ export function buildBundle(panelDir = PANEL_DIR) {
     cssOrder
       .map(
         (rel) =>
-          `/* --- ${rel} --- */\n${readFileSync(join(panelDir, rel), 'utf8').replace(/\r\n/g, '\n').trim()}`
+          `/* --- ${rel} --- */\n${compactCssText(readFileSync(join(panelDir, rel), 'utf8'))}`
       )
-      .join('\n\n') + '\n';
+      .join('\n') + '\n';
 
   const jsOrder = [
     'shared/settings-normalization.mjs',
@@ -714,7 +715,8 @@ export function buildBundle(panelDir = PANEL_DIR) {
     })
     .join('\n\n');
 
-  const jsBundle = `(() => {\n'use strict';\n\n${innerModules}\n})();\n`;
+  const rawJsBundle = `(() => {\n'use strict';\n\n${innerModules}\n})();\n`;
+  const jsBundle = `${compactJs(rawJsBundle)}\n`;
   new Script(jsBundle, { filename: 'app.js' });
 
   const ver = Date.now();

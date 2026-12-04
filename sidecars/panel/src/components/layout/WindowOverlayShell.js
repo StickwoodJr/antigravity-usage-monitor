@@ -2503,7 +2503,20 @@ export function mountWindowOverlay() {
   portalHost.id = PORTAL_HOST_ID;
   portalHost.className = 'wm-portal-host';
   const portalShadow = portalHost.attachShadow({ mode: 'open' });
-  attachShadowStyles(portalShadow, stylesCss, { slimCapsule: false });
+  let portalStylesAttached = false;
+  if (
+    stylesCss &&
+    typeof CSSStyleSheet === 'function' &&
+    Array.isArray(portalShadow.adoptedStyleSheets)
+  ) {
+    attachShadowStyles(portalShadow, stylesCss, { slimCapsule: false });
+    portalStylesAttached = true;
+  }
+  function ensurePortalStyles() {
+    if (portalStylesAttached) return;
+    portalStylesAttached = true;
+    attachShadowStyles(portalShadow, stylesCss, { slimCapsule: false });
+  }
 
   const initialSettings = telemetryStore.getState().telemetry?.settings;
 
@@ -2529,17 +2542,22 @@ export function mountWindowOverlay() {
   );
 
   const hoverWidgetsContainer = h('div', { className: 'wm-hover-widgets' });
-  const hoverWidgetHost = createDynamicWidgetHost({
-    containerEl: hoverWidgetsContainer,
-    mode: 'hover',
-    isVisibleFn: () => Boolean(tooltipOpen && !disposed),
-    initialModuleKeys: DEFAULT_CLIENT_HOVER_MODULES,
-    getCtxAgentId: () =>
-      resolveOverlayCtxInspectorAgentId(
-        telemetryStore.getState().telemetry,
-        uiStore.getState().ctxInspectorAgentId
-      ),
-  });
+  let hoverWidgetHost = null;
+  function ensureHoverWidgetHost() {
+    if (hoverWidgetHost) return hoverWidgetHost;
+    hoverWidgetHost = createDynamicWidgetHost({
+      containerEl: hoverWidgetsContainer,
+      mode: 'hover',
+      isVisibleFn: () => Boolean(tooltipOpen && !disposed),
+      initialModuleKeys: DEFAULT_CLIENT_HOVER_MODULES,
+      getCtxAgentId: () =>
+        resolveOverlayCtxInspectorAgentId(
+          telemetryStore.getState().telemetry,
+          uiStore.getState().ctxInspectorAgentId
+        ),
+    });
+    return hoverWidgetHost;
+  }
 
   const hoverTipEl = h(
     'div',
@@ -2550,7 +2568,7 @@ export function mountWindowOverlay() {
     [hoverUpdateBar, hoverWidgetsContainer]
   );
 
-  // 左侧多会话实时看板浮层（受控复用 LiveActivityWidget，保持零硬编码与同一套计时器状态机）
+  // 左侧多会话实时看板浮层（受控复用 LiveActivityWidget，按需懒挂载，消除冷启动 DOM 开销）
   const multiPinBadge = h('span', {
     className: 'wm-pin-badge',
     hidden: true,
@@ -2567,18 +2585,8 @@ export function mountWindowOverlay() {
       multiEmptyTextEl,
     ]),
   ]);
-  const multiRunningWidget = LiveActivityWidget({
-    defaultExpandRunningSubs: true,
-    showSessionExtras: true,
-    isVisibleFn: () => Boolean(multiOpen && !document.hidden && !disposed),
-    onSelectSession: inspectSessionInMonitor,
-    onLayoutChange: () => {
-      if (multiOpen) {
-        patchClasses(multiPanelEl, { 'is-instant': true });
-        positionFloatingElements();
-      }
-    },
-  });
+  let multiRunningWidget = null;
+  const multiRunningSlotEl = h('div', { className: 'wm-multi-list-slot' });
 
   const multiTitleTextEl = h('span', { text: t('multi.title') });
   const multiHeaderEl = h('div', { className: 'panel-header wm-multi-header' }, [
@@ -2611,8 +2619,26 @@ export function mountWindowOverlay() {
         }
       },
     },
-    [multiHeaderEl, multiEmptyEl, multiRunningWidget.el]
+    [multiHeaderEl, multiEmptyEl, multiRunningSlotEl]
   );
+
+  function ensureMultiRunningWidget() {
+    if (multiRunningWidget) return multiRunningWidget;
+    multiRunningWidget = LiveActivityWidget({
+      defaultExpandRunningSubs: true,
+      showSessionExtras: true,
+      isVisibleFn: () => Boolean(multiOpen && !document.hidden && !disposed),
+      onSelectSession: inspectSessionInMonitor,
+      onLayoutChange: () => {
+        if (multiOpen) {
+          patchClasses(multiPanelEl, { 'is-instant': true });
+          positionFloatingElements();
+        }
+      },
+    });
+    multiRunningSlotEl.appendChild(multiRunningWidget.el);
+    return multiRunningWidget;
+  }
 
   // 完整四标签悬浮容器（首次打开主弹窗时按需懒挂载 App，彻底消除宿主窗口冷启动开销）
   uiStore.setState({ monitorVisible: false });
@@ -2932,6 +2958,24 @@ export function mountWindowOverlay() {
     turnSummarySyncCount: 0,
     turnSummaryMaxMs: 0,
   };
+
+  let turnSummaryRafId = 0;
+  function scheduleChatTurnSummaries() {
+    if (disposed) return;
+    const raf =
+      (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame.bind(window)
+        : null) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+    if (!raf) {
+      syncChatTurnSummaries();
+      return;
+    }
+    if (turnSummaryRafId) return;
+    turnSummaryRafId = raf(() => {
+      turnSummaryRafId = 0;
+      if (!disposed) syncChatTurnSummaries();
+    });
+  }
 
   function syncChatTurnSummaries() {
     if (disposed) return;
@@ -3834,14 +3878,16 @@ export function mountWindowOverlay() {
     patchClasses(multiPanelEl, { 'is-instant': Boolean(instant && multiOpen) });
     patchAttr(multiPanelEl, 'hidden', !multiOpen);
     if (multiOpen) {
+      ensurePortalStyles();
+      ensureMultiRunningWidget();
       renderCapsuleTelemetry();
-      multiRunningWidget.refs.resumeTicker();
+      multiRunningWidget?.refs?.resumeTicker();
       positionFloatingElements();
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => positionFloatingElements());
       }
     } else {
-      multiRunningWidget.refs.pauseTicker();
+      multiRunningWidget?.refs?.pauseTicker();
     }
   }
 
@@ -3872,14 +3918,15 @@ export function mountWindowOverlay() {
     patchClasses(hoverTipEl, { 'is-instant': Boolean(instant && targetOpen) });
     patchAttr(hoverTipEl, 'hidden', !tooltipOpen);
     if (tooltipOpen) {
+      ensurePortalStyles();
       renderHoverWidgets();
-      hoverWidgetHost.resumeTickers();
+      hoverWidgetHost?.resumeTickers();
       positionFloatingElements();
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => positionFloatingElements());
       }
     } else {
-      hoverWidgetHost.pauseTickers();
+      hoverWidgetHost?.pauseTickers();
     }
   }
 
@@ -3894,6 +3941,7 @@ export function mountWindowOverlay() {
     if (popoverOpen === targetOpen) return;
     popoverOpen = targetOpen;
     if (popoverOpen) {
+      ensurePortalStyles();
       ensureAppMounted();
     }
     patchClasses(capsuleBtn, { 'is-open': popoverOpen });
@@ -3926,7 +3974,7 @@ export function mountWindowOverlay() {
     runningSwarmCount = 0
   ) {
     if (!multiOpen || document.hidden) {
-      multiRunningWidget.refs.pauseTicker();
+      multiRunningWidget?.refs?.pauseTicker();
       return;
     }
     const isPureSwarm = runningSubCount > 0 && runningSwarmCount === runningSubCount;
@@ -3942,7 +3990,7 @@ export function mountWindowOverlay() {
         : t('multi.allIdle')
     );
     patchAttr(multiEmptyEl, 'hidden', runningCount > 0);
-    multiRunningWidget.refs.update({
+    ensureMultiRunningWidget().refs.update({
       items: rawRunningList,
       hostRouteConversationId,
     });
@@ -3950,7 +3998,7 @@ export function mountWindowOverlay() {
 
   function renderHoverWidgets() {
     const { telemetry, minuteTick } = telemetryStore.getState();
-    hoverWidgetHost.update({
+    ensureHoverWidgetHost().update({
       moduleKeys: normalizeClientHoverModules(telemetry?.settings?.hoverModules),
       data: telemetry,
       minuteTick: Number(minuteTick || Math.floor(Date.now() / 30000)),
@@ -3990,7 +4038,7 @@ export function mountWindowOverlay() {
       patchClasses(multiBtn, { 'is-running': false, 'is-waiting': false });
       patchCapsuleOdometerText(multiLabel, t('capsule.multiZero'), { resetKey: 'multi' });
       patchText(multiRunningMetaEl, t('multi.loading'));
-      multiRunningWidget.refs.stopLiveTicker();
+      multiRunningWidget?.refs?.stopLiveTicker();
 
       applyCapsuleSlots(slotKeys, { hasTelemetry: false });
       return;
@@ -4093,7 +4141,7 @@ export function mountWindowOverlay() {
       renderHoverWidgets();
       positionFloatingElements();
     }
-    syncChatTurnSummaries();
+    scheduleChatTurnSummaries();
     } finally {
       const dt = Math.max(
         0,
@@ -4258,7 +4306,7 @@ export function mountWindowOverlay() {
   const onVisibilityChange = () => {
     if (document.hidden) {
       uiStore.setState({ monitorVisible: false });
-      multiRunningWidget.refs.pauseTicker();
+      multiRunningWidget?.refs?.pauseTicker();
       hasPointerCoords = false;
       if (tooltipOpen) {
         setTooltipOpen(false);
@@ -4714,7 +4762,7 @@ export function mountWindowOverlay() {
         multiLeaveTimer = null;
       }
       clearPendingSidebarOpenTimers();
-      multiRunningWidget.refs.stopLiveTicker();
+      multiRunningWidget?.refs?.stopLiveTicker();
       if (dockRafId && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(dockRafId);
         dockRafId = 0;
@@ -4723,7 +4771,7 @@ export function mountWindowOverlay() {
         cancelAnimationFrame(pinBottomRaf);
         pinBottomRaf = 0;
       }
-      if (hostDomRafId || themeSyncRafId) {
+      if (hostDomRafId || themeSyncRafId || turnSummaryRafId) {
         const cancelRaf =
           (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
             ? window.cancelAnimationFrame.bind(window)
@@ -4735,6 +4783,10 @@ export function mountWindowOverlay() {
         if (themeSyncRafId) {
           cancelRaf?.(themeSyncRafId);
           themeSyncRafId = 0;
+        }
+        if (turnSummaryRafId) {
+          cancelRaf?.(turnSummaryRafId);
+          turnSummaryRafId = 0;
         }
       }
       stopPolling();
@@ -4770,10 +4822,10 @@ export function mountWindowOverlay() {
       cachedConvContainerAt = 0;
       turnSummaryExpandedState.clear();
       try {
-        multiRunningWidget.destroy();
+        multiRunningWidget?.destroy();
       } catch {}
       try {
-        hoverWidgetHost.destroy();
+        hoverWidgetHost?.destroy();
       } catch {}
       try {
         appInstance?.destroy?.();
