@@ -1114,3 +1114,231 @@ test('efficiency-compare-bridge: auto-closes Usage Efficiency tab when empty & s
     effApi.destroy();
   }
 });
+
+test('v2.39.0 sidebar alignment: pinned-tabs & efficiency-compare-bridge handle Group By Status, Pinned, Cloud projects, Fork/Move to Project menus, and drag-safe star buttons', () => {
+  const CID_STATUS = 'aaaa1111-1111-4111-8111-111111111111';
+  const CID_CLOUD = 'bbbb2222-2222-4222-8222-222222222222';
+  const env = mountPinnedTabsSandbox({ pathname: `/c/${CID_STATUS}` });
+  const { document, sbPane: sidebarSplit, api } = env;
+  const body = document.body;
+
+  const mockReduxStore = {
+    getState() {
+      return {
+        trajectorySummaries: {
+          summaries: {
+            [CID_STATUS]: {
+              summary: {
+                title: 'Status Grouped Session',
+                workspaces: [{ workspaceFolderAbsoluteUri: 'file:///home/dev/Usage%20Monitor' }],
+              },
+            },
+            [CID_CLOUD]: {
+              summary: {
+                title: 'Cloud Session',
+                workspaces: [{ displayName: 'OPS345 Final Prep' }],
+              },
+            },
+          },
+        },
+      };
+    },
+  };
+  const sbRoot = document.querySelector('[data-testid="sidebar-split"]') || sidebarSplit;
+  sbRoot.__reactFiber$test = { memoizedProps: { store: mockReduxStore }, return: null };
+
+  // Build v2.39.0 sidebar structure: Group By: Status + Cloud project header container + custom window controls
+  const statusGroup = document.createElement('div');
+  statusGroup.setAttribute('data-testid', 'session-status-group');
+  const statusToggle = document.createElement('button');
+  statusToggle.setAttribute('data-testid', 'session-status-group-toggle');
+  statusToggle.textContent = 'Running';
+  const statusList = document.createElement('div');
+  statusList.setAttribute('data-testid', 'session-status-group-list');
+  const statusRow = document.createElement('div');
+  statusRow.setAttribute('data-testid', 'conversation-row-sidebar');
+  statusRow.setAttribute('data-cascade-id', CID_STATUS);
+  const statusTitle = document.createElement('span');
+  statusTitle.className = 'truncate';
+  statusTitle.textContent = 'Status Grouped Session';
+  statusRow.appendChild(statusTitle);
+  statusList.appendChild(statusRow);
+  statusGroup.appendChild(statusToggle);
+  statusGroup.appendChild(statusList);
+
+  const projContainer = document.createElement('div');
+  projContainer.setAttribute('data-testid', 'project-header-container');
+  const cloudHeader = document.createElement('button');
+  cloudHeader.setAttribute('data-testid', 'project-header');
+  cloudHeader.setAttribute('data-project-card', 'true');
+  cloudHeader.setAttribute('data-project-label', 'OPS345 Final Prep');
+  cloudHeader.setAttribute('data-project-icon', 'cloud');
+  cloudHeader.setAttribute('data-location-id', 'cloud-ops345');
+  const iconSpan = document.createElement('span');
+  iconSpan.setAttribute('data-testid', 'project-header-icon');
+  iconSpan.textContent = 'cloud';
+  const badgeSpan = document.createElement('span');
+  badgeSpan.setAttribute('data-testid', 'project-header-badge');
+  badgeSpan.textContent = '3';
+  const lblSpan = document.createElement('span');
+  lblSpan.className = 'truncate';
+  lblSpan.textContent = 'OPS345 Final Prep';
+  cloudHeader.appendChild(iconSpan);
+  cloudHeader.appendChild(lblSpan);
+  cloudHeader.appendChild(badgeSpan);
+  const cloudActions = document.createElement('div');
+  cloudActions.setAttribute('data-testid', 'project-header-actions');
+  const cloudMenuTrigger = document.createElement('button');
+  cloudMenuTrigger.setAttribute('aria-haspopup', 'menu');
+  cloudMenuTrigger.textContent = '...';
+  cloudActions.appendChild(cloudMenuTrigger);
+  projContainer.appendChild(cloudHeader);
+  projContainer.appendChild(cloudActions);
+
+  const cloudRow = document.createElement('div');
+  cloudRow.setAttribute('data-testid', 'conversation-row-sidebar');
+  cloudRow.setAttribute('data-cascade-id', CID_CLOUD);
+  const cloudTitle = document.createElement('span');
+  cloudTitle.className = 'truncate';
+  cloudTitle.textContent = 'Cloud Session';
+  cloudRow.appendChild(cloudTitle);
+
+  const cloudSection = document.createElement('div');
+  cloudSection.appendChild(projContainer);
+  cloudSection.appendChild(cloudRow);
+
+  sidebarSplit.appendChild(statusGroup);
+  sidebarSplit.appendChild(cloudSection);
+
+  // Add top-right custom window controls overlapping hostCol right edge
+  const customWinControls = document.createElement('div');
+  customWinControls.setAttribute('data-testid', 'custom-window-controls');
+  customWinControls.setRect({ left: 880, right: 1000, top: 0, bottom: 36, width: 120, height: 36 });
+  body.appendChild(customWinControls);
+
+  try {
+    api.sync({ pinnedTabs: 'on' });
+
+    const starBtn = statusRow.querySelector('.ag-pt-star-btn');
+    assert.ok(starBtn, 'Star button injected on status-grouped row');
+    assert.equal(starBtn.getAttribute('draggable'), 'false', 'Star button must disable drag to avoid interfering with drag-to-mention/project');
+
+    let dragPrevented = false;
+    let dragStopped = false;
+    starBtn.dispatchEvent({
+      type: 'dragstart',
+      preventDefault() { dragPrevented = true; },
+      stopPropagation() { dragStopped = true; },
+    });
+    assert.equal(dragPrevented, true, 'Star button dragstart must preventDefault');
+    assert.equal(dragStopped, true, 'Star button dragstart must stopPropagation');
+
+    // Pin status-grouped row -> falls back to Redux trajectorySummaries project name
+    starBtn.click();
+    api.refresh();
+    const tabs = api.getTabs();
+    assert.equal(tabs.length, 1);
+    assert.equal(tabs[0].id, CID_STATUS);
+    assert.equal(tabs[0].project, 'Usage Monitor', 'Group By: Status row must resolve project via Redux summary fallback');
+
+    // Pin cloud project row -> reads clean data-project-label without icon/badge text
+    const cloudStar = cloudRow.querySelector('.ag-pt-star-btn');
+    assert.ok(cloudStar);
+    cloudStar.click();
+    api.refresh();
+    const tabs2 = api.getTabs();
+    assert.equal(tabs2[1].project, 'OPS345 Final Prep', 'Cloud project header must extract data-project-label cleanly');
+
+    // Top-right window controls inset applied cleanly
+    const bar = document.getElementById('ag-prism-pinned-tabs');
+    assert.equal(bar.style.getPropertyValue('--ag-pt-right-inset'), '120px', 'Pinned tab bar reserves inset for top-right custom-window-controls');
+  } finally {
+    api.destroy();
+  }
+
+  // Also test efficiency-compare-bridge against the same v2.39.0 DOM + Redux store
+  const storage = createStorageMock();
+  const winListeners = new Map();
+  const windowObj = {
+    location: { pathname: `/c/${CID_STATUS}`, host: '127.0.0.1:45929' },
+    localStorage: storage,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of winListeners.get(ev.type) || []) fn(ev);
+    },
+    __AGUsageMonitorOverlay: {
+      openEfficiencyComparison() { return true; },
+      syncEfficiencyCompareItems() {},
+      closeEfficiencyComparison() { return true; },
+    },
+  };
+  const mutObservers = [];
+  const effSandbox = {
+    window: windowObj,
+    document,
+    localStorage: storage,
+    setTimeout,
+    clearTimeout,
+    KeyboardEvent: class { constructor(type) { this.type = type; } },
+    CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: class {
+      constructor(cb) { this._cb = cb; mutObservers.push(this); }
+      observe() {}
+      disconnect() {}
+      emitAdded(node) { this._cb([{ type: 'childList', target: body, addedNodes: [node], removedNodes: [] }]); }
+    },
+    console,
+  };
+  effSandbox.globalThis = effSandbox;
+  vm.runInNewContext(fs.readFileSync(EFF_BRIDGE_PATH, 'utf8'), effSandbox, {
+    filename: 'efficiency-compare-bridge.js',
+  });
+  const effApi = effSandbox.__agPrismEfficiencyCompare;
+  effApi.sync();
+
+  try {
+    // 1. Conversation menu with v2.39 "Fork" & "Move to Project" on a Group By: Status row
+    windowObj.dispatchEvent({ type: 'contextmenu', target: statusRow });
+    const convMenu = document.createElement('div');
+    convMenu.setAttribute('data-testid', 'context-menu-popup');
+    convMenu.setAttribute('role', 'menu');
+    for (const label of ['Fork', 'Move to Project']) {
+      const mi = document.createElement('div');
+      mi.setAttribute('role', 'menuitem');
+      mi.textContent = label;
+      convMenu.appendChild(mi);
+    }
+    body.appendChild(convMenu);
+    for (const obs of mutObservers) obs.emitAdded(convMenu);
+    const effConvItem = convMenu.querySelector('.ag-eff-menu-item[data-eff-kind="conversation"]');
+    const effProjItem = convMenu.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(effConvItem, 'v2.39 Fork/Move to Project conversation menu must receive Usage efficiency');
+    assert.ok(effProjItem, 'Group By: Status row must still receive Project efficiency via Redux summary fallback');
+    assert.equal(effProjItem.getAttribute('data-ag-eff-project'), 'usage monitor');
+    convMenu.remove();
+
+    // 2. Cloud project header container action trigger resolves exact data-project-label
+    windowObj.dispatchEvent({ type: 'pointerdown', button: 0, target: cloudMenuTrigger });
+    const projMenu = document.createElement('div');
+    projMenu.setAttribute('data-testid', 'context-menu-popup');
+    projMenu.setAttribute('role', 'menu');
+    const pm = document.createElement('div');
+    pm.setAttribute('role', 'menuitem');
+    pm.textContent = 'New Conversation';
+    projMenu.appendChild(pm);
+    body.appendChild(projMenu);
+    for (const obs of mutObservers) obs.emitAdded(projMenu);
+    const cloudProjItem = projMenu.querySelector('.ag-eff-menu-item[data-eff-kind="project"]');
+    assert.ok(cloudProjItem, 'Cloud project-header-container action menu must receive Project efficiency');
+    assert.equal(cloudProjItem.getAttribute('data-ag-eff-project'), 'ops345 final prep');
+    projMenu.remove();
+  } finally {
+    effApi.destroy();
+  }
+});

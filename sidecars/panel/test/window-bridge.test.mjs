@@ -3672,11 +3672,21 @@ test('Composer mount mode (输入框挂载) docks capsule immediately left of Au
     assert.equal(capsuleHost.parentNode, rightCluster);
     assert.equal(capsuleHost.nextElementSibling, autoWrap, 'Capsule sits immediately to the left of Auto wrapper');
 
-    // 2. Switching mode label from "Auto" to "Ask" preserves composer docking next to that mode button
+    // 2. Switching mode label from "Auto" to "Ask" or v2.39 "Request Review" (even with native context-usage-indicator) preserves composer docking
     autoLabel.textContent = 'Ask';
     assert.equal(ov.ensureAlive(), true);
     assert.equal(capsuleHost.getAttribute('data-dock'), 'composer');
     assert.equal(capsuleHost.nextElementSibling, autoWrap);
+
+    const ctxUsageBtn = makeCompNode('button', { left: 930, right: 958, top: 808, bottom: 838, width: 28, height: 30 });
+    ctxUsageBtn.setAttribute('data-testid', 'context-usage-indicator');
+    ctxUsageBtn.setAttribute('aria-label', 'Context window 42% full');
+    rightCluster.insertBefore(ctxUsageBtn, autoWrap);
+    autoLabel.textContent = 'Request Review';
+    assert.equal(ov.ensureAlive(), true);
+    assert.equal(capsuleHost.getAttribute('data-dock'), 'composer');
+    assert.equal(capsuleHost.nextElementSibling, autoWrap, 'Request Review preset must still match composer mode dock anchor and skip context-usage-indicator');
+    rightCluster.removeChild(ctxUsageBtn);
 
     // 3. Opening popover when docked at bottom opens UPWARD (.is-above) above capsuleBtn.top (810)
     ov.open();

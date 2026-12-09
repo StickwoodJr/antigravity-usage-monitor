@@ -382,7 +382,16 @@
     const title = String(sum.title || sum.name || sum.summary || '').replace(/\s+/g, ' ').trim();
     const ws = sum.workspaces?.[0] || sum.workspace || null;
     const rawUri = String(ws?.workspaceFolderAbsoluteUri || ws?.rootUri || sum.workspacePath || '').trim();
-    const project = rawUri ? decodeURIComponent(rawUri.split(/[\\/]/).filter(Boolean).pop() || '') : '';
+    let project = '';
+    if (rawUri) {
+      const seg = rawUri.split(/[\\/]/).filter(Boolean).pop() || '';
+      try { project = decodeURIComponent(seg); } catch { project = seg; }
+    }
+    if (!project) {
+      project = String(ws?.displayName || ws?.name || sum.workspaceName || sum.projectName || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
     return title || project ? { title, project } : null;
   };
 
@@ -404,20 +413,54 @@
     return true;
   };
 
-  const extractRowProject = (row) => {
-    if (!row) return '';
-    let cur = row.parentElement;
-    for (let depth = 0; cur && depth < 5; cur = cur.parentElement, depth += 1) {
-      const header = cur.querySelector?.('[data-testid="project-header"]');
-      if (header && !header.contains(row)) {
-        return String(header.textContent || '').replace(/\s+/g, ' ').trim();
+  const readProjectHeaderLabel = (header) => {
+    if (!header) return '';
+    const attrLabel = String(header.getAttribute?.('data-project-label') || '').replace(/\s+/g, ' ').trim();
+    if (attrLabel) return attrLabel;
+    const trunc = header.querySelector?.('.truncate');
+    if (trunc) {
+      const txt = String(trunc.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt) return txt;
+    }
+    return String(header.textContent || '').replace(/\s+/g, ' ').trim();
+  };
+
+  const extractRowProject = (row, idHint = '') => {
+    if (!row) return idHint ? (readSummaryMeta(idHint)?.project || '') : '';
+    const inStatusGroup = Boolean(
+      row.closest?.('[data-testid="session-status-group"], [data-testid="session-status-group-list"]')
+    );
+    if (!inStatusGroup) {
+      let cur = row.parentElement;
+      for (let depth = 0; cur && depth < 5; cur = cur.parentElement, depth += 1) {
+        if (cur.querySelector?.('[data-testid="pinned-section-header"]')) break;
+        const headers = cur.querySelectorAll?.('[data-testid="project-header"]');
+        if (headers && headers.length === 1) {
+          const header = headers[0];
+          if (header && !header.contains(row)) {
+            const label = readProjectHeaderLabel(header);
+            if (label) return label;
+          }
+        } else if (headers && headers.length > 1) {
+          break;
+        }
+      }
+      const prev = row.previousElementSibling;
+      if (prev) {
+        const prevHdr =
+          prev.getAttribute?.('data-testid') === 'project-header'
+            ? prev
+            : prev.getAttribute?.('data-testid') === 'project-header-container'
+              ? prev.querySelector?.('[data-testid="project-header"]')
+              : null;
+        if (prevHdr) {
+          const label = readProjectHeaderLabel(prevHdr);
+          if (label) return label;
+        }
       }
     }
-    const prev = row.previousElementSibling;
-    if (prev && prev.getAttribute?.('data-testid') === 'project-header') {
-      return String(prev.textContent || '').replace(/\s+/g, ' ').trim();
-    }
-    return '';
+    const cid = idHint || rowIdCache.get(row) || row.dataset?.agPtRowId || extractRowConversationId(row);
+    return cid ? (readSummaryMeta(cid)?.project || '') : '';
   };
 
   const extractRowTitle = (row) => {
@@ -937,6 +980,28 @@
     const D = docOf();
     const host = bar.parentElement;
     if (!D || !host || typeof host.getBoundingClientRect !== 'function') return;
+    const hostRect = host.getBoundingClientRect();
+    const winControls = D.querySelector?.('[data-testid="custom-window-controls"]');
+    let rightOverlap = 0;
+    if (hostRect && winControls && typeof winControls.getBoundingClientRect === 'function') {
+      const wcRect = winControls.getBoundingClientRect();
+      if (
+        wcRect &&
+        wcRect.width > 0 &&
+        wcRect.height > 0 &&
+        wcRect.top < hostRect.top + 48 &&
+        wcRect.bottom > hostRect.top &&
+        wcRect.left < hostRect.right
+      ) {
+        rightOverlap = Math.max(0, Math.ceil(hostRect.right - wcRect.left));
+      }
+    }
+    if (rightOverlap > 0) {
+      bar.style?.setProperty?.('--ag-pt-right-inset', `${rightOverlap}px`);
+    } else {
+      bar.style?.removeProperty?.('--ag-pt-right-inset');
+    }
+
     const sbToggle = D.querySelector?.('[data-testid="sidebar-toggle"]');
     const overlay = sbToggle?.closest?.('div.absolute.left-0.top-0') || D.querySelector?.('div.absolute.left-0.top-0');
     if (!overlay || typeof overlay.getBoundingClientRect !== 'function') {
@@ -946,7 +1011,6 @@
       }
       return;
     }
-    const hostRect = host.getBoundingClientRect();
     const ovRect = overlay.getBoundingClientRect();
     if (!hostRect || !ovRect || ovRect.width <= 0) {
       if (lastLeftInsetPx !== null) {
@@ -1259,9 +1323,15 @@
         starBtn = D.createElement('button');
         starBtn.type = 'button';
         starBtn.className = 'ag-pt-star-btn';
+        starBtn.draggable = false;
+        starBtn.setAttribute('draggable', 'false');
         starBtn.setAttribute('data-ag-owned', '1');
         starBtn.setAttribute('data-prism-ignore', '1');
         starBtn.addEventListener('mousedown', (ev) => {
+          ev.stopPropagation();
+        });
+        starBtn.addEventListener('dragstart', (ev) => {
+          ev.preventDefault();
           ev.stopPropagation();
         });
         starBtn.addEventListener('click', (ev) => {
@@ -1274,7 +1344,7 @@
           togglePin({
             id: idNow,
             title: extractRowTitle(btnRow),
-            project: extractRowProject(btnRow),
+            project: extractRowProject(btnRow, idNow),
           });
         });
         row.appendChild(starBtn);
@@ -1351,6 +1421,7 @@
         lastLeftInsetPx = null;
         bar.style?.removeProperty?.('--ag-pt-left-inset');
       }
+      bar.style?.removeProperty?.('--ag-pt-right-inset');
       lastRenderedOrderKey = '';
       lastTrackOverflow = false;
       if (lastFadeLeft !== '0') {

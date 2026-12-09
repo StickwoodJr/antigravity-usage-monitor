@@ -140,11 +140,11 @@
           ga(b, 'aria-hidden') === 'true' ||
           ga(b, 'role') === 'switch' ||
           b.classList?.contains?.('agy-select-trigger') ||
-          cl(b, '[data-slot="toggle-group"], .agy-card, #ag-cs-settings-sec')
+          cl(b, '[data-slot="toggle-group"], .agy-card, #ag-cs-settings-sec, [data-testid="settings-search-results"], [data-testid="settings-search-empty"]')
         ) {
           continue;
         }
-        if (/\b(?:close|dismiss)\b|关闭|關閉|閉じる/i.test(`${ga(b, 'aria-label') || ''} ${ga(b, 'data-testid') || ''}`)) continue;
+        if (/\b(?:close|dismiss|clear)\b|关闭|關閉|閉じる/i.test(`${ga(b, 'aria-label') || ''} ${ga(b, 'data-testid') || ''}`)) continue;
         const t = normLbl(b.textContent);
         if (t.length >= 1 && t.length <= 48) out.push(b);
       }
@@ -179,6 +179,11 @@
         let navCol = null,
           navBtns = [],
           rBranch = panel;
+        const directNav = qs(dlg, '[data-testid="settings-sidebar"]');
+        if (directNav && directNav !== dlg && directNav !== panel && !(panel && isDescOf(directNav, panel))) {
+          navCol = directNav;
+          navBtns = navBtnsOf(directNav);
+        }
         const tryNav = (c) => {
           if (!c || c === dlg || c === panel || (panel && isDescOf(c, panel)) || tagU(c) === 'BUTTON') return false;
           if (c.classList?.contains?.('p-6') && qs(c, 'div.space-y-2')) return false;
@@ -189,12 +194,14 @@
           navBtns = bs;
           return true;
         };
-        for (let cur = panel; cur && cur !== dlg && !navCol; cur = cur.parentElement) {
-          const ks = cur.parentElement?.children || [];
-          for (let k = 0; k < ks.length && ks[k] !== cur; k++) {
-            if (tryNav(ks[k])) {
-              rBranch = cur;
-              break;
+        if (!navCol) {
+          for (let cur = panel; cur && cur !== dlg && !navCol; cur = cur.parentElement) {
+            const ks = cur.parentElement?.children || [];
+            for (let k = 0; k < ks.length && ks[k] !== cur; k++) {
+              if (tryNav(ks[k])) {
+                rBranch = cur;
+                break;
+              }
             }
           }
         }
@@ -205,7 +212,9 @@
         );
         const hTxt = normLbl(hs[0]?.textContent);
         const isSet = Boolean(
-          (panel && navCol) ||
+          directNav ||
+            qs(dlg, '[data-testid="settings-main-scroller"]') ||
+            (panel && navCol) ||
             pSec ||
             cards.length ||
             (panel && hs.some((h) => S_NAV_KW.test(h.textContent || '')) && qs(panel, 'div.space-y-2'))

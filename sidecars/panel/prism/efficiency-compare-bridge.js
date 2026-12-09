@@ -19,7 +19,7 @@
   const PLUGINS_MENU_ITEM_RE = /^plugins\b/i;
   const PALETTE = ['#10b981', '#3b82f6', '#f59e0b', '#a855f7', '#f43f5e', '#06b6d4'];
   const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-  const CONV_MENU_TEXT_RE = /\b(?:Rename|Pin|Unpin|Mark Unread|Mark Read|Archive|Unarchive|Delete)\b/i;
+  const CONV_MENU_TEXT_RE = /\b(?:Rename|Pin|Unpin|Fork|Move to Project|Mark Unread|Mark Read|Archive|Unarchive|Delete)\b/i;
   const PROJECT_MENU_TEXT_RE = /\b(?:Rename|Pin|Unpin|New Conversation|Archive|Unarchive|Remove|Delete|Open)\b/i;
 
   let enabled = false;
@@ -696,6 +696,75 @@
     return '';
   };
 
+  let cachedHostStore = null;
+
+  const findReactFiber = (el) => {
+    if (!el || typeof el !== 'object') return null;
+    try {
+      const keys = Object.keys(el);
+      for (let i = 0; i < keys.length; i += 1) {
+        if (keys[i].startsWith('__reactFiber$')) return el[keys[i]];
+      }
+    } catch {}
+    return null;
+  };
+
+  const getHostStore = (hintEl = null) => {
+    if (cachedHostStore && typeof cachedHostStore.getState === 'function') return cachedHostStore;
+    const D = docOf();
+    const anchors = [];
+    if (hintEl) anchors.push(hintEl);
+    if (D && typeof D.querySelectorAll === 'function') {
+      const list = D.querySelectorAll(
+        '[data-testid="conversation-row-sidebar"], [data-testid="sidebar-split"], [data-testid="conversation-view"], [data-testid="agent-input-box"], [data-testid="home-greeting"]'
+      );
+      for (let i = 0; i < list.length; i += 1) anchors.push(list[i]);
+    }
+    for (let i = 0; i < anchors.length; i += 1) {
+      for (let f = findReactFiber(anchors[i]), d = 0; f && d < 80; f = f.return, d += 1) {
+        const p = f.memoizedProps;
+        if (p && p.store && typeof p.store.getState === 'function') {
+          cachedHostStore = p.store;
+          return cachedHostStore;
+        }
+        for (let dep = f.dependencies && f.dependencies.firstContext; dep; dep = dep.next) {
+          const v = dep.memoizedValue;
+          if (v && v.store && typeof v.store.getState === 'function') {
+            cachedHostStore = v.store;
+            return cachedHostStore;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const extractWorkspaceNameFromSummary = (id, hintEl = null) => {
+    if (!id) return '';
+    try {
+      const st = getHostStore(hintEl)?.getState?.();
+      const sums = st?.trajectorySummaries?.summaries || st?.cascadeTrajectorySummaries || null;
+      if (!sums || typeof sums !== 'object') return '';
+      const entry = sums[id] || sums[id.toUpperCase()] || null;
+      const sum = entry?.summary || entry;
+      if (!sum || typeof sum !== 'object') return '';
+      const ws = (Array.isArray(sum.workspaces) && sum.workspaces[0]) || sum.workspace || null;
+      const rawUri = String(ws?.workspaceFolderAbsoluteUri || ws?.rootUri || sum.workspacePath || '').trim();
+      if (rawUri) {
+        const seg = rawUri.split(/[\\/]/).filter(Boolean).pop() || '';
+        if (seg) {
+          try { return decodeURIComponent(seg); } catch { return seg; }
+        }
+      }
+      const fallbackLabel = String(ws?.displayName || ws?.name || sum.workspaceName || sum.projectName || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return fallbackLabel;
+    } catch {
+      return '';
+    }
+  };
+
   const extractRowMeta = (row) => {
     if (!row) return null;
     let id = normalizeId(
@@ -725,7 +794,9 @@
     if (!title) title = String(row.textContent || '').trim().split('\n')[0].trim();
 
     const workspaceHdr = findProjectHeaderForRow(row);
-    const workspaceName = workspaceHdr ? extractProjectHeaderName(workspaceHdr) : '';
+    const workspaceName =
+      (workspaceHdr ? extractProjectHeaderName(workspaceHdr) : '') ||
+      extractWorkspaceNameFromSummary(id, row);
 
     return { id, title: title || ('Conversation ' + id.slice(0, 8)), workspaceName };
   };
@@ -769,14 +840,19 @@
 
     // Document-order fallback (works in JSDOM / mock DOMs without layout metrics).
     const nodes = Array.from(
-      scope.querySelectorAll('[data-testid="project-header"], [data-testid="conversation-row-sidebar"]')
+      scope.querySelectorAll(
+        '[data-testid="project-header"], [data-testid="pinned-section-header"], [data-testid="section-header"], [data-testid="session-status-group-toggle"], [data-testid="conversation-row-sidebar"]'
+      )
     );
     let lastHdr = null;
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       if (node === row) return lastHdr;
-      if (node.getAttribute && node.getAttribute('data-testid') === 'project-header') {
+      const tid = node.getAttribute && node.getAttribute('data-testid');
+      if (tid === 'project-header') {
         lastHdr = node;
+      } else if (tid === 'pinned-section-header' || tid === 'section-header' || tid === 'session-status-group-toggle') {
+        lastHdr = null;
       }
     }
     if (typeof row.compareDocumentPosition === 'function') {
@@ -793,11 +869,21 @@
 
   const findProjectHeaderForRow = (row) => {
     if (!row) return null;
+    if (
+      row.closest &&
+      row.closest('[data-testid="session-status-group"], [data-testid="session-status-group-list"]')
+    ) {
+      return null;
+    }
     const D = docOf();
     try {
       let p = row.parentElement;
       for (let i = 0; i < 6 && p && p !== (D && D.body) && p !== (D && D.documentElement); i += 1) {
         if (typeof p.querySelectorAll === 'function') {
+          if (p.querySelector && p.querySelector('[data-testid="pinned-section-header"]')) {
+            // Stop at a container holding the pinned section so pinned rows don't grab a project header.
+            if (p.querySelectorAll('[data-testid="project-header"]').length === 0) return null;
+          }
           const hdrs = p.querySelectorAll('[data-testid="project-header"]');
           if (hdrs.length === 1) {
             if (!hdrs[0].contains(row)) return hdrs[0];
@@ -838,6 +924,11 @@
     if (targetEl.closest && targetEl.closest('[data-testid="conversation-row-sidebar"]')) return null;
     const direct = targetEl.closest && targetEl.closest('[data-testid="project-header"]');
     if (direct) return direct;
+    const headerContainer = targetEl.closest && targetEl.closest('[data-testid="project-header-container"]');
+    if (headerContainer && typeof headerContainer.querySelector === 'function') {
+      const containerHdr = headerContainer.querySelector('[data-testid="project-header"]');
+      if (containerHdr) return containerHdr;
+    }
     const D = docOf();
     let p = targetEl.parentElement;
     for (let i = 0; i < 4 && p && p !== (D && D.body) && p !== (D && D.documentElement); i += 1) {
@@ -875,7 +966,18 @@
   const extractProjectHeaderName = (hdr) => {
     if (!hdr) return '';
     try {
-      const span = hdr.querySelector && (hdr.querySelector('.truncate') || hdr.querySelector('span:not(.ag-eff-compare-dot)'));
+      const dataLabel = String((hdr.getAttribute && hdr.getAttribute('data-project-label')) || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (dataLabel) return dataLabel;
+    } catch {}
+    try {
+      const span =
+        hdr.querySelector &&
+        (hdr.querySelector('.truncate') ||
+          hdr.querySelector(
+            'span:not(.ag-eff-compare-dot):not([data-testid="project-header-icon"]):not([data-testid="project-header-badge"])'
+          ));
       const spanTxt = String((span && span.textContent) || '').replace(/\s+/g, ' ').trim();
       if (spanTxt) return spanTxt;
     } catch {}
@@ -885,9 +987,16 @@
   const extractProjectHeaderMeta = (hdr) => {
     const workspaceName = extractProjectHeaderName(hdr);
     if (!workspaceName) return null;
+    const projectIcon = String((hdr && hdr.getAttribute && hdr.getAttribute('data-project-icon')) || '')
+      .trim()
+      .toLowerCase();
+    const locationId = String((hdr && hdr.getAttribute && hdr.getAttribute('data-location-id')) || '').trim();
     return {
       workspaceName,
       projectKey: normalizeProjectKey(workspaceName),
+      isCloud: projectIcon === 'cloud',
+      projectIcon,
+      locationId,
     };
   };
 

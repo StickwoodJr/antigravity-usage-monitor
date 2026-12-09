@@ -188,9 +188,10 @@ const COMPOSER_MODEL_ATTR_RE =
   /\bmodel[-_\s]?(?:select|picker|switch|selector|menu|name)\b/i;
 const COMPOSER_MODE_EXACT_RE = /^auto$/i;
 const COMPOSER_MODE_TEXT_RE =
-  /^(?:auto|ask|manual|supervised|autonomous|always\s*allow|turbo|safe|yolo|plan|act|review|confirm|normal|fast)(?:\s*mode)?$/i;
+  /^(?:auto|ask|manual|supervised|autonomous|always\s*allow|always\s+proceed|proceed\s+in\s+sandbox|request\s+review|default|turbo|safe|yolo|plan|act|review|confirm|normal|fast)(?:\s*mode)?$/i;
 const COMPOSER_MODE_ATTR_RE =
   /\b(?:auto(?:nomy|matic)?|execution[-_]?mode|agent[-_]?mode|permission|approval|hitl|policy|mode[-_]?selector|mode[-_]?picker)\b/i;
+const COMPOSER_CONTEXT_USAGE_RE = /\bcontext[-_]?usage[-_]?indicator\b/i;
 const COMPOSER_ICON_FONT_CLASS_RE =
   /\b(?:codicon|material-symbols(?:-\w+)?|material-icons(?:-\w+)?|lucide(?:-\w+)?)\b/i;
 
@@ -247,8 +248,16 @@ function cleanComposerButtonText(btn) {
   return raw.replace(/^[⌃⌄▾▴∨∧^<>›‹+\s]+|[⌃⌄▾▴∨∧^<>›‹\s]+$/g, '').trim();
 }
 
-function isComposerModelButtonItem(item) {
+function isComposerContextUsageButton(item) {
   if (!item) return false;
+  const tid = String(item.btn?.getAttribute?.('data-testid') || '').trim();
+  if (tid === 'context-usage-indicator') return true;
+  if (item.attrText && COMPOSER_CONTEXT_USAGE_RE.test(item.attrText)) return true;
+  return false;
+}
+
+function isComposerModelButtonItem(item) {
+  if (!item || isComposerContextUsageButton(item)) return false;
   if (item.cleanText && COMPOSER_MODEL_LABEL_RE.test(item.cleanText)) return true;
   if (item.attrText && COMPOSER_MODEL_ATTR_RE.test(item.attrText)) return true;
   return false;
@@ -588,14 +597,15 @@ function pickAutoButtonFromRow(bottomRowBtns, containerRect, options = undefined
 
   // Tier 1: 精确文本 Auto / 自动 匹配
   for (const item of rightFirst) {
+    if (isComposerContextUsageButton(item)) continue;
     if (COMPOSER_MODE_EXACT_RE.test(item.cleanText)) {
       return { btn: item.btn, tier: 1 };
     }
   }
 
-  // Tier 2: 执行/权限模式文案或无障碍语义属性匹配（排除模型选择器按钮）
+  // Tier 2: 执行/权限模式文案或无障碍语义属性匹配（排除模型选择器与原生上下文占用指示器按钮）
   for (const item of rightFirst) {
-    if (isComposerModelButtonItem(item)) continue;
+    if (isComposerContextUsageButton(item) || isComposerModelButtonItem(item)) continue;
     if (
       (item.cleanText && COMPOSER_MODE_TEXT_RE.test(item.cleanText)) ||
       (item.attrText && COMPOSER_MODE_ATTR_RE.test(item.attrText))

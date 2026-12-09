@@ -297,7 +297,7 @@
     const syncPanelRowGlyphs = (panel) => {
       if (!panel) return;
       for (const row of qa(panel, '[role="menuitem"], [role="option"], button')) {
-        if (cl(row, '.ces-ag-section, [data-testid="orchestrator-effort-bar"]') || cl(row[K_PE], '[role="menuitem"], [role="option"], button')) continue;
+        if (cl(row, '.ces-ag-section, [data-testid="orchestrator-effort-bar"], [data-testid="model-selector-plan-locked-group"], [data-testid="model-selector-plan-locked-item"], [data-testid="model-selector-upgrade-for-access"]') || cl(row[K_PE], '[role="menuitem"], [role="option"], button')) continue;
         const label = readButtonLabelWithoutGlyph(row);
         if (!PANEL_MODEL_ROW_RE.test(label)) { clearPanelRowGlyphs(row); continue; }
         const info = parseModelLabelInfo(label), isSelected = isPanelRowSelected(row);
@@ -428,7 +428,7 @@
       if (fallbackModelInfo && typeof fallbackModelInfo.isOrchestrator === 'boolean') return fallbackModelInfo.isOrchestrator;
       if (panel) {
         let sel = qs(panel, '[data-selected="true"], [aria-checked="true"], [data-state="checked"], [data-ces-model-selected="true"]');
-        if (!sel) for (const r of qa(panel, '[role="menuitem"], [role="option"], button')) if (isPanelRowSelected(r)) { sel = r; break; }
+        if (!sel) for (const r of qa(panel, '[role="menuitem"], [role="option"], button')) if (!cl(r, '[data-testid="model-selector-plan-locked-group"], [data-testid="model-selector-plan-locked-item"]') && isPanelRowSelected(r)) { sel = r; break; }
         if (sel) return isOrchRowLbl(sel);
       }
       return false;

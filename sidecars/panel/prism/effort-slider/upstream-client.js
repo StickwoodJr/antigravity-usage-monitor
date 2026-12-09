@@ -2117,7 +2117,7 @@ function _bindPnl(panel) {
 if (!panel || panel.__cesAgBound) return;
 panel.__cesAgBound = true;
 function rKeep(target) {
-if (_isTrigLocked(doc) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,button[aria-label="Edit Model"]')) return null;
+if (_isTrigLocked(doc) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,button[aria-label="Edit Model"],[data-testid="model-selector-plan-locked-group"],[data-testid="model-selector-plan-locked-item"],[data-testid="model-selector-upgrade-for-access"]')) return null;
 var menuItem = target.closest('[role^="menuitem"]');
 if (_isDis(target, menuItem)) return null;
 var oe = target.closest('[data-testid="model-selector-orchestrator"]') || (menuItem && menuItem.querySelector && menuItem.querySelector('[data-testid="model-selector-orchestrator"]'));
@@ -2343,6 +2343,7 @@ var p0 = findAntigravityPanel(doc);
 if (!p0) return;
 var sB = !isO && sel?.label ? (parseModelLabel(sel.label)?.base || sel.label) : "";
 for (var g of p0.querySelectorAll('[data-testid="model-selector-effort-group"]')) {
+if (g.closest?.('[data-testid="model-selector-plan-locked-group"],[data-testid="model-selector-plan-locked-item"]')) continue;
 var gb = g.getAttribute("data-model-base") || (g.textContent || "").trim(); gb = parseModelLabel(gb)?.base || gb;
 var gr = gb && (isO || gb !== sB) ? _effMap.get(gb) : "";
 if (gr && _luEff(ctx.effortIndex, gb)?.has(gr) && g.nextElementSibling?.tagName === "SPAN") _setEffTxt(g.nextElementSibling, AG_EFFORT_LABELS[gr] || gr);
@@ -2391,7 +2392,7 @@ onMemCk = (ev) => {
 var t = ev?.target;
 if (!t?.closest || _isTrigLocked(doc) || _isDis(t)) return;
 if (t.closest('[data-testid="model-selector-effort-option"],[data-testid="orchestrator-picker-effort"]')) { lk = null; return; }
-if (t.closest('button[aria-label="Edit Model"],a[href]')) return;
+if (t.closest('button[aria-label="Edit Model"],a[href],[data-testid="model-selector-plan-locked-group"],[data-testid="model-selector-plan-locked-item"],[data-testid="model-selector-upgrade-for-access"]')) return;
 var oRow = t.closest('[data-testid="orchestrator-picker-row"][data-model-base]');
 if (oRow) { qOrch(getLiveContext(), (oRow.getAttribute("data-model-base") || "").trim()); return; }
 var pnl = findAntigravityPanel(doc);

@@ -255,3 +255,125 @@ test('settings-panel.js exposes only in-scope controls and expands with zero Ref
   assert.ok(sec, 'Settings section must mount cleanly');
   assert.equal(sec.getAttribute('data-body-built'), '1', 'Expanded settings body must build cleanly with 0 errors');
 });
+
+test('v2.39.0 Prism alignment: style.css, Settings Search chrome, Customize Sidebar, and plan-locked model guards', () => {
+  const styleCss = fs.readFileSync(path.resolve(__dirname, '../prism/style.css'), 'utf8');
+  const uiRuntimeSrc = fs.readFileSync(path.resolve(__dirname, '../prism/ui-runtime.js'), 'utf8');
+  const effortSrc = fs.readFileSync(path.resolve(__dirname, '../prism/effort-slider/upstream-client.js'), 'utf8');
+  const glyphSrc = fs.readFileSync(path.resolve(__dirname, '../prism/model-glyph-crystal.js'), 'utf8');
+  const enhancerSrc = fs.readFileSync(path.resolve(__dirname, '../prism/host-workbench-enhancer.js'), 'utf8');
+
+  // 1. style.css assertions for v2.39.0 redesigned sidebar, customize-sidebar-menu, settings-search-input, and star button
+  assert.ok(styleCss.includes('--row-bg:var(--sidebar,var(--ag-cs-sidebar))'), 'Default sidebar row must sync --row-bg');
+  assert.ok(styleCss.includes('--row-bg:var(--ag-cs-row-hover-bg)'), 'Hovered sidebar row must sync opaque --row-bg');
+  assert.ok(styleCss.includes('--row-bg:var(--ag-cs-row-sel-bg)'), 'Selected sidebar row must sync opaque --row-bg');
+  assert.ok(styleCss.includes('[data-testid="plugins-section-header"]'), 'Plugins section header must be styled and hidden when collapsed');
+  assert.ok(styleCss.includes('[data-testid="session-status-group-toggle"]'), 'Group By: Status toggle must be styled');
+  assert.ok(styleCss.includes('.agy-overlay:not([data-testid="customize-sidebar-menu"]) [role="menuitemcheckbox"]'), 'Muted checkbox rule must exclude customize-sidebar-menu so specificity does not override switch contrast');
+  assert.ok(styleCss.includes('[data-testid="customize-sidebar-menu"] [role="menuitemcheckbox"]'), 'Customize Sidebar switches must preserve foreground contrast');
+  assert.ok(styleCss.includes('& button:not([role="switch"]){min-height:auto !important;padding:2px !important;}'), 'Customize Sidebar inline info buttons stay compact without altering switch button padding');
+  assert.ok(styleCss.includes(':not([data-testid="settings-search-input"])'), 'Settings search input must be excluded from generic dialog input border override');
+  assert.ok(styleCss.includes(':has(.ag-pt-star-btn) .agy-row-actions:not([data-flow-actions="true"])'), 'Hover row actions must reserve right padding for star button');
+
+  // 2. ui-runtime.js & model selector plan-locked guards
+  assert.ok(uiRuntimeSrc.includes('customize-sidebar-button') && uiRuntimeSrc.includes('context-usage-indicator'), 'ui-runtime must skip customize-sidebar-button and context-usage-indicator from animated icon replacement');
+  assert.ok(effortSrc.includes('model-selector-plan-locked-item'), 'effort-slider must skip plan-locked model items');
+  assert.ok(glyphSrc.includes('model-selector-plan-locked-item'), 'model-glyph-crystal must skip plan-locked model items');
+
+  // 3. host-workbench-enhancer syncSettingsDialogChrome with v2.39.0 settings-sidebar + active Settings Search
+  const makeEl = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      children: [],
+      parentElement: null,
+      textContent: '',
+      hidden: false,
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      hasAttribute: (k) => attrs.has(k),
+      appendChild(c) { c.parentElement = el; el.children.push(c); return c; },
+      _matches(sel) {
+        for (const part of String(sel).split(',').map((s) => s.trim()).filter(Boolean)) {
+          if (part === '[role="dialog"]' && attrs.get('role') === 'dialog') return true;
+          if (part === '[data-testid="settings-sidebar"]' && attrs.get('data-testid') === 'settings-sidebar') return true;
+          if (part === '[data-testid="settings-main-scroller"]' && attrs.get('data-testid') === 'settings-main-scroller') return true;
+          if (part === '[data-testid="settings-search-results"]' && attrs.get('data-testid') === 'settings-search-results') return true;
+          if (part === '[data-testid="settings-search-empty"]' && attrs.get('data-testid') === 'settings-search-empty') return true;
+          if (part === 'button' && el.tagName === 'BUTTON') return true;
+          if (part === '[role="tab"]' && attrs.get('role') === 'tab') return true;
+          if (part === '[role="menuitem"]' && attrs.get('role') === 'menuitem') return true;
+          if (part === 'div.p-6' && el.tagName === 'DIV' && classes.has('p-6')) return true;
+          if (part === 'h2' && el.tagName === 'H2') return true;
+          const attrMatch = /^\[([a-z0-9_-]+)\]$/.exec(part);
+          if (attrMatch && attrs.has(attrMatch[1])) return true;
+        }
+        return false;
+      },
+      querySelectorAll(sel) {
+        const res = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (c._matches(sel)) res.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return res;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      closest(sel) {
+        for (let cur = el; cur; cur = cur.parentElement) {
+          if (cur._matches(sel)) return cur;
+        }
+        return null;
+      },
+    };
+    return el;
+  };
+
+  const doc = makeEl('HTML');
+  const dlg = makeEl('DIV');
+  dlg.setAttribute('role', 'dialog');
+  const sidebar = makeEl('DIV');
+  sidebar.setAttribute('data-testid', 'settings-sidebar');
+  const searchResults = makeEl('DIV');
+  searchResults.setAttribute('data-testid', 'settings-search-results');
+  const resultBtn = makeEl('BUTTON');
+  resultBtn.textContent = 'Appearance';
+  resultBtn.setAttribute('aria-selected', 'true');
+  searchResults.appendChild(resultBtn);
+  sidebar.appendChild(searchResults);
+
+  const mainScroller = makeEl('DIV');
+  mainScroller.setAttribute('data-testid', 'settings-main-scroller');
+  const panel = makeEl('DIV');
+  panel.className = 'p-6';
+  const h2 = makeEl('H2');
+  h2.textContent = 'Appearance';
+  panel.appendChild(h2);
+  mainScroller.appendChild(panel);
+  dlg.appendChild(sidebar);
+  dlg.appendChild(mainScroller);
+  doc.appendChild(dlg);
+
+  const sandbox = { document: doc, Array, Object, String, Number, Boolean, Set, Map, WeakSet, WeakMap, RegExp, Math, Date, console };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+  vm.runInNewContext(enhancerSrc, sandbox, { filename: 'host-workbench-enhancer.js' });
+  sandbox.__agPrismHostEnhancer.syncSettingsDialogChrome(doc);
+
+  assert.equal(dlg.getAttribute('data-ag-cs-settings-dlg'), '1', 'Settings dialog tagged via settings-sidebar/scroller');
+  assert.equal(sidebar.getAttribute('data-ag-cs-settings-nav'), '1', 'settings-sidebar stays tagged even during active Settings Search');
+  assert.equal(resultBtn.getAttribute('data-ag-cs-nav-active'), null, 'Search result inside settings-search-results must NOT be marked active nav button');
+});
