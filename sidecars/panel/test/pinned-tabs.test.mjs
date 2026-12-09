@@ -1342,3 +1342,153 @@ test('v2.39.0 sidebar alignment: pinned-tabs & efficiency-compare-bridge handle 
     effApi.destroy();
   }
 });
+
+test('pinned-tabs keeps --ag-pt-left-inset intact across decoy left-0 top-0 sentinels, transient zero-rect frames, and starred tab switches', () => {
+  const { body, document } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+      node.click = () => {
+        node.dispatchEvent({
+          type: 'click',
+          button: 0,
+          target: node,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        });
+      };
+      node.cloneNode = () => node;
+    },
+  });
+
+  const hostCol = document.createElement('div');
+  hostCol.className = 'flex-1 flex flex-col min-w-0 min-h-0 browser-hole-opaque';
+  hostCol.setRect({ left: 1, right: 1000, top: 0, bottom: 800, width: 999, height: 800 });
+
+  const tbWrap = document.createElement('div');
+  tbWrap.className = 'shrink-0';
+  tbWrap.setAttribute('data-main-content-header', 'true');
+  const titlebar = document.createElement('div');
+  titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
+  titlebar.setRect({ left: 1, right: 1000, top: 0, bottom: 40, width: 999, height: 40 });
+  tbWrap.appendChild(titlebar);
+
+  const convView = document.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', '11111111-1111-4111-8111-111111111111');
+  hostCol.appendChild(tbWrap);
+  hostCol.appendChild(convView);
+  body.appendChild(hostCol);
+
+  // Decoy hidden h-0 w-0 sentinel matching `div.absolute.left-0.top-0` BEFORE the real controls cluster
+  const decoySentinel = document.createElement('div');
+  decoySentinel.setAttribute('aria-hidden', 'true');
+  decoySentinel.className = 'pointer-events-none absolute left-0 top-0 h-0 w-0 overflow-hidden';
+  decoySentinel.setRect({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+  body.appendChild(decoySentinel);
+
+  // Real top-left controls cluster (initially without sidebar-toggle to exercise fallback, then with it)
+  const overlayCluster = document.createElement('div');
+  overlayCluster.className = 'absolute left-0 top-0 flex items-center shrink-0 z-50';
+  overlayCluster.setRect({ left: 0, right: 200, top: 0, bottom: 40, width: 200, height: 40 });
+  body.appendChild(overlayCluster);
+
+  const resizeObservers = [];
+  class MockResizeObserver {
+    constructor(cb) {
+      this._cb = cb;
+      this.observed = new Set();
+      resizeObservers.push(this);
+    }
+    observe(el) { this.observed.add(el); }
+    unobserve(el) { this.observed.delete(el); }
+    disconnect() { this.observed.clear(); }
+    trigger() { this._cb([]); }
+  }
+
+  const locationObj = {
+    host: '127.0.0.1:45929',
+    pathname: '/c/11111111-1111-4111-8111-111111111111',
+    search: '',
+    href: 'https://127.0.0.1:45929/c/11111111-1111-4111-8111-111111111111',
+  };
+  const localStorage = createStorageMock();
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    history: {
+      pushState(_s, _t, url) {
+        const u = new URL(url, 'https://127.0.0.1:45929');
+        locationObj.pathname = u.pathname;
+        locationObj.href = u.href;
+        const m = u.pathname.match(/\/c\/([0-9a-f-]{36})/i);
+        if (m) convView.setAttribute('data-cascade-id', m[1]);
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    ResizeObserver: MockResizeObserver,
+    PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(PINNED_TABS_PATH, 'utf8'), sandbox, { filename: 'pinned-tabs.js' });
+  const api = sandbox.__agPrismPinnedTabs;
+
+  try {
+    api.sync({ pinnedTabs: 'on' });
+    api.pinTab({ id: '11111111-1111-4111-8111-111111111111', title: 'Starred One', project: 'OPS345' });
+    api.pinTab({ id: '22222222-2222-4222-8222-222222222222', title: 'Starred Two', project: 'OPS345' });
+    api.refresh();
+
+    const bar = document.getElementById('ag-prism-pinned-tabs');
+    assert.equal(
+      bar.style.getPropertyValue('--ag-pt-left-inset'),
+      '199px',
+      'Fallback must skip h-0 w-0 aria-hidden sentinel and use the real top-left controls cluster'
+    );
+
+    // Attach sidebar-toggle inside overlayCluster, simulate a transient 0x0 overlay rect during route switch,
+    // then recover via ResizeObserver (verifies ResizeObserver is attached even when transient rect was 0x0)
+    const sbToggle = document.createElement('button');
+    sbToggle.setAttribute('data-testid', 'sidebar-toggle');
+    overlayCluster.appendChild(sbToggle);
+    overlayCluster.setRect({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    api.refresh();
+    assert.ok(
+      resizeObservers.some((ro) => ro.observed.has(hostCol) && ro.observed.has(overlayCluster)),
+      'ResizeObserver must still observe hostCol and overlayCluster after a transient 0x0 rect'
+    );
+
+    // Restore overlayCluster rect and fire ResizeObserver
+    overlayCluster.setRect({ left: 0, right: 200, top: 0, bottom: 40, width: 200, height: 40 });
+    for (const ro of resizeObservers) ro.trigger();
+    assert.equal(bar.style.getPropertyValue('--ag-pt-left-inset'), '199px');
+
+    // Switch between starred tabs -> --ag-pt-left-inset remains 199px (never collapses behind controls)
+    bar.querySelectorAll('.ag-pt-tab')[1].click();
+    api.refresh();
+    assert.equal(locationObj.pathname, '/c/22222222-2222-4222-8222-222222222222');
+    assert.equal(bar.style.getPropertyValue('--ag-pt-left-inset'), '199px');
+
+    // Transient 0x0 hostCol frame during layout swap must not wipe existing --ag-pt-left-inset
+    hostCol.setRect({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    for (const ro of resizeObservers) ro.trigger();
+    assert.equal(bar.style.getPropertyValue('--ag-pt-left-inset'), '199px');
+  } finally {
+    api.destroy();
+  }
+});

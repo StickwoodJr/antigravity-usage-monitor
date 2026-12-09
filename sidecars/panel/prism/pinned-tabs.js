@@ -343,7 +343,18 @@
     }
     const D = docOf();
     if (!D || typeof D.querySelector !== 'function') return null;
-    const tb = D.querySelector('[class*="@container/titlebar"]');
+    let tb = D.querySelector('[data-main-content-header] [class*="@container/titlebar"]');
+    if (!tb && typeof D.querySelectorAll === 'function') {
+      const all = D.querySelectorAll('[class*="@container/titlebar"]');
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i].getAttribute?.('data-testid') !== 'pane-title-bar') {
+          tb = all[i];
+          break;
+        }
+      }
+      if (!tb && all.length) tb = all[0];
+    }
+    if (!tb) tb = D.querySelector('[class*="@container/titlebar"]');
     if (!tb) {
       cachedTitlebar = null;
       return null;
@@ -832,7 +843,8 @@
       }
       dirtyBar = true;
       dirtyStatus = true;
-      scheduleRender(false);
+      dirtyLayout = true;
+      scheduleRender(true);
     } else {
       pendingTargetId = '';
       pendingFromId = '';
@@ -975,15 +987,68 @@
     }
   };
 
+  const isUsableOverlayEl = (el) => {
+    if (!el || el.isConnected === false) return false;
+    if (el.getAttribute?.('aria-hidden') === 'true') return false;
+    const cls = String(el.className || '');
+    if (/(?:^|\s)(?:h-0|w-0)(?:\s|$)/.test(cls)) return false;
+    if (typeof el.getBoundingClientRect !== 'function') return false;
+    const r = el.getBoundingClientRect();
+    return Boolean(r && r.width > 0 && r.height > 0);
+  };
+
+  const findTopLeftControlsOverlay = (D) => {
+    if (!D) return null;
+    const anchor = D.querySelector?.(
+      '[data-testid="sidebar-toggle"], [data-testid="sidebar-search-button"], [data-testid="app-icon-new-conversation-button"]'
+    );
+    const direct = anchor?.closest?.('div.absolute.left-0.top-0') || null;
+    if (direct && isUsableOverlayEl(direct)) return direct;
+    const candidates = D.querySelectorAll?.('div.absolute.left-0.top-0');
+    if (candidates && candidates.length) {
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (isUsableOverlayEl(candidates[i])) return candidates[i];
+      }
+    }
+    return direct;
+  };
+
+  const observeLayoutTargets = (host, overlay) => {
+    if (!resizeObserver || typeof resizeObserver.observe !== 'function') return;
+    if (observedHostEl && (observedHostEl !== host || observedHostEl.isConnected === false)) {
+      try { resizeObserver.unobserve?.(observedHostEl); } catch {}
+      observedHostEl = null;
+    }
+    if (host && host.isConnected !== false && observedHostEl !== host) {
+      observedHostEl = host;
+      try { resizeObserver.observe(host); } catch {}
+    }
+    if (observedOverlayEl && (observedOverlayEl !== overlay || observedOverlayEl.isConnected === false)) {
+      try { resizeObserver.unobserve?.(observedOverlayEl); } catch {}
+      observedOverlayEl = null;
+    }
+    if (overlay && overlay.isConnected !== false && observedOverlayEl !== overlay) {
+      observedOverlayEl = overlay;
+      try { resizeObserver.observe(overlay); } catch {}
+    }
+  };
+
   const updateLeftControlsInset = (bar) => {
     if (!bar) return;
     const D = docOf();
     const host = bar.parentElement;
     if (!D || !host || typeof host.getBoundingClientRect !== 'function') return;
+    const overlay = findTopLeftControlsOverlay(D);
+    observeLayoutTargets(host, overlay);
+
     const hostRect = host.getBoundingClientRect();
+    if (!hostRect || (hostRect.width <= 0 && hostRect.height <= 0)) {
+      return;
+    }
+
     const winControls = D.querySelector?.('[data-testid="custom-window-controls"]');
     let rightOverlap = 0;
-    if (hostRect && winControls && typeof winControls.getBoundingClientRect === 'function') {
+    if (winControls && typeof winControls.getBoundingClientRect === 'function') {
       const wcRect = winControls.getBoundingClientRect();
       if (
         wcRect &&
@@ -1002,40 +1067,26 @@
       bar.style?.removeProperty?.('--ag-pt-right-inset');
     }
 
-    const sbToggle = D.querySelector?.('[data-testid="sidebar-toggle"]');
-    const overlay = sbToggle?.closest?.('div.absolute.left-0.top-0') || D.querySelector?.('div.absolute.left-0.top-0');
     if (!overlay || typeof overlay.getBoundingClientRect !== 'function') {
-      if (lastLeftInsetPx !== null) {
+      if (lastLeftInsetPx !== null || bar.style?.getPropertyValue?.('--ag-pt-left-inset')) {
         lastLeftInsetPx = null;
         bar.style?.removeProperty?.('--ag-pt-left-inset');
       }
       return;
     }
     const ovRect = overlay.getBoundingClientRect();
-    if (!hostRect || !ovRect || ovRect.width <= 0) {
-      if (lastLeftInsetPx !== null) {
+    if (!ovRect || ovRect.width <= 0) {
+      if (lastLeftInsetPx !== null || bar.style?.getPropertyValue?.('--ag-pt-left-inset')) {
         lastLeftInsetPx = null;
         bar.style?.removeProperty?.('--ag-pt-left-inset');
       }
       return;
     }
     const overlap = Math.max(0, Math.ceil(ovRect.right - hostRect.left));
-    if (overlap !== lastLeftInsetPx) {
+    const nextVal = `${overlap}px`;
+    if (overlap !== lastLeftInsetPx || bar.style?.getPropertyValue?.('--ag-pt-left-inset') !== nextVal) {
       lastLeftInsetPx = overlap;
-      bar.style?.setProperty?.('--ag-pt-left-inset', `${overlap}px`);
-    }
-
-    if (resizeObserver && typeof resizeObserver.observe === 'function') {
-      if (observedHostEl !== host) {
-        try { if (observedHostEl) resizeObserver.unobserve?.(observedHostEl); } catch {}
-        observedHostEl = host;
-        try { resizeObserver.observe(host); } catch {}
-      }
-      if (observedOverlayEl !== overlay) {
-        try { if (observedOverlayEl) resizeObserver.unobserve?.(observedOverlayEl); } catch {}
-        observedOverlayEl = overlay;
-        try { resizeObserver.observe(overlay); } catch {}
-      }
+      bar.style?.setProperty?.('--ag-pt-left-inset', nextVal);
     }
   };
 
@@ -1229,11 +1280,12 @@
 
   const ensureBarMounted = () => {
     const D = docOf();
-    if (!D) return { bar: null, tb: null };
+    if (!D) return { bar: null, tb: null, justMounted: false };
     const tb = findHostTitlebar();
     let bar = (cachedBar && cachedBar.isConnected !== false) ? cachedBar : (D.getElementById?.(BAR_ID) || null);
+    let justMounted = false;
     if (!tb || !tb.parentElement || !tb.parentElement.parentElement) {
-      return { bar, tb };
+      return { bar, tb, justMounted };
     }
     const tbWrapper = tb.parentElement;
     const hostCol = tbWrapper.parentElement;
@@ -1285,18 +1337,23 @@
       lastRenderedOrderKey = '';
       tabNodeMap.clear();
       dirtyLayout = true;
+      justMounted = true;
     } else if (bar !== cachedBar) {
       cachedBar = bar;
       cachedTrackWrap = bar.querySelector?.('.ag-pt-track-wrap') || null;
       cachedTrack = bar.querySelector?.('.ag-pt-track') || null;
       cachedActions = bar.querySelector?.('.ag-pt-actions') || null;
+      lastLeftInsetPx = null;
+      dirtyLayout = true;
+      justMounted = true;
     }
 
     if (bar.parentElement !== hostCol || bar.nextElementSibling !== tbWrapper) {
       hostCol.insertBefore(bar, tbWrapper);
       dirtyLayout = true;
+      justMounted = true;
     }
-    return { bar, tb };
+    return { bar, tb, justMounted };
   };
 
   const decorateSidebarRows = () => {
@@ -1387,10 +1444,11 @@
   };
 
   const renderBar = (tabs, activeId, syncLayoutNow) => {
-    const { bar, tb } = ensureBarMounted();
+    const { bar, tb, justMounted } = ensureBarMounted();
     if (!bar) return;
 
     const isEmpty = tabs.length === 0;
+    const becameNonEmpty = lastBarEmpty !== isEmpty && !isEmpty;
     if (lastBarEmpty !== isEmpty) {
       lastBarEmpty = isEmpty;
       bar.setAttribute('data-empty', isEmpty ? '1' : '0');
@@ -1522,7 +1580,7 @@
     }
 
     if (dirtyLayout || pendingScrollActive) {
-      if (syncLayoutNow) {
+      if (syncLayoutNow || becameNonEmpty || justMounted) {
         flushLayoutMetrics();
       } else {
         scheduleLayoutMetrics();
@@ -1613,7 +1671,8 @@
     if (!enabled || destroyed) return;
     dirtyBar = true;
     dirtyStatus = true;
-    scheduleRender(false);
+    dirtyLayout = true;
+    scheduleRender(true);
   };
 
   const onDocClick = (ev) => {
@@ -1671,6 +1730,15 @@
         if (routeChanged) {
           dirtyBar = true;
           dirtyStatus = true;
+          dirtyLayout = true;
+          needSettle = true;
+          needRender = true;
+        }
+
+        if ((observedHostEl && observedHostEl.isConnected === false) ||
+            (observedOverlayEl && observedOverlayEl.isConnected === false)) {
+          dirtyLayout = true;
+          needSettle = true;
           needRender = true;
         }
 
@@ -1684,6 +1752,8 @@
             if (attr === 'data-cascade-id') {
               dirtyBar = true;
               dirtyStatus = true;
+              dirtyLayout = true;
+              needSettle = true;
               needRender = true;
             } else if (attr === 'data-ag-cs-sidebar-collapsed') {
               dirtyLayout = true;
@@ -1717,6 +1787,7 @@
             cachedTitlebar = null;
             dirtyBar = true;
             dirtyLayout = true;
+            needSettle = true;
             needRender = true;
             continue;
           }
@@ -1736,6 +1807,8 @@
                 cachedConvView = n;
                 dirtyBar = true;
                 dirtyStatus = true;
+                dirtyLayout = true;
+                needSettle = true;
                 needRender = true;
                 break;
               }
@@ -1749,6 +1822,8 @@
                   cachedConvView = null;
                   dirtyBar = true;
                   dirtyStatus = true;
+                  dirtyLayout = true;
+                  needSettle = true;
                   needRender = true;
                   break;
                 }
@@ -1797,11 +1872,17 @@
         if (curHref !== lastUrl) {
           dirtyBar = true;
           dirtyStatus = true;
+          dirtyLayout = true;
           renderNow(false);
           return;
         }
         const tabs = readTabs();
         if (!tabs.length) return;
+        if ((observedHostEl && observedHostEl.isConnected === false) ||
+            (observedOverlayEl && observedOverlayEl.isConnected === false)) {
+          dirtyLayout = true;
+          scheduleLayoutMetrics();
+        }
         patchTabStatusesOnly(tabs, resolveDisplayActiveId());
       }, 2000);
     }
