@@ -1175,7 +1175,7 @@
         fiberTimer = 0;
         if (isConn(card)) ra(card, 'data-ag-cs-fiber-camp');
       }, 480);
-      const glyph = qs(modelBtn, '.ag-cs-model-glyph');
+      const glyph = qs(modelBtn, '.ag-cs-model-glyph') || qs(modelBtn, '[data-testid="model-selector-icon"]');
       if (glyph && typeof motionEngine?.spring === 'function') {
         try {
           motionEngine.spring(

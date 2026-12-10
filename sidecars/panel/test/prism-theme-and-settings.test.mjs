@@ -19,6 +19,7 @@ import {
   detectPrismModelCamp,
   resolvePrismChartModelColor,
 } from '../src/core/prismColors.js';
+import { createMockDom } from './mock-dom.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SETTINGS_PANEL_PATH = path.resolve(__dirname, '../prism/settings-panel.js');
@@ -376,4 +377,138 @@ test('v2.39.0 Prism alignment: style.css, Settings Search chrome, Customize Side
   assert.equal(dlg.getAttribute('data-ag-cs-settings-dlg'), '1', 'Settings dialog tagged via settings-sidebar/scroller');
   assert.equal(sidebar.getAttribute('data-ag-cs-settings-nav'), '1', 'settings-sidebar stays tagged even during active Settings Search');
   assert.equal(resultBtn.getAttribute('data-ag-cs-nav-active'), null, 'Search result inside settings-search-results must NOT be marked active nav button');
+});
+
+test('model-glyph-crystal defers to Antigravity native model icons and avoids duplicate logos', () => {
+  const glyphSrc = fs.readFileSync(path.resolve(__dirname, '../prism/model-glyph-crystal.js'), 'utf8');
+  const { document } = createMockDom();
+  const sandbox = {
+    document,
+    HTMLTemplateElement: undefined,
+    performance: { now: () => Date.now() },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Set,
+    Map,
+    WeakSet,
+    WeakMap,
+    RegExp,
+    Math,
+    Date,
+    console,
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+  vm.runInNewContext(glyphSrc, sandbox, { filename: 'model-glyph-crystal.js' });
+
+  const mod = sandbox.__agPrismModelGlyphCrystal;
+  assert.ok(mod?.createModelGlyphCrystalController, 'model-glyph-crystal must export controller factory');
+  const ctrl = mod.createModelGlyphCrystalController({
+    animatedIcons: null,
+    crystalPrismCore: null,
+    isDestroyed: () => false,
+    isComposerRestyleEnabled: () => true,
+    isZh: () => false,
+    isDarkTheme: () => true,
+    motionReduced: () => true,
+    getMinFrameGapMs: () => 16,
+    canMountRealCanvas: () => false,
+    getLastPointerPos: () => null,
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    getCfg: () => ({}),
+  });
+
+  // 1. Dropdown panel with native icons + Orchestrator spacer slot
+  const nativePanel = document.createElement('div');
+  nativePanel.setAttribute('data-testid', 'model-selector-panel');
+
+  const mkNativeRow = (labelText, withNativeImg = true, staleGlyph = false) => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'menuitem');
+    if (staleGlyph) {
+      const stale = document.createElement('span');
+      stale.className = 'ag-cs-model-glyph ag-cs-panel-row-glyph';
+      row.appendChild(stale);
+    }
+    if (withNativeImg) {
+      const img = document.createElement('img');
+      img.setAttribute('data-icon', '');
+      img.setAttribute('data-testid', 'model-selector-icon');
+      row.appendChild(img);
+    } else {
+      const spacer = document.createElement('span');
+      spacer.setAttribute('data-icon', '');
+      spacer.setAttribute('aria-hidden', 'true');
+      row.appendChild(spacer);
+    }
+    const lbl = document.createElement('span');
+    lbl.textContent = labelText;
+    row.appendChild(lbl);
+    return row;
+  };
+
+  nativePanel.appendChild(mkNativeRow('Gemini 4 Neon High', true));
+  nativePanel.appendChild(mkNativeRow('Claude Opus 5.5 Medium', true));
+  nativePanel.appendChild(mkNativeRow('Orchestrator Gemini 4 Neon High', false, true));
+
+  ctrl.syncPanelRowGlyphs(nativePanel);
+  assert.equal(
+    nativePanel.querySelectorAll('.ag-cs-panel-row-glyph').length,
+    0,
+    'Panel with native model-selector-icon elements must not inject or keep .ag-cs-panel-row-glyph'
+  );
+
+  // 2. Dropdown panel without native icons (legacy/mocked fallback)
+  const legacyPanel = document.createElement('div');
+  legacyPanel.setAttribute('data-testid', 'model-selector-panel');
+  const mkLegacyRow = (labelText) => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'menuitem');
+    const lbl = document.createElement('span');
+    lbl.textContent = labelText;
+    row.appendChild(lbl);
+    return row;
+  };
+  const legacyGemini = mkLegacyRow('Gemini 4 Neon High');
+  const legacyClaude = mkLegacyRow('Claude Opus 5.5 Medium');
+  legacyPanel.appendChild(legacyGemini);
+  legacyPanel.appendChild(legacyClaude);
+
+  ctrl.syncPanelRowGlyphs(legacyPanel);
+  assert.equal(legacyGemini.querySelectorAll('.ag-cs-panel-row-glyph').length, 1);
+  assert.equal(legacyClaude.querySelectorAll('.ag-cs-panel-row-glyph').length, 1);
+
+  // 3. Trigger button transitions between Orchestrator (no native icon) and Gemini (native icon)
+  const triggerBtn = document.createElement('button');
+  triggerBtn.setAttribute('data-testid', 'model-selector-trigger');
+  const triggerLbl = document.createElement('span');
+  triggerLbl.textContent = 'Orchestrator Gemini 4 Neon High';
+  triggerBtn.appendChild(triggerLbl);
+
+  const orchInfo = ctrl.syncModelGlyphOnButton(triggerBtn);
+  assert.equal(orchInfo.isOrchestrator, true);
+  assert.equal(triggerBtn.querySelectorAll('.ag-cs-model-glyph').length, 1);
+  assert.equal(triggerBtn.querySelector('.ag-cs-model-glyph').getAttribute('data-brand'), 'antigravity');
+
+  triggerLbl.textContent = 'Gemini 4 Neon High';
+  const nativeTriggerImg = document.createElement('img');
+  nativeTriggerImg.setAttribute('data-icon', '');
+  nativeTriggerImg.setAttribute('data-testid', 'model-selector-icon');
+  triggerBtn.insertBefore(nativeTriggerImg, triggerLbl);
+
+  const gemInfo = ctrl.syncModelGlyphOnButton(triggerBtn);
+  assert.equal(triggerBtn.querySelectorAll('.ag-cs-model-glyph').length, 0, 'Native trigger icon must remove .ag-cs-model-glyph');
+  assert.equal(gemInfo.brand, 'gemini');
+  assert.equal(gemInfo.tier, 'high');
+
+  triggerBtn.removeChild(nativeTriggerImg);
+  triggerLbl.textContent = 'Orchestrator Gemini 4 Neon High';
+  const backToOrchInfo = ctrl.syncModelGlyphOnButton(triggerBtn);
+  assert.equal(backToOrchInfo.isOrchestrator, true);
+  assert.equal(triggerBtn.querySelectorAll('.ag-cs-model-glyph').length, 1, 'Switching back to Orchestrator without native icon restores single .ag-cs-model-glyph');
 });
