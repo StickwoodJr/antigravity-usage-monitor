@@ -404,10 +404,15 @@ test('prism style.css and ui-runtime.js preserve floating composer pill layout, 
   const runtimePath = path.resolve(__dirname, '../prism/ui-runtime.js');
   const runtime = fs.readFileSync(runtimePath, 'utf8');
 
-  // Shimmer counter-translation fix locks inner content width to 1/3 of the 300% mask
+  // Shimmer counter-translation fix locks inner content width to 1/3 of the 300% mask (including truncated status lines)
   assert.match(
     css,
-    /\.agy-floating-composer-status \.animate-shimmer-text[^{]*>\.shimmer-text-mask>\.shimmer-text-content\{[^}]*display:block !important;[^}]*width:calc\(100% \/ 3\) !important/
+    /\.agy-floating-composer-status \.animate-shimmer-text,\.animate-shimmer-text:is\(\.flex-1,\.w-full,\.truncate\)\)>\.shimmer-text-mask>\.shimmer-text-content\{[^}]*display:block !important;[^}]*width:calc\(100% \/ 3\) !important/
+  );
+  // Window-blur / popup-open pause rule must pause .shimmer-text-track in lockstep with .shimmer-text-mask (Antigravity v2.39+)
+  assert.match(
+    css,
+    /html\[data-ag-cs-style\]:is\(\[data-ag-cs-win-blur="1"\],\[data-ag-pp-open="1"\]\)\{[^\n]*\.shimmer-text-mask,\.shimmer-text-track,\.shimmer-text-content[^\n]*animation-play-state:paused !important;\}/
   );
   // Expanded floating composer is excluded from the transparent/zero-radius reset and styled with a Prism shell
   assert.match(
