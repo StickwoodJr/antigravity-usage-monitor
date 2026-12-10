@@ -512,7 +512,11 @@ html[data-ag-cs-style][data-ag-cs-accent="mono"] .ag-cs-model-glyph{--glyph-colo
 
 .ag-cs-model-glyph.ag-cs-panel-row-glyph{width:15px;height:15px;margin-right:2px;}
 .ag-cs-model-glyph.ag-cs-panel-row-glyph svg{width:15px;height:15px;}
-:is(.agy-overlay-item,[data-testid="model-selector-panel"] :is([role="menuitem"],[role="option"],button)):where(:not([data-selected="true"],[aria-checked="true"],[data-state="checked"],:hover)) .ag-cs-panel-row-glyph{opacity:.82;filter:none;}
+[data-ag-cs-orch-spacer="1"]{display:none !important;}
+.ag-cs-model-glyph[data-orch="1"]{filter:none;}
+.ag-cs-model-glyph.ag-cs-panel-row-glyph[data-orch-slot="1"]{width:16px;height:16px;margin-right:0;opacity:1;}
+.ag-cs-model-glyph.ag-cs-panel-row-glyph[data-orch-slot="1"] svg{width:16px;height:16px;}
+:is(.agy-overlay-item,[data-testid="model-selector-panel"] :is([role="menuitem"],[role="option"],button)):where(:not([data-selected="true"],[aria-checked="true"],[data-state="checked"],:hover)) .ag-cs-panel-row-glyph:not([data-orch-slot="1"]){opacity:.82;filter:none;}
 :is(.agy-overlay-item,[data-testid="model-selector-panel"] :is([role="menuitem"],[role="option"],button)):hover .ag-cs-panel-row-glyph{opacity:1;transform:scale(1.05);}
 html[data-ag-cs-style]{
 &:not([data-ag-cs-palette="host"]) :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]),.surface-glass:not([data-hover-card-popup]),[role="menu"]:not([data-testid="model-selector-panel"]):not(.ag-cs-ctx-menu):not(.ag-cs-diff-ctx-menu),[data-testid="permissions-menu"],[data-testid="context-menu-popup"],[data-testid="context-menu-submenu-popup"],[data-ag-cs-overview-shell="1"],.aux-drawer-popup,.agy-toast,.toast-root){border-radius:13px !important;background-color:var(--ag-cs-menu-bg,rgba(14,16,22,.94)) !important;background-image:var(--ag-cs-menu-sheen) !important;backdrop-filter:blur(16px) saturate(140%) !important;border:1px solid var(--ag-cs-menu-bd) !important;box-shadow:inset 0 1px 0 rgba(235,243,255,.115),0 20px 46px -14px rgba(0,0,0,.70) !important;}

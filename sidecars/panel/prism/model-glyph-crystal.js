@@ -207,6 +207,43 @@
     const svgW = (cls, sz, vb, inner) =>
       `<svg${cls ? ` class="${cls}"` : ''} width="${sz}" height="${sz}" viewBox="${vb}" fill="none" aria-hidden="true">${inner}</svg>`;
 
+    const SWARM_SHAPES =
+      '<circle cx="8" cy="3.4" r="1.9"/>' +
+      '<circle cx="3.6" cy="11.8" r="1.9"/>' +
+      '<circle cx="12.4" cy="11.8" r="1.9"/>' +
+      '<path d="M7.1 5.1L4.5 10.1M8.9 5.1l2.6 5M5.5 11.8h5"/>';
+    let swarmUid = 0;
+
+    const renderSwarmSvg = (size = 16, monochrome = false, className = '') => {
+      if (monochrome) {
+        return svgW(
+          className,
+          size,
+          '0 0 16 16',
+          `<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none">${SWARM_SHAPES}</g>`
+        );
+      }
+      const p = 'agsw' + (++swarmUid);
+      const defs =
+        `<defs>` +
+        `<mask id="${p}m" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">` +
+        `<g stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none">${SWARM_SHAPES}</g>` +
+        `</mask>` +
+        `<radialGradient id="${p}r" cx="6.8" cy="2.6" r="7.2" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EA4335"/><stop offset="48%" stop-color="#EA4335" stop-opacity="0.92"/><stop offset="100%" stop-color="#EA4335" stop-opacity="0"/></radialGradient>` +
+        `<radialGradient id="${p}y" cx="2.6" cy="9.4" r="6.8" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FBBC04"/><stop offset="46%" stop-color="#FBBC04" stop-opacity="0.92"/><stop offset="100%" stop-color="#FBBC04" stop-opacity="0"/></radialGradient>` +
+        `<radialGradient id="${p}g" cx="7.6" cy="14" r="6.6" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34A853"/><stop offset="44%" stop-color="#34A853" stop-opacity="0.9"/><stop offset="100%" stop-color="#34A853" stop-opacity="0"/></radialGradient>` +
+        `<radialGradient id="${p}b" cx="13.4" cy="8.6" r="6.6" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285F4"/><stop offset="50%" stop-color="#4285F4" stop-opacity="0.92"/><stop offset="100%" stop-color="#4285F4" stop-opacity="0"/></radialGradient>` +
+        `</defs>` +
+        `<g mask="url(#${p}m)">` +
+        `<rect x="0" y="0" width="16" height="16" fill="#4285F4"/>` +
+        `<rect x="0" y="0" width="16" height="16" fill="url(#${p}r)"/>` +
+        `<rect x="0" y="0" width="16" height="16" fill="url(#${p}y)"/>` +
+        `<rect x="0" y="0" width="16" height="16" fill="url(#${p}g)"/>` +
+        `<rect x="0" y="0" width="16" height="16" fill="url(#${p}b)"/>` +
+        `</g>`;
+      return svgW(className, size, '0 0 16 16', defs);
+    };
+
     const renderSparkSvg = (size = 16, tier = 'auto', monochrome = false, className = '') => {
       const extSvg = animatedIcons?.renderGoogleSparkOrbitSvg?.({ size, tier, monochrome, className });
       if (extSvg) return extSvg;
@@ -224,8 +261,8 @@
       return svgW('', size, '0 0 24 24', `<path d="${BRAND_PATHS[brand] || BRAND_PATHS.gemini}" fill="currentColor" fill-rule="evenodd"/>`);
     };
 
-    const buildModelGlyphInnerSvg = (brand, tier, isMono = false) => {
-      if (brand === 'antigravity') return renderSparkSvg(16, tier || 'auto', isMono, 'ag-cs-model-glyph-svg');
+    const buildModelGlyphInnerSvg = (brand, tier, isMono = false, isOrch = false) => {
+      if (isOrch || brand === 'antigravity') return renderSwarmSvg(16, isMono, 'ag-cs-model-glyph-svg');
       const d = BRAND_PATHS[brand] || BRAND_PATHS.gemini;
       const fixedLock =
         tier === 'fixed'
@@ -243,14 +280,40 @@
 
     const NATIVE_MODEL_ICON_SEL = '[data-testid="model-selector-icon"]';
     const hasNativeModelIcon = (node) => Boolean(node && qs(node, NATIVE_MODEL_ICON_SEL));
-    const hasNativeIconOrSlot = (node) => {
+    const isEmptyNativeIconSpacer = (el) =>
+      Boolean(
+        el &&
+          !clHas(el, 'ag-cs-model-glyph') &&
+          ga(el, 'data-testid') !== 'model-selector-icon' &&
+          !/^(IMG|SVG|CANVAS)$/i.test(el.tagName || '') &&
+          !qs(el, 'img, svg, canvas') &&
+          !String(el.textContent || '').trim()
+      );
+    const findEmptyNativeIconSpacer = (node) => {
+      if (!node) return null;
+      for (const el of qa(node, '[data-icon]')) {
+        if (isEmptyNativeIconSpacer(el)) return el;
+      }
+      return null;
+    };
+    const hasNativeRealIcon = (node) => {
       if (!node) return false;
       if (hasNativeModelIcon(node)) return true;
       for (const el of qa(node, '[data-icon]')) {
-        if (!clHas(el, 'ag-cs-model-glyph')) return true;
+        if (!clHas(el, 'ag-cs-model-glyph') && !isEmptyNativeIconSpacer(el)) return true;
       }
       return false;
     };
+    const restoreOrchSpacers = (rootNode = docOf()) => {
+      if (!rootNode) return;
+      qa(rootNode, '[data-ag-cs-orch-spacer]').forEach((el) => ra(el, 'data-ag-cs-orch-spacer'));
+    };
+    const isOrchestratorRow = (row, info) =>
+      Boolean(
+        info?.isOrchestrator ||
+          ga(row, 'data-testid') === 'model-selector-orchestrator' ||
+          qs(row, '[data-testid="model-selector-orchestrator"]')
+      );
 
     const syncModelGlyphOnButton = (modelBtn) => {
       if (!modelBtn) return null;
@@ -260,8 +323,16 @@
       });
 
       const info = parseModelTriggerInfo(modelBtn);
-      if (!isComposerRestyleEnabled() || hasNativeIconOrSlot(modelBtn)) {
+      if (!isComposerRestyleEnabled() || hasNativeRealIcon(modelBtn)) {
         qa(modelBtn, '.ag-cs-model-glyph').forEach((n) => n.remove());
+        restoreOrchSpacers(modelBtn);
+        return info;
+      }
+
+      const spacer = findEmptyNativeIconSpacer(modelBtn);
+      if (spacer && !info.isOrchestrator) {
+        qa(modelBtn, '.ag-cs-model-glyph').forEach((n) => n.remove());
+        restoreOrchSpacers(modelBtn);
         return info;
       }
 
@@ -271,11 +342,21 @@
         sa(glyph, 'data-icon', '1'); sa(glyph, 'aria-hidden', 'true'); sa(glyph, 'data-ag-no-i18n'); sa(glyph, 'data-ag-owned', '1');
         created = true;
       }
-      if (modelBtn.firstChild !== glyph) modelBtn.insertBefore(glyph, modelBtn.firstChild);
+      if (spacer && info.isOrchestrator) {
+        setAttrIfChanged(spacer, 'data-ag-cs-orch-spacer', '1');
+        const slotParent = spacer[K_PE] || modelBtn;
+        if (glyph[K_PE] !== slotParent || glyph.nextSibling !== spacer) {
+          slotParent.insertBefore(glyph, spacer);
+        }
+      } else {
+        restoreOrchSpacers(modelBtn);
+        if (modelBtn.firstChild !== glyph) modelBtn.insertBefore(glyph, modelBtn.firstChild);
+      }
       const isMono = readRootAccentTone() === 'mono', monoStr = isMono ? '1' : '0', prevMono = ga(glyph, 'data-mono');
-      if (created || ga(glyph, 'data-brand') !== info.brand || ga(glyph, 'data-tier') !== info.tier || prevMono !== monoStr) {
-        sa(glyph, 'data-brand', info.brand); sa(glyph, 'data-tier', info.tier); sa(glyph, 'data-mono', monoStr);
-        glyph.innerHTML = buildModelGlyphInnerSvg(info.brand, info.tier, isMono);
+      const orchStr = info.isOrchestrator ? '1' : '0';
+      if (created || ga(glyph, 'data-brand') !== info.brand || ga(glyph, 'data-tier') !== info.tier || prevMono !== monoStr || ga(glyph, 'data-orch') !== orchStr) {
+        sa(glyph, 'data-brand', info.brand); sa(glyph, 'data-tier', info.tier); sa(glyph, 'data-mono', monoStr); sa(glyph, 'data-orch', orchStr);
+        glyph.innerHTML = buildModelGlyphInnerSvg(info.brand, info.tier, isMono, info.isOrchestrator);
         if (!created && prevMono === monoStr && !motionReduced()) {
           glyph[K_CL].remove('is-pulsing');
           rAF(() => { if (glyph[K_IC]) glyph[K_CL].add('is-pulsing'); });
@@ -284,18 +365,19 @@
       return info;
     };
 
-    const buildPanelRowGlyphSvg = (brand, tier, isSelected, isMono = false) => {
-      if (brand === 'antigravity') {
-        return renderSparkSvg(15, isSelected ? tier || 'auto' : 'low', !isSelected || isMono, 'ag-cs-model-glyph-svg');
+    const buildPanelRowGlyphSvg = (brand, tier, isSelected, isMono = false, isOrch = false, size = 15) => {
+      if (isOrch || brand === 'antigravity') {
+        return renderSwarmSvg(size, isMono, 'ag-cs-model-glyph-svg');
       }
       const fillAttr = isSelected && !isMono
         ? 'style="fill:var(--glyph-color-hi);fill-opacity:1"'
         : `fill="currentColor" fill-opacity="${isSelected ? '0.95' : '0.72'}"`;
-      return svgW('ag-cs-model-glyph-svg', 15, '0 0 24 24', `<path d="${BRAND_PATHS[brand] || BRAND_PATHS.gemini}" ${fillAttr} fill-rule="evenodd"/>`);
+      return svgW('ag-cs-model-glyph-svg', size, '0 0 24 24', `<path d="${BRAND_PATHS[brand] || BRAND_PATHS.gemini}" ${fillAttr} fill-rule="evenodd"/>`);
     };
 
     const clearPanelRowGlyphs = (rootNode = docOf()) => {
       qa(rootNode, '.ag-cs-panel-row-glyph').forEach((n) => n.remove());
+      restoreOrchSpacers(rootNode);
     };
 
     const isPanelRowSelected = (row) => {
@@ -307,15 +389,17 @@
 
     const syncPanelRowGlyphs = (panel) => {
       if (!panel) return;
-      if (hasNativeModelIcon(panel)) {
-        clearPanelRowGlyphs(panel);
-        return;
-      }
+      const panelHasNativeIcons = hasNativeModelIcon(panel);
       for (const row of qa(panel, '[role="menuitem"], [role="option"], button')) {
         if (cl(row, '.ces-ag-section, [data-testid="orchestrator-effort-bar"], [data-testid="model-selector-plan-locked-group"], [data-testid="model-selector-plan-locked-item"], [data-testid="model-selector-upgrade-for-access"]') || cl(row[K_PE], '[role="menuitem"], [role="option"], button')) continue;
         const label = readButtonLabelWithoutGlyph(row);
-        if (!PANEL_MODEL_ROW_RE.test(label) || hasNativeIconOrSlot(row)) { clearPanelRowGlyphs(row); continue; }
-        const info = parseModelLabelInfo(label), isSelected = isPanelRowSelected(row);
+        const info = parseModelLabelInfo(label);
+        const isOrch = isOrchestratorRow(row, info);
+        if (panelHasNativeIcons && !isOrch) { clearPanelRowGlyphs(row); continue; }
+        if ((!PANEL_MODEL_ROW_RE.test(label) && !isOrch) || hasNativeRealIcon(row)) { clearPanelRowGlyphs(row); continue; }
+        const spacer = findEmptyNativeIconSpacer(row);
+        if (spacer && !isOrch) { clearPanelRowGlyphs(row); continue; }
+        const isSelected = isPanelRowSelected(row);
         let firstChildEl = null;
         if (row.children) for (const ch of row.children) if (!clHas(ch, 'ag-cs-model-glyph')) { firstChildEl = ch; break; }
         const targetParent = firstChildEl && (qs(firstChildEl, '[data-testid="model-selector-effort-group"]') || /\bflex\b|\bitems-center\b/.test(String(firstChildEl.className || ''))) ? firstChildEl : row;
@@ -325,13 +409,35 @@
           sa(glyph, 'data-ag-no-i18n'); sa(glyph, 'aria-hidden', 'true'); sa(glyph, 'data-ag-owned', '1');
           created = true;
         }
-        if (glyph[K_PE] !== targetParent || targetParent.firstChild !== glyph) targetParent.insertBefore(glyph, targetParent.firstChild);
+        if (spacer && isOrch) {
+          setAttrIfChanged(spacer, 'data-ag-cs-orch-spacer', '1');
+          const slotParent = spacer[K_PE] || targetParent;
+          if (glyph[K_PE] !== slotParent || glyph.nextSibling !== spacer) slotParent.insertBefore(glyph, spacer);
+        } else {
+          restoreOrchSpacers(row);
+          if (glyph[K_PE] !== targetParent || targetParent.firstChild !== glyph) targetParent.insertBefore(glyph, targetParent.firstChild);
+        }
         const selStr = isSelected ? 'true' : 'false', isMono = readRootAccentTone() === 'mono', monoStr = isMono ? '1' : '0';
-        if (created || ga(glyph, 'data-brand') !== info.brand || ga(glyph, 'data-tier') !== info.tier || ga(glyph, 'data-selected') !== selStr || ga(glyph, 'data-mono') !== monoStr) {
+        const slotStr = spacer && isOrch ? '1' : '0', orchStr = isOrch ? '1' : '0', sz = slotStr === '1' ? 16 : 15;
+        if (
+          created ||
+          ga(glyph, 'data-brand') !== info.brand ||
+          ga(glyph, 'data-tier') !== info.tier ||
+          ga(glyph, 'data-selected') !== selStr ||
+          ga(glyph, 'data-mono') !== monoStr ||
+          ga(glyph, 'data-orch') !== orchStr ||
+          ga(glyph, 'data-orch-slot') !== slotStr
+        ) {
           sa(glyph, 'data-brand', info.brand); sa(glyph, 'data-tier', info.tier); sa(glyph, 'data-selected', selStr); sa(glyph, 'data-mono', monoStr);
-          glyph.innerHTML = buildPanelRowGlyphSvg(info.brand, info.tier, isSelected, isMono);
-          sp(glyph, 'opacity', isSelected ? '1' : '0.78');
-          sp(glyph, 'filter', isSelected && info.brand !== 'openai' && !isMono ? 'drop-shadow(0 0 3px var(--glyph-glow))' : 'none');
+          sa(glyph, 'data-orch', orchStr); sa(glyph, 'data-orch-slot', slotStr);
+          glyph.innerHTML = buildPanelRowGlyphSvg(info.brand, info.tier, isSelected, isMono, isOrch, sz);
+          if (isOrch) {
+            sp(glyph, 'opacity', '1');
+            sp(glyph, 'filter', 'none');
+          } else {
+            sp(glyph, 'opacity', isSelected ? '1' : '0.78');
+            sp(glyph, 'filter', isSelected && info.brand !== 'openai' && !isMono ? 'drop-shadow(0 0 3px var(--glyph-glow))' : 'none');
+          }
         }
       }
     };
