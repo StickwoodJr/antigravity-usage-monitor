@@ -14,6 +14,8 @@
   const STORAGE_KEY = 'ag-prism:pinned-tabs.v1';
   const BAR_ID = 'ag-prism-pinned-tabs';
   const MAX_TABS = 24;
+  const DRAFT_TAB_ID = '__ag_pt_new_conversation__';
+  const DRAFT_TAB_TITLE = 'New Conversation';
   const UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
   const PATH_UUID_RE = /\/c\/([0-9a-f-]{36})/i;
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -46,6 +48,7 @@
   let cachedBar = null;
   let cachedTrackWrap = null;
   let cachedTrack = null;
+  let cachedNewTabBtn = null;
   let cachedActions = null;
   let cachedPinCurrentBtn = null;
   let cachedTitlebar = null;
@@ -57,9 +60,16 @@
   let lastRenderedOrderKey = '';
   let lastBarEmpty = null;
   let lastLeftInsetPx = null;
+  let lastRightInsetPx = null;
   let lastFadeLeft = '';
   let lastFadeRight = '';
   let lastTrackOverflow = false;
+
+  // Draft new-conversation tab & promotion state
+  let draftTabOpen = false;
+  let draftKnownIds = null;
+  let wasOnNewConversationRoute = false;
+  let lastExplicitConvNavAt = 0;
 
   // Optimistic active tab & hover preload tracking
   let pendingTargetId = '';
@@ -83,6 +93,7 @@
   let resizeObserver = null;
   let observedHostEl = null;
   let observedOverlayEl = null;
+  let observedRightOverlayEl = null;
   let statusTimer = null;
   let syncRafId = 0;
   let syncTimeoutId = 0;
@@ -197,7 +208,7 @@
   const sanitizeTab = (raw) => {
     if (!raw || typeof raw !== 'object') return null;
     const id = String(raw.id || '').trim();
-    if (!id) return null;
+    if (!id || id === DRAFT_TAB_ID) return null;
     const title = String(raw.title || '').replace(/\s+/g, ' ').trim() || 'Untitled Conversation';
     const project = String(raw.project || '').replace(/\s+/g, ' ').trim();
     const pinnedAtNum = Number(raw.pinnedAt);
@@ -316,8 +327,30 @@
     return '';
   };
 
+  const isOnNewConversationRoute = () => {
+    if (getActiveConversationId()) return false;
+    const pathname = String(locOf()?.pathname || '');
+    if (pathname === '/' || pathname === '') return true;
+    return Boolean(docOf()?.querySelector?.('[data-testid="home-greeting"]'));
+  };
+
   const resolveDisplayActiveId = () => {
     const actualId = getActiveConversationId();
+    if (pendingTargetId === DRAFT_TAB_ID) {
+      if (isOnNewConversationRoute() || Date.now() >= pendingTargetUntil) {
+        pendingTargetId = '';
+        pendingFromId = '';
+        pendingTargetUntil = 0;
+        return isOnNewConversationRoute() ? DRAFT_TAB_ID : actualId;
+      }
+      if (actualId && actualId !== pendingFromId) {
+        pendingTargetId = '';
+        pendingFromId = '';
+        pendingTargetUntil = 0;
+        return actualId;
+      }
+      return DRAFT_TAB_ID;
+    }
     if (pendingTargetId) {
       if (actualId === pendingTargetId || Date.now() >= pendingTargetUntil) {
         pendingTargetId = '';
@@ -334,7 +367,9 @@
       }
       return pendingTargetId;
     }
-    return actualId;
+    if (actualId) return actualId;
+    if (draftTabOpen && isOnNewConversationRoute()) return DRAFT_TAB_ID;
+    return '';
   };
 
   const findHostTitlebar = () => {
@@ -648,6 +683,18 @@
       svg.appendChild(p);
       return svg;
     }
+    if (kind === 'plus') {
+      svg.setAttribute('width', '14');
+      svg.setAttribute('height', '14');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.6');
+      svg.setAttribute('stroke-linecap', 'round');
+      const p = D.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', 'M8 3.25v9.5M3.25 8h9.5');
+      svg.appendChild(p);
+      return svg;
+    }
     svg.setAttribute('width', kind === 'star-sm' ? '12' : '13');
     svg.setAttribute('height', kind === 'star-sm' ? '12' : '13');
     svg.setAttribute('fill', kind === 'star-filled' ? 'currentColor' : 'none');
@@ -694,9 +741,25 @@
     }
   };
 
+  const buildRootNavHref = () => {
+    const loc = locOf();
+    const curSearch = String(loc?.search || '');
+    if (!curSearch) return '/';
+    try {
+      const sp = new URLSearchParams(curSearch);
+      const keep = new URLSearchParams();
+      if (sp.has('useWebSocket')) keep.set('useWebSocket', sp.get('useWebSocket'));
+      if (sp.has('tab')) keep.set('tab', sp.get('tab'));
+      const qs = keep.toString();
+      return qs ? `/?${qs}` : '/';
+    } catch {
+      return '/';
+    }
+  };
+
   const preloadConversationRoute = (id) => {
     const cid = String(id || '').trim();
-    if (!cid || cid === lastActiveId || cid === pendingTargetId) return;
+    if (!cid || cid === DRAFT_TAB_ID || cid === lastActiveId || cid === pendingTargetId) return;
     const now = Date.now();
     if (cid === lastPreloadedId && now - lastPreloadedAt < 2000) return;
     const router = getHostRouter();
@@ -763,13 +826,147 @@
     const nextRec = tabNodeMap.get(targetId);
     if (nextRec) applyActiveStateToTabNode(nextRec, true);
     if (cachedActions) {
-      syncPinCurrentButton(cachedActions, Boolean(targetId) && !cachedPinnedSet.has(targetId));
+      syncPinCurrentButton(
+        cachedActions,
+        Boolean(targetId) && targetId !== DRAFT_TAB_ID && !cachedPinnedSet.has(targetId)
+      );
     }
     lastActiveId = targetId;
     if (lastTrackOverflow && nextRec) {
       pendingScrollActive = true;
       scheduleLayoutMetrics();
     }
+  };
+
+  const collectKnownConversationIds = () => {
+    const known = new Set();
+    const sums = getSummariesMap();
+    if (sums && typeof sums === 'object') {
+      for (const k of Object.keys(sums)) {
+        if (k) known.add(k);
+      }
+    }
+    const D = docOf();
+    const sbScope = getSidebarSplitEl() || D;
+    if (sbScope && typeof sbScope.querySelectorAll === 'function') {
+      const rows = sbScope.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+      for (let i = 0; i < rows.length; i += 1) {
+        const cid = rowIdCache.get(rows[i]) || rows[i].dataset?.agPtRowId || extractRowConversationId(rows[i]);
+        if (cid) known.add(cid);
+      }
+    }
+    const curActive = getActiveConversationId();
+    if (curActive) known.add(curActive);
+    ensureTabCache();
+    for (const id of cachedPinnedSet) {
+      if (id) known.add(id);
+    }
+    return known;
+  };
+
+  const focusNewConversationInput = () => {
+    try {
+      const D = docOf();
+      const input = D?.querySelector?.('[data-testid="agent-input-box"] [contenteditable="true"], [data-testid="agent-input-box"] textarea');
+      input?.focus?.();
+    } catch {}
+  };
+
+  const navigateToNewConversation = () => {
+    let navigated = false;
+    const router = getHostRouter();
+    if (router && typeof router.navigate === 'function') {
+      try {
+        const nextSearch = buildRouterSearchObj();
+        router.navigate(nextSearch ? { to: '/', search: nextSearch } : { to: '/' });
+        navigated = true;
+      } catch {}
+    }
+    if (!navigated) {
+      const D = docOf();
+      const newBtn = D?.querySelector?.('[data-testid="new-conversation-button"], [data-testid="app-icon-new-conversation-button"]');
+      if (newBtn && typeof newBtn.click === 'function') {
+        newBtn.click();
+        navigated = true;
+      }
+    }
+    if (!navigated) {
+      const W = winOf();
+      const href = buildRootNavHref();
+      if (W?.history && typeof W.history.pushState === 'function') {
+        try {
+          W.history.pushState(null, '', href);
+          if (typeof PopStateEvent === 'function' && typeof W.dispatchEvent === 'function') {
+            W.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+          }
+          navigated = true;
+        } catch {}
+      }
+    }
+    return navigated;
+  };
+
+  const openNewConversationTab = () => {
+    lastExplicitConvNavAt = 0;
+    draftKnownIds = collectKnownConversationIds();
+    draftTabOpen = true;
+    if (!isOnNewConversationRoute()) {
+      pendingFromId = getActiveConversationId();
+      pendingTargetId = DRAFT_TAB_ID;
+      pendingTargetUntil = Date.now() + 800;
+      navigateToNewConversation();
+    }
+    if (isOnNewConversationRoute()) {
+      pendingTargetId = '';
+      pendingFromId = '';
+      pendingTargetUntil = 0;
+    }
+    dirtyBar = true;
+    dirtyLayout = true;
+    pendingScrollActive = true;
+    if (enabled && !destroyed) {
+      renderNow(true);
+    }
+    setTimeout(focusNewConversationInput, 80);
+    return true;
+  };
+
+  const closeDraftTab = () => {
+    draftTabOpen = false;
+    draftKnownIds = null;
+    if (pendingTargetId === DRAFT_TAB_ID) {
+      pendingTargetId = '';
+      pendingFromId = '';
+      pendingTargetUntil = 0;
+    }
+    dirtyBar = true;
+    dirtyLayout = true;
+    scheduleRender(false);
+  };
+
+  const maybePromoteDraftTab = (actualId) => {
+    ensureTabCache();
+    if (!draftTabOpen || !actualId || actualId === DRAFT_TAB_ID || cachedPinnedSet.has(actualId)) {
+      return false;
+    }
+    const cameFromDraft =
+      wasOnNewConversationRoute || lastActiveId === DRAFT_TAB_ID || pendingTargetId === DRAFT_TAB_ID;
+    if (!cameFromDraft) return false;
+    if (Date.now() - lastExplicitConvNavAt <= 1500) return false;
+    if (draftKnownIds && draftKnownIds.has(actualId)) return false;
+
+    draftTabOpen = false;
+    draftKnownIds = null;
+    pendingTargetId = '';
+    pendingFromId = '';
+    pendingTargetUntil = 0;
+    const meta = getCurrentConversationMeta(actualId);
+    pinTab(meta);
+    dirtySidebar = true;
+    dirtyBar = true;
+    dirtyStatus = true;
+    dirtyLayout = true;
+    return true;
   };
 
   const navigateToConversation = (id) => {
@@ -1013,7 +1210,14 @@
     return direct;
   };
 
-  const observeLayoutTargets = (host, overlay) => {
+  const findTopRightControlsOverlay = (D) => {
+    if (!D) return null;
+    const auxToggle = D.querySelector?.('[data-testid="toggle-aux-sidebar"]');
+    if (!auxToggle) return null;
+    return auxToggle.closest?.('div.absolute.right-0') || auxToggle;
+  };
+
+  const observeLayoutTargets = (host, overlay, rightOverlay) => {
     if (!resizeObserver || typeof resizeObserver.observe !== 'function') return;
     if (observedHostEl && (observedHostEl !== host || observedHostEl.isConnected === false)) {
       try { resizeObserver.unobserve?.(observedHostEl); } catch {}
@@ -1031,6 +1235,14 @@
       observedOverlayEl = overlay;
       try { resizeObserver.observe(overlay); } catch {}
     }
+    if (observedRightOverlayEl && (observedRightOverlayEl !== rightOverlay || observedRightOverlayEl.isConnected === false)) {
+      try { resizeObserver.unobserve?.(observedRightOverlayEl); } catch {}
+      observedRightOverlayEl = null;
+    }
+    if (rightOverlay && rightOverlay.isConnected !== false && observedRightOverlayEl !== rightOverlay) {
+      observedRightOverlayEl = rightOverlay;
+      try { resizeObserver.observe(rightOverlay); } catch {}
+    }
   };
 
   const updateLeftControlsInset = (bar) => {
@@ -1039,7 +1251,8 @@
     const host = bar.parentElement;
     if (!D || !host || typeof host.getBoundingClientRect !== 'function') return;
     const overlay = findTopLeftControlsOverlay(D);
-    observeLayoutTargets(host, overlay);
+    const rightOverlay = findTopRightControlsOverlay(D);
+    observeLayoutTargets(host, overlay, rightOverlay);
 
     const hostRect = host.getBoundingClientRect();
     if (!hostRect || (hostRect.width <= 0 && hostRect.height <= 0)) {
@@ -1058,12 +1271,30 @@
         wcRect.bottom > hostRect.top &&
         wcRect.left < hostRect.right
       ) {
-        rightOverlap = Math.max(0, Math.ceil(hostRect.right - wcRect.left));
+        rightOverlap = Math.max(rightOverlap, Math.ceil(hostRect.right - wcRect.left));
+      }
+    }
+    if (rightOverlay && isUsableOverlayEl(rightOverlay)) {
+      const roRect = rightOverlay.getBoundingClientRect();
+      if (
+        roRect &&
+        roRect.width > 0 &&
+        roRect.height > 0 &&
+        roRect.top < hostRect.top + 48 &&
+        roRect.bottom > hostRect.top &&
+        roRect.left < hostRect.right
+      ) {
+        rightOverlap = Math.max(rightOverlap, Math.ceil(hostRect.right - roRect.left));
       }
     }
     if (rightOverlap > 0) {
-      bar.style?.setProperty?.('--ag-pt-right-inset', `${rightOverlap}px`);
-    } else {
+      const nextRightVal = `${rightOverlap}px`;
+      if (rightOverlap !== lastRightInsetPx || bar.style?.getPropertyValue?.('--ag-pt-right-inset') !== nextRightVal) {
+        lastRightInsetPx = rightOverlap;
+        bar.style?.setProperty?.('--ag-pt-right-inset', nextRightVal);
+      }
+    } else if (lastRightInsetPx !== null || bar.style?.getPropertyValue?.('--ag-pt-right-inset')) {
+      lastRightInsetPx = null;
       bar.style?.removeProperty?.('--ag-pt-right-inset');
     }
 
@@ -1115,7 +1346,12 @@
     if (!enabled || destroyed || layoutRafId) return;
     const raf = typeof G.requestAnimationFrame === 'function' ? G.requestAnimationFrame : null;
     if (raf) {
-      layoutRafId = raf(flushLayoutMetrics);
+      let ran = false;
+      const id = raf(() => {
+        ran = true;
+        flushLayoutMetrics();
+      });
+      if (!ran) layoutRafId = id;
     } else {
       flushLayoutMetrics();
     }
@@ -1136,6 +1372,7 @@
   const createTabRecord = (tab, isActive, status) => {
     const D = docOf();
     const tabId = tab.id;
+    const isDraft = tabId === DRAFT_TAB_ID;
 
     const el = D.createElement('div');
     el.className = 'ag-pt-tab';
@@ -1145,8 +1382,14 @@
     el.setAttribute('data-ag-owned', '1');
     el.setAttribute('data-tab-id', tabId);
     el.setAttribute('data-active', isActive ? '1' : '0');
-    el.setAttribute('draggable', 'true');
-    el.setAttribute('title', formatTabTooltip(tab.title, tab.project, status));
+    if (isDraft) {
+      el.setAttribute('data-draft', '1');
+      el.setAttribute('draggable', 'false');
+      el.setAttribute('title', 'New conversation — sends & pins to top bar');
+    } else {
+      el.setAttribute('draggable', 'true');
+      el.setAttribute('title', formatTabTooltip(tab.title, tab.project, status));
+    }
 
     const dot = D.createElement('span');
     dot.className = 'ag-pt-dot';
@@ -1165,8 +1408,8 @@
     closeBtn.type = 'button';
     closeBtn.className = 'ag-pt-close';
     closeBtn.setAttribute('data-ag-owned', '1');
-    closeBtn.setAttribute('aria-label', `Unpin ${tab.title}`);
-    closeBtn.setAttribute('title', 'Unpin tab');
+    closeBtn.setAttribute('aria-label', isDraft ? 'Close new conversation tab' : `Unpin ${tab.title}`);
+    closeBtn.setAttribute('title', isDraft ? 'Close tab' : 'Unpin tab');
     const closeSvg = makeSvgIcon('close');
     if (closeSvg) closeBtn.appendChild(closeSvg);
     else closeBtn.textContent = '×';
@@ -1177,13 +1420,16 @@
     closeBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      unpinTab(tabId);
+      if (isDraft) closeDraftTab();
+      else unpinTab(tabId);
     });
     el.appendChild(closeBtn);
 
-    el.addEventListener('pointerenter', () => {
-      preloadConversationRoute(tabId);
-    });
+    if (!isDraft) {
+      el.addEventListener('pointerenter', () => {
+        preloadConversationRoute(tabId);
+      });
+    }
     el.addEventListener('mousedown', (ev) => {
       if (ev.button === 1) {
         ev.preventDefault();
@@ -1191,25 +1437,41 @@
       }
       if (ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey) {
         if (ev.target && ev.target.closest?.('.ag-pt-close')) return;
-        navigateToConversation(tabId);
+        if (isDraft) {
+          openNewConversationTab();
+        } else {
+          lastExplicitConvNavAt = Date.now();
+          navigateToConversation(tabId);
+        }
       }
     });
     el.addEventListener('auxclick', (ev) => {
       if (ev.button === 1) {
         ev.preventDefault();
         ev.stopPropagation();
-        unpinTab(tabId);
+        if (isDraft) closeDraftTab();
+        else unpinTab(tabId);
       }
     });
     el.addEventListener('click', (ev) => {
       if (ev.button !== 0) return;
       if (ev.target && ev.target.closest?.('.ag-pt-close')) return;
-      navigateToConversation(tabId);
+      if (isDraft) {
+        openNewConversationTab();
+      } else {
+        lastExplicitConvNavAt = Date.now();
+        navigateToConversation(tabId);
+      }
     });
     el.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
-        navigateToConversation(tabId);
+        if (isDraft) {
+          openNewConversationTab();
+        } else {
+          lastExplicitConvNavAt = Date.now();
+          navigateToConversation(tabId);
+        }
       } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
         const track = cachedTrack || cachedBar?.querySelector?.('.ag-pt-track');
         const children = track?.children;
@@ -1221,50 +1483,52 @@
       }
     });
 
-    el.addEventListener('dragstart', (ev) => {
-      dragFromId = tabId;
-      el.setAttribute('data-dragging', '1');
-      if (ev.dataTransfer) {
-        try {
-          ev.dataTransfer.effectAllowed = 'move';
-          ev.dataTransfer.setData('text/plain', tabId);
-        } catch {}
-      }
-    });
-    el.addEventListener('dragover', (ev) => {
-      if (!dragFromId || dragFromId === tabId) return;
-      ev.preventDefault();
-      if (ev.dataTransfer) {
-        try { ev.dataTransfer.dropEffect = 'move'; } catch {}
-      }
-      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-      const side = rect && ev.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
-      clearDragMarks(cachedBar);
-      el.setAttribute('data-drag-over', side);
-    });
-    el.addEventListener('dragleave', () => {
-      el.removeAttribute('data-drag-over');
-    });
-    el.addEventListener('drop', (ev) => {
-      ev.preventDefault();
-      const side = el.getAttribute('data-drag-over') || 'before';
-      clearDragMarks(cachedBar);
-      const fromId = dragFromId;
-      dragFromId = '';
-      if (!fromId || fromId === tabId) return;
-      const cur = readTabs();
-      const fromIdx = cur.findIndex((t) => t.id === fromId);
-      const targetIdx = cur.findIndex((t) => t.id === tabId);
-      if (fromIdx < 0 || targetIdx < 0) return;
-      let toIdx = side === 'after' ? targetIdx + 1 : targetIdx;
-      if (fromIdx < toIdx) toIdx -= 1;
-      reorderTab(fromIdx, toIdx);
-    });
-    el.addEventListener('dragend', () => {
-      dragFromId = '';
-      el.removeAttribute('data-dragging');
-      clearDragMarks(cachedBar);
-    });
+    if (!isDraft) {
+      el.addEventListener('dragstart', (ev) => {
+        dragFromId = tabId;
+        el.setAttribute('data-dragging', '1');
+        if (ev.dataTransfer) {
+          try {
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', tabId);
+          } catch {}
+        }
+      });
+      el.addEventListener('dragover', (ev) => {
+        if (!dragFromId || dragFromId === tabId) return;
+        ev.preventDefault();
+        if (ev.dataTransfer) {
+          try { ev.dataTransfer.dropEffect = 'move'; } catch {}
+        }
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        const side = rect && ev.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
+        clearDragMarks(cachedBar);
+        el.setAttribute('data-drag-over', side);
+      });
+      el.addEventListener('dragleave', () => {
+        el.removeAttribute('data-drag-over');
+      });
+      el.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        const side = el.getAttribute('data-drag-over') || 'before';
+        clearDragMarks(cachedBar);
+        const fromId = dragFromId;
+        dragFromId = '';
+        if (!fromId || fromId === tabId || fromId === DRAFT_TAB_ID || tabId === DRAFT_TAB_ID) return;
+        const cur = readTabs();
+        const fromIdx = cur.findIndex((t) => t.id === fromId);
+        const targetIdx = cur.findIndex((t) => t.id === tabId);
+        if (fromIdx < 0 || targetIdx < 0) return;
+        let toIdx = side === 'after' ? targetIdx + 1 : targetIdx;
+        if (fromIdx < toIdx) toIdx -= 1;
+        reorderTab(fromIdx, toIdx);
+      });
+      el.addEventListener('dragend', () => {
+        dragFromId = '';
+        el.removeAttribute('data-dragging');
+        clearDragMarks(cachedBar);
+      });
+    }
 
     return {
       el,
@@ -1321,6 +1585,25 @@
       trackWrap.appendChild(track);
       bar.appendChild(trackWrap);
 
+      const newTabBtn = D.createElement('button');
+      newTabBtn.type = 'button';
+      newTabBtn.className = 'ag-pt-new-tab';
+      newTabBtn.setAttribute('data-ag-owned', '1');
+      newTabBtn.setAttribute('aria-label', 'New conversation tab');
+      newTabBtn.setAttribute('title', 'New conversation (pins to top bar)');
+      const plusSvg = makeSvgIcon('plus');
+      if (plusSvg) newTabBtn.appendChild(plusSvg);
+      else newTabBtn.textContent = '+';
+      newTabBtn.addEventListener('mousedown', (ev) => {
+        ev.stopPropagation();
+      });
+      newTabBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openNewConversationTab();
+      });
+      bar.appendChild(newTabBtn);
+
       const actions = D.createElement('div');
       actions.className = 'ag-pt-actions';
       actions.setAttribute('data-ag-owned', '1');
@@ -1329,11 +1612,14 @@
       cachedBar = bar;
       cachedTrackWrap = trackWrap;
       cachedTrack = track;
+      cachedNewTabBtn = newTabBtn;
       cachedActions = actions;
+      cachedPinCurrentBtn = null;
       lastBarEmpty = true;
       lastFadeLeft = '0';
       lastFadeRight = '0';
       lastLeftInsetPx = null;
+      lastRightInsetPx = null;
       lastRenderedOrderKey = '';
       tabNodeMap.clear();
       dirtyLayout = true;
@@ -1342,8 +1628,11 @@
       cachedBar = bar;
       cachedTrackWrap = bar.querySelector?.('.ag-pt-track-wrap') || null;
       cachedTrack = bar.querySelector?.('.ag-pt-track') || null;
+      cachedNewTabBtn = bar.querySelector?.('.ag-pt-new-tab') || null;
       cachedActions = bar.querySelector?.('.ag-pt-actions') || null;
+      cachedPinCurrentBtn = bar.querySelector?.('.ag-pt-pin-current') || null;
       lastLeftInsetPx = null;
+      lastRightInsetPx = null;
       dirtyLayout = true;
       justMounted = true;
     }
@@ -1429,16 +1718,40 @@
     const t0 = perfNow();
     if (!tabs.length || !tabNodeMap.size) return;
     const statusMap = computeTabStatuses(tabs, activeId);
+    let updatedTabs = null;
     for (let i = 0; i < tabs.length; i += 1) {
       const tab = tabs[i];
       const rec = tabNodeMap.get(tab.id);
       if (!rec) continue;
+      let tipDirty = false;
       const nextStatus = statusMap.get(tab.id) || 'idle';
       if (rec.status !== nextStatus) {
         rec.status = nextStatus;
         rec.dot.setAttribute('data-status', nextStatus);
+        tipDirty = true;
+      }
+      if (tab.title === 'Untitled Conversation' || tab.title === DRAFT_TAB_TITLE) {
+        const meta = tab.id === activeId ? getCurrentConversationMeta(tab.id) : readSummaryMeta(tab.id);
+        if (meta && meta.title && meta.title !== 'Untitled Conversation' && meta.title !== DRAFT_TAB_TITLE) {
+          if (!updatedTabs) updatedTabs = tabs.slice();
+          updatedTabs[i] = {
+            ...tab,
+            title: meta.title,
+            project: meta.project || tab.project,
+          };
+          rec.title = meta.title;
+          rec.label.textContent = meta.title;
+          rec.closeBtn.setAttribute('aria-label', `Unpin ${meta.title}`);
+          if (meta.project) rec.project = meta.project;
+          tipDirty = true;
+        }
+      }
+      if (tipDirty) {
         rec.el.setAttribute('title', formatTabTooltip(rec.title, rec.project, nextStatus));
       }
+    }
+    if (updatedTabs) {
+      writeTabs(updatedTabs);
     }
     recordSpan('pinnedTabs.statusPoll', t0);
   };
@@ -1447,7 +1760,11 @@
     const { bar, tb, justMounted } = ensureBarMounted();
     if (!bar) return;
 
-    const isEmpty = tabs.length === 0;
+    const displayTabs = draftTabOpen
+      ? [...tabs, { id: DRAFT_TAB_ID, title: DRAFT_TAB_TITLE, project: '', pinnedAt: 0 }]
+      : tabs;
+    const displayIdSet = new Set(displayTabs.map((t) => t.id));
+    const isEmpty = displayTabs.length === 0;
     const becameNonEmpty = lastBarEmpty !== isEmpty && !isEmpty;
     if (lastBarEmpty !== isEmpty) {
       lastBarEmpty = isEmpty;
@@ -1479,6 +1796,9 @@
         lastLeftInsetPx = null;
         bar.style?.removeProperty?.('--ag-pt-left-inset');
       }
+      if (lastRightInsetPx !== null) {
+        lastRightInsetPx = null;
+      }
       bar.style?.removeProperty?.('--ag-pt-right-inset');
       lastRenderedOrderKey = '';
       lastTrackOverflow = false;
@@ -1497,9 +1817,9 @@
     const statusMap = dirtyStatus ? computeTabStatuses(tabs, activeId) : null;
     dirtyStatus = false;
 
-    // Remove unpinned tabs from keyed DOM map
+    // Remove closed/unpinned tabs from keyed DOM map
     for (const [id, rec] of tabNodeMap.entries()) {
-      if (!cachedPinnedSet.has(id)) {
+      if (!displayIdSet.has(id)) {
         rec.el.remove();
         tabNodeMap.delete(id);
         dirtyLayout = true;
@@ -1508,50 +1828,53 @@
 
     let orderKey = '';
     let structureOrWidthChanged = false;
-    for (let i = 0; i < tabs.length; i += 1) {
-      const tab = tabs[i];
+    for (let i = 0; i < displayTabs.length; i += 1) {
+      const tab = displayTabs[i];
       if (i > 0) orderKey += ',';
       orderKey += tab.id;
 
       const isActive = Boolean(activeId && tab.id === activeId);
+      const isDraft = tab.id === DRAFT_TAB_ID;
       let rec = tabNodeMap.get(tab.id);
       if (!rec) {
-        const st = statusMap ? (statusMap.get(tab.id) || 'idle') : 'idle';
+        const st = (!isDraft && statusMap) ? (statusMap.get(tab.id) || 'idle') : 'idle';
         rec = createTabRecord(tab, isActive, st);
         tabNodeMap.set(tab.id, rec);
         structureOrWidthChanged = true;
       } else {
         applyActiveStateToTabNode(rec, isActive);
-        let tipDirty = false;
-        if (statusMap) {
-          const nextStatus = statusMap.get(tab.id) || 'idle';
-          if (rec.status !== nextStatus) {
-            rec.status = nextStatus;
-            rec.dot.setAttribute('data-status', nextStatus);
+        if (!isDraft) {
+          let tipDirty = false;
+          if (statusMap) {
+            const nextStatus = statusMap.get(tab.id) || 'idle';
+            if (rec.status !== nextStatus) {
+              rec.status = nextStatus;
+              rec.dot.setAttribute('data-status', nextStatus);
+              tipDirty = true;
+            }
+          }
+          if (rec.title !== tab.title) {
+            rec.title = tab.title;
+            rec.label.textContent = tab.title;
+            rec.closeBtn.setAttribute('aria-label', `Unpin ${tab.title}`);
+            tipDirty = true;
+            structureOrWidthChanged = true;
+          }
+          if (rec.project !== tab.project) {
+            rec.project = tab.project;
             tipDirty = true;
           }
-        }
-        if (rec.title !== tab.title) {
-          rec.title = tab.title;
-          rec.label.textContent = tab.title;
-          rec.closeBtn.setAttribute('aria-label', `Unpin ${tab.title}`);
-          tipDirty = true;
-          structureOrWidthChanged = true;
-        }
-        if (rec.project !== tab.project) {
-          rec.project = tab.project;
-          tipDirty = true;
-        }
-        if (tipDirty) {
-          rec.el.setAttribute('title', formatTabTooltip(rec.title, rec.project, rec.status));
+          if (tipDirty) {
+            rec.el.setAttribute('title', formatTabTooltip(rec.title, rec.project, rec.status));
+          }
         }
       }
     }
 
     // Only touch track child ordering when order/membership changed
-    if (orderKey !== lastRenderedOrderKey || track.children.length !== tabs.length) {
-      for (let i = 0; i < tabs.length; i += 1) {
-        const rec = tabNodeMap.get(tabs[i].id);
+    if (orderKey !== lastRenderedOrderKey || track.children.length !== displayTabs.length) {
+      for (let i = 0; i < displayTabs.length; i += 1) {
+        const rec = tabNodeMap.get(displayTabs[i].id);
         if (!rec) continue;
         const curChild = track.children[i] || null;
         if (curChild !== rec.el) {
@@ -1565,7 +1888,7 @@
     const activeChanged = lastActiveId !== activeId;
     lastActiveId = activeId;
 
-    const showPinCurrent = Boolean(activeId) && !cachedPinnedSet.has(activeId);
+    const showPinCurrent = Boolean(activeId) && activeId !== DRAFT_TAB_ID && !cachedPinnedSet.has(activeId);
     const hadPinBtn = Boolean(cachedPinCurrentBtn && cachedPinCurrentBtn.parentNode === actions);
     syncPinCurrentButton(actions, showPinCurrent);
     if (hadPinBtn !== showPinCurrent) {
@@ -1575,7 +1898,7 @@
     if (structureOrWidthChanged) {
       dirtyLayout = true;
     }
-    if (activeChanged && activeId && cachedPinnedSet.has(activeId) && (lastTrackOverflow || structureOrWidthChanged)) {
+    if (activeChanged && activeId && displayIdSet.has(activeId) && (lastTrackOverflow || structureOrWidthChanged)) {
       pendingScrollActive = true;
     }
 
@@ -1591,8 +1914,9 @@
   const renderNow = (syncLayoutNow = false) => {
     if (!enabled || destroyed) return;
     const t0 = perfNow();
+    maybePromoteDraftTab(getActiveConversationId());
     const activeId = resolveDisplayActiveId();
-    if (activeId) unreadDoneSet.delete(activeId);
+    if (activeId && activeId !== DRAFT_TAB_ID) unreadDoneSet.delete(activeId);
 
     let tabs = readTabs();
     if (dirtyBar) {
@@ -1609,6 +1933,7 @@
       renderBar(tabs, activeId, syncLayoutNow);
     }
 
+    wasOnNewConversationRoute = isOnNewConversationRoute();
     lastUrl = String(locOf()?.href || '');
     recordSpan('pinnedTabs.render', t0);
   };
@@ -1617,24 +1942,34 @@
     if (!enabled || destroyed) return;
     if (!syncRafId && !syncTimeoutId) {
       const raf = typeof G.requestAnimationFrame === 'function' ? G.requestAnimationFrame : null;
+      let ran = false;
       const run = () => {
+        ran = true;
         syncRafId = 0;
         syncTimeoutId = 0;
         renderNow(false);
       };
-      if (raf) syncRafId = raf(run);
-      else syncTimeoutId = setTimeout(run, 16);
+      if (raf) {
+        const id = raf(run);
+        if (!ran) syncRafId = id;
+      } else {
+        const id = setTimeout(run, 16);
+        if (!ran) syncTimeoutId = id;
+      }
     }
 
     if (withSettle) {
       if (settleTimerId) clearTimeout(settleTimerId);
-      settleTimerId = setTimeout(() => {
+      let ranSettle = false;
+      const sid = setTimeout(() => {
+        ranSettle = true;
         settleTimerId = 0;
         if (enabled && !destroyed) {
           dirtyLayout = true;
           scheduleLayoutMetrics();
         }
       }, 320);
+      if (!ranSettle) settleTimerId = sid;
     }
   };
 
@@ -1650,9 +1985,16 @@
     }
     if (digit < 1 || digit > 9) return;
     const tabs = readTabs();
-    if (!tabs.length || digit > tabs.length) return;
-    ev.preventDefault();
-    navigateToConversation(tabs[digit - 1].id);
+    if (digit <= tabs.length) {
+      ev.preventDefault();
+      lastExplicitConvNavAt = Date.now();
+      navigateToConversation(tabs[digit - 1].id);
+      return;
+    }
+    if (draftTabOpen && digit === tabs.length + 1) {
+      ev.preventDefault();
+      openNewConversationTab();
+    }
   };
 
   const onStorage = (ev) => {
@@ -1678,9 +2020,12 @@
   const onDocClick = (ev) => {
     if (!enabled || destroyed) return;
     const t = ev?.target;
-    if (t?.closest?.('[data-testid="sidebar-toggle"]')) {
+    if (t?.closest?.('[data-testid="sidebar-toggle"], [data-testid="toggle-aux-sidebar"]')) {
       dirtyLayout = true;
       scheduleRender(true);
+    }
+    if (t?.closest?.('[data-testid="conversation-row-sidebar"]') && !t?.closest?.('.ag-pt-star-btn')) {
+      lastExplicitConvNavAt = Date.now();
     }
   };
 
@@ -1736,7 +2081,8 @@
         }
 
         if ((observedHostEl && observedHostEl.isConnected === false) ||
-            (observedOverlayEl && observedOverlayEl.isConnected === false)) {
+            (observedOverlayEl && observedOverlayEl.isConnected === false) ||
+            (observedRightOverlayEl && observedRightOverlayEl.isConnected === false)) {
           dirtyLayout = true;
           needSettle = true;
           needRender = true;
@@ -1803,10 +2149,16 @@
                 needRender = true;
                 break;
               }
-              if (tid === 'conversation-view') {
-                cachedConvView = n;
+              if (tid === 'conversation-view' || tid === 'home-greeting') {
+                cachedConvView = tid === 'conversation-view' ? n : null;
                 dirtyBar = true;
                 dirtyStatus = true;
+                dirtyLayout = true;
+                needSettle = true;
+                needRender = true;
+                break;
+              }
+              if (tid === 'toggle-aux-sidebar') {
                 dirtyLayout = true;
                 needSettle = true;
                 needRender = true;
@@ -1818,10 +2170,16 @@
                   needRender = true;
                   break;
                 }
-                if (n.querySelector('[data-testid="conversation-view"]')) {
+                if (n.querySelector('[data-testid="conversation-view"], [data-testid="home-greeting"]')) {
                   cachedConvView = null;
                   dirtyBar = true;
                   dirtyStatus = true;
+                  dirtyLayout = true;
+                  needSettle = true;
+                  needRender = true;
+                  break;
+                }
+                if (n.querySelector('[data-testid="toggle-aux-sidebar"]')) {
                   dirtyLayout = true;
                   needSettle = true;
                   needRender = true;
@@ -1877,13 +2235,16 @@
           return;
         }
         const tabs = readTabs();
-        if (!tabs.length) return;
+        if (!tabs.length && !draftTabOpen) return;
         if ((observedHostEl && observedHostEl.isConnected === false) ||
-            (observedOverlayEl && observedOverlayEl.isConnected === false)) {
+            (observedOverlayEl && observedOverlayEl.isConnected === false) ||
+            (observedRightOverlayEl && observedRightOverlayEl.isConnected === false)) {
           dirtyLayout = true;
           scheduleLayoutMetrics();
         }
-        patchTabStatusesOnly(tabs, resolveDisplayActiveId());
+        if (tabs.length) {
+          patchTabStatusesOnly(tabs, resolveDisplayActiveId());
+        }
       }, 2000);
     }
   };
@@ -1916,6 +2277,7 @@
     resizeObserver = null;
     observedHostEl = null;
     observedOverlayEl = null;
+    observedRightOverlayEl = null;
 
     const D = docOf();
     const W = winOf();
@@ -1947,9 +2309,14 @@
     lastRenderedOrderKey = '';
     lastBarEmpty = null;
     lastLeftInsetPx = null;
+    lastRightInsetPx = null;
     lastFadeLeft = '';
     lastFadeRight = '';
     lastTrackOverflow = false;
+    draftTabOpen = false;
+    draftKnownIds = null;
+    wasOnNewConversationRoute = false;
+    lastExplicitConvNavAt = 0;
     pendingTargetId = '';
     pendingFromId = '';
     pendingTargetUntil = 0;
@@ -2009,6 +2376,8 @@
       barMounted: Boolean(bar && bar.isConnected !== false),
       barEmpty: bar ? bar.getAttribute('data-empty') === '1' : true,
       leftInset: bar?.style?.getPropertyValue?.('--ag-pt-left-inset') || '',
+      rightInset: bar?.style?.getPropertyValue?.('--ag-pt-right-inset') || '',
+      draftTabOpen,
     };
   };
 
@@ -2024,6 +2393,7 @@
     reorderTab,
     getActiveConversationId,
     navigateToConversation,
+    openNewConversationTab,
     getStorageKey: getStoreKey,
     getDebugState,
   };

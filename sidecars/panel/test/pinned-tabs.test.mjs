@@ -1492,3 +1492,393 @@ test('pinned-tabs keeps --ag-pt-left-inset intact across decoy left-0 top-0 sent
     api.destroy();
   }
 });
+
+test('pinned-tabs sets --ag-pt-right-inset for toggle-aux-sidebar overlay, takes Math.max with custom-window-controls, and clears when expanded', () => {
+  const { body, document } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+      node.click = () => {
+        const ev = {
+          type: 'click',
+          button: 0,
+          target: node,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        };
+        document.dispatchEvent(ev);
+        node.dispatchEvent(ev);
+      };
+      node.cloneNode = () => node;
+    },
+  });
+
+  const hostCol = document.createElement('div');
+  hostCol.className = 'flex-1 flex flex-col min-w-0 min-h-0 browser-hole-opaque';
+  hostCol.setRect({ left: 257, right: 1000, top: 0, bottom: 800, width: 743, height: 800 });
+
+  const tbWrap = document.createElement('div');
+  tbWrap.className = 'shrink-0';
+  tbWrap.setAttribute('data-main-content-header', 'true');
+  const titlebar = document.createElement('div');
+  titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
+  titlebar.setRect({ left: 257, right: 1000, top: 0, bottom: 40, width: 743, height: 40 });
+  tbWrap.appendChild(titlebar);
+
+  const convView = document.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', '11111111-1111-4111-8111-111111111111');
+  hostCol.appendChild(tbWrap);
+  hostCol.appendChild(convView);
+  body.appendChild(hostCol);
+
+  // Floating top-right toggle-aux-sidebar overlay (matches live Antigravity 2.0: div.absolute.right-0.z-50 without top-0)
+  const rightOverlay = document.createElement('div');
+  rightOverlay.className = 'absolute right-0 z-50 flex items-center shrink-0';
+  rightOverlay.setRect({ left: 964, right: 1000, top: 0, bottom: 40, width: 36, height: 40 });
+  const auxToggle = document.createElement('button');
+  auxToggle.setAttribute('data-testid', 'toggle-aux-sidebar');
+  auxToggle.setAttribute('aria-label', 'Toggle Side Panel');
+  auxToggle.setRect({ left: 964, right: 992, top: 6, bottom: 34, width: 28, height: 28 });
+  rightOverlay.appendChild(auxToggle);
+  body.appendChild(rightOverlay);
+
+  const resizeObservers = [];
+  class MockResizeObserver {
+    constructor(cb) {
+      this._cb = cb;
+      this.observed = new Set();
+      resizeObservers.push(this);
+    }
+    observe(el) { this.observed.add(el); }
+    unobserve(el) { this.observed.delete(el); }
+    disconnect() { this.observed.clear(); }
+    trigger() { this._cb([]); }
+  }
+
+  const locationObj = {
+    host: '127.0.0.1:45929',
+    pathname: '/c/11111111-1111-4111-8111-111111111111',
+    search: '',
+    href: 'https://127.0.0.1:45929/c/11111111-1111-4111-8111-111111111111',
+  };
+  const localStorage = createStorageMock();
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    history: { pushState() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    ResizeObserver: MockResizeObserver,
+    PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
+    setTimeout: (fn, delay = 0) => {
+      if (delay <= 80) fn();
+      return 1;
+    },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(PINNED_TABS_PATH, 'utf8'), sandbox, { filename: 'pinned-tabs.js' });
+  const api = sandbox.__agPrismPinnedTabs;
+
+  try {
+    api.sync({ pinnedTabs: 'on' });
+    api.pinTab({ id: '22222222-2222-4222-8222-222222222222', title: 'Other Tab', project: 'Usage Monitor' });
+    api.refresh();
+
+    const bar = document.getElementById('ag-prism-pinned-tabs');
+    assert.equal(bar.style.getPropertyValue('--ag-pt-right-inset'), '36px');
+    assert.equal(api.getDebugState().rightInset, '36px');
+    assert.ok(
+      resizeObservers.some((ro) => ro.observed.has(rightOverlay)),
+      'ResizeObserver must observe top-right toggle-aux-sidebar overlay'
+    );
+
+    // Expanding aux sidebar shrinks hostCol so it no longer overlaps rightOverlay -> clears inset
+    hostCol.setRect({ left: 257, right: 650, top: 0, bottom: 800, width: 393, height: 800 });
+    for (const ro of resizeObservers) ro.trigger();
+    assert.equal(bar.style.getPropertyValue('--ag-pt-right-inset'), '');
+    assert.equal(api.getDebugState().rightInset, '');
+
+    // Collapsing aux sidebar back + adding wider custom-window-controls -> Math.max picks 120px
+    hostCol.setRect({ left: 257, right: 1000, top: 0, bottom: 800, width: 743, height: 800 });
+    const winControls = document.createElement('div');
+    winControls.setAttribute('data-testid', 'custom-window-controls');
+    winControls.setRect({ left: 880, right: 1000, top: 0, bottom: 32, width: 120, height: 32 });
+    body.appendChild(winControls);
+    auxToggle.click();
+    assert.equal(bar.style.getPropertyValue('--ag-pt-right-inset'), '120px');
+
+    // Removing custom-window-controls & clicking toggle-aux-sidebar restores 36px
+    winControls.remove();
+    auxToggle.click();
+    assert.equal(bar.style.getPropertyValue('--ag-pt-right-inset'), '36px');
+  } finally {
+    api.destroy();
+  }
+});
+
+test('pinned-tabs + new-tab button opens draft New Conversation tab on /, prevents false promotion on existing sidebar rows, promotes in-place on /, refreshes title, and closes cleanly', () => {
+  const { body, document } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+      node.click = () => {
+        const ev = {
+          type: 'click',
+          button: 0,
+          target: node,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        };
+        document.dispatchEvent(ev);
+        node.dispatchEvent(ev);
+      };
+      node.cloneNode = () => node;
+    },
+  });
+
+  const hostCol = document.createElement('div');
+  hostCol.className = 'flex-1 flex flex-col min-w-0 min-h-0 browser-hole-opaque';
+  hostCol.setRect({ left: 257, right: 1000, top: 0, bottom: 800, width: 743, height: 800 });
+
+  const tbWrap = document.createElement('div');
+  tbWrap.className = 'shrink-0';
+  tbWrap.setAttribute('data-main-content-header', 'true');
+  const titlebar = document.createElement('div');
+  titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
+  titlebar.setRect({ left: 257, right: 1000, top: 0, bottom: 40, width: 743, height: 40 });
+  const bcProj = document.createElement('span');
+  bcProj.setAttribute('data-testid', 'breadcrumb-segment');
+  bcProj.textContent = 'Usage Monitor';
+  const bcTitle = document.createElement('span');
+  bcTitle.setAttribute('data-testid', 'breadcrumb-segment');
+  bcTitle.textContent = 'Pinned One';
+  titlebar.appendChild(bcProj);
+  titlebar.appendChild(bcTitle);
+  tbWrap.appendChild(titlebar);
+
+  const convView = document.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', '11111111-1111-4111-8111-111111111111');
+  const homeGreeting = document.createElement('div');
+  homeGreeting.setAttribute('data-testid', 'home-greeting');
+  homeGreeting.textContent = 'New Conversation';
+
+  hostCol.appendChild(tbWrap);
+  hostCol.appendChild(convView);
+  body.appendChild(hostCol);
+
+  const host = '127.0.0.1:45929';
+  const locationObj = {
+    host,
+    pathname: '/c/11111111-1111-4111-8111-111111111111',
+    search: '?useWebSocket=false',
+    href: `https://${host}/c/11111111-1111-4111-8111-111111111111?useWebSocket=false`,
+  };
+
+  const sidebarSplit = document.createElement('div');
+  sidebarSplit.setAttribute('data-testid', 'sidebar-split');
+  const makeSidebarRow = (id, title) => {
+    const row = document.createElement('div');
+    row.setAttribute('data-testid', 'conversation-row-sidebar');
+    row.setAttribute('href', `/c/${id}`);
+    const lbl = document.createElement('span');
+    lbl.className = 'truncate';
+    lbl.textContent = title;
+    row.appendChild(lbl);
+    row.addEventListener('click', () => {
+      locationObj.pathname = `/c/${id}`;
+      locationObj.href = `https://${host}/c/${id}${locationObj.search}`;
+      if (homeGreeting.parentNode) homeGreeting.remove();
+      if (!convView.parentNode) hostCol.appendChild(convView);
+      convView.setAttribute('data-cascade-id', id);
+      bcTitle.textContent = title;
+    });
+    return row;
+  };
+  const row1 = makeSidebarRow('11111111-1111-4111-8111-111111111111', 'Pinned One');
+  const row2 = makeSidebarRow('22222222-2222-4222-8222-222222222222', 'Existing Unstarred Two');
+  sidebarSplit.appendChild(row1);
+  sidebarSplit.appendChild(row2);
+  body.appendChild(sidebarSplit);
+
+  const routerNavCalls = [];
+  const routerPreloadCalls = [];
+  const mockRouter = {
+    parseLocation() { return {}; },
+    navigate(opts) {
+      routerNavCalls.push(opts);
+      const to = String(opts?.to || '/');
+      locationObj.pathname = to;
+      locationObj.href = `https://${host}${to}${locationObj.search}`;
+      if (to === '/') {
+        if (convView.parentNode) convView.remove();
+        if (!homeGreeting.parentNode) hostCol.appendChild(homeGreeting);
+      } else {
+        const m = to.match(/\/c\/([0-9a-f-]{36})/i);
+        if (homeGreeting.parentNode) homeGreeting.remove();
+        if (!convView.parentNode) hostCol.appendChild(convView);
+        if (m) convView.setAttribute('data-cascade-id', m[1]);
+      }
+    },
+    preloadRoute(opts) {
+      routerPreloadCalls.push(opts);
+      return Promise.resolve();
+    },
+  };
+  convView.__reactFiber$test = {
+    return: null,
+    dependencies: { firstContext: { memoizedValue: mockRouter, next: null } },
+  };
+  homeGreeting.__reactFiber$test = {
+    return: null,
+    dependencies: { firstContext: { memoizedValue: mockRouter, next: null } },
+  };
+
+  const localStorage = createStorageMock();
+  const intervalCbs = [];
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    history: { pushState() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
+    setTimeout: (fn, delay = 0) => {
+      if (delay <= 80) fn();
+      return 1;
+    },
+    clearTimeout() {},
+    setInterval: (fn) => {
+      intervalCbs.push(fn);
+      return intervalCbs.length;
+    },
+    clearInterval() {},
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(PINNED_TABS_PATH, 'utf8'), sandbox, { filename: 'pinned-tabs.js' });
+  const api = sandbox.__agPrismPinnedTabs;
+
+  try {
+    api.sync({ pinnedTabs: 'on' });
+    api.pinTab({ id: '11111111-1111-4111-8111-111111111111', title: 'Pinned One', project: 'Usage Monitor' });
+    api.refresh();
+
+    const bar = document.getElementById('ag-prism-pinned-tabs');
+    assert.ok(bar);
+    // DOM order: .ag-pt-track-wrap, .ag-pt-new-tab, .ag-pt-actions
+    assert.equal(bar.children[0].className, 'ag-pt-track-wrap');
+    assert.equal(bar.children[1].className, 'ag-pt-new-tab');
+    assert.equal(bar.children[2].className, 'ag-pt-actions');
+
+    const newTabBtn = bar.children[1];
+    newTabBtn.click();
+
+    // Verify router navigated to '/', draft tab active & not persisted, Pin current hidden
+    assert.equal(routerNavCalls.at(-1).to, '/');
+    assert.equal(locationObj.pathname, '/');
+    assert.equal(api.getDebugState().draftTabOpen, true);
+    assert.equal(api.getTabs().length, 1, 'Draft tab must never be persisted to getTabs()');
+    const rawStored = localStorage.getItem(api.getStorageKey()) || '';
+    assert.equal(rawStored.includes('__ag_pt_new_conversation__'), false, 'Draft ID must never touch localStorage');
+
+    let tabEls = bar.querySelectorAll('.ag-pt-tab');
+    assert.equal(tabEls.length, 2);
+    const draftEl = tabEls[1];
+    assert.equal(draftEl.getAttribute('data-draft'), '1');
+    assert.equal(draftEl.getAttribute('data-active'), '1');
+    assert.equal(draftEl.getAttribute('draggable'), 'false');
+    assert.equal(draftEl.querySelector('.ag-pt-label').textContent, 'New Conversation');
+    assert.equal(bar.querySelector('.ag-pt-pin-current'), null, 'Pin current must stay hidden on draft tab');
+
+    // Hovering draft tab must never call preloadRoute with draft ID
+    draftEl.dispatchEvent({ type: 'pointerenter', target: draftEl });
+    assert.equal(routerPreloadCalls.length, 0);
+
+    // Clicking an existing unstarred sidebar row while on '/' must NOT falsely promote/pin it
+    row2.click();
+    api.refresh();
+    assert.equal(locationObj.pathname, '/c/22222222-2222-4222-8222-222222222222');
+    assert.equal(api.getTabs().length, 1, 'Existing conversation clicked from / must not be auto-pinned');
+    assert.equal(api.getDebugState().draftTabOpen, true, 'Draft tab remains open until explicitly closed or promoted');
+    assert.ok(bar.querySelector('.ag-pt-pin-current'), 'Option A Pin current should show for unstarred row2');
+
+    // Click + again to focus '/', then simulate first message creating a brand-new UUID route with initial "Untitled Conversation"
+    newTabBtn.click();
+    assert.equal(locationObj.pathname, '/');
+    const newId = '33333333-3333-4333-8333-333333333333';
+    if (homeGreeting.parentNode) homeGreeting.remove();
+    hostCol.appendChild(convView);
+    convView.setAttribute('data-cascade-id', newId);
+    locationObj.pathname = `/c/${newId}`;
+    locationObj.href = `https://${host}/c/${newId}${locationObj.search}`;
+    bcTitle.textContent = 'Untitled Conversation';
+    api.refresh();
+
+    assert.equal(api.getDebugState().draftTabOpen, false, 'Draft tab must clear after promotion');
+    assert.deepEqual(
+      Array.from(api.getTabs(), (t) => t.id),
+      ['11111111-1111-4111-8111-111111111111', newId],
+      'New conversation must promote in-place to persisted pinned tab'
+    );
+    tabEls = bar.querySelectorAll('.ag-pt-tab');
+    assert.equal(tabEls.length, 2);
+    assert.equal(tabEls[1].getAttribute('data-draft'), null);
+    assert.equal(tabEls[1].getAttribute('data-active'), '1');
+    assert.equal(tabEls[1].getAttribute('data-tab-id'), newId);
+
+    // Subsequent async title update via status interval refreshes both DOM label and stored title
+    bcTitle.textContent = 'Fresh Generated Title';
+    for (const cb of intervalCbs) cb();
+    assert.equal(tabEls[1].querySelector('.ag-pt-label').textContent, 'Fresh Generated Title');
+    assert.equal(api.getTabs()[1].title, 'Fresh Generated Title');
+
+    // Closing a draft tab via close button cleans it up without altering persisted tabs
+    newTabBtn.click();
+    assert.equal(api.getDebugState().draftTabOpen, true);
+    bar.querySelector('.ag-pt-tab[data-draft="1"] .ag-pt-close').click();
+    api.refresh();
+    assert.equal(api.getDebugState().draftTabOpen, false);
+    assert.equal(bar.querySelector('.ag-pt-tab[data-draft="1"]'), null);
+    assert.equal(api.getTabs().length, 2);
+
+    // Closing a draft tab via middle-click cleans it up without altering persisted tabs
+    newTabBtn.click();
+    assert.equal(api.getDebugState().draftTabOpen, true);
+    bar.querySelector('.ag-pt-tab[data-draft="1"]').dispatchEvent({
+      type: 'auxclick',
+      button: 1,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    api.refresh();
+    assert.equal(api.getDebugState().draftTabOpen, false);
+    assert.equal(bar.querySelector('.ag-pt-tab[data-draft="1"]'), null);
+    assert.equal(api.getTabs().length, 2);
+  } finally {
+    api.destroy();
+  }
+});
