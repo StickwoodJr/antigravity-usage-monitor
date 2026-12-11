@@ -39,6 +39,7 @@ import {
   computeSqliteWalSig,
   hasBuiltinNodeSqlite,
   readAnnotationTitleForCascade,
+  readLocalImageDimensionsFromUri,
   readLocalSqliteTrajectory,
   readLocalSummaryIndex,
 } from './cli-sqlite-reader.mjs';
@@ -363,7 +364,7 @@ function normalizeOwnerAccount(value) {
  * - 已存在于旧缓存中的历史步骤保留原归属账号（兼容跨账号续聊同一会话）；
  * - 切换账号后在该会话中新产生的步骤写入当前活跃账号 `step.accountName`，仅供「可用额度」按账号隔离统计。
  */
-function attachStepAccountOwners(steps, prev, currentAccountName, entryAccountName) {
+export function attachStepAccountOwners(steps, prev, currentAccountName, entryAccountName) {
   if (!Array.isArray(steps) || steps.length === 0) return steps;
   const activeOwner = normalizeOwnerAccount(currentAccountName);
   const entryOwner = normalizeOwnerAccount(entryAccountName);
@@ -399,9 +400,10 @@ function attachStepAccountOwners(steps, prev, currentAccountName, entryAccountNa
       stepOwner = normalizeOwnerAccount(matchedPrev.accountName) || prevOwner;
     } else {
       const cMs = Number(s?.createdAtMs || 0);
-      const isHistoricalBackfill =
-        (Number.isFinite(idx) && maxPrevStepIndex >= 0 && idx <= maxPrevStepIndex) ||
-        (cMs > 0 && maxPrevCreatedAtMs > 0 && cMs <= maxPrevCreatedAtMs);
+      const hasComparableTs = cMs > 0 && maxPrevCreatedAtMs > 0;
+      const isHistoricalBackfill = hasComparableTs
+        ? cMs <= maxPrevCreatedAtMs
+        : Number.isFinite(idx) && maxPrevStepIndex >= 0 && idx <= maxPrevStepIndex;
       stepOwner = isHistoricalBackfill ? prevOwner || activeOwner : activeOwner || prevOwner;
     }
     const storedAccount = stepOwner && stepOwner !== entryOwner ? stepOwner : undefined;
@@ -1648,6 +1650,7 @@ export async function enumerateAndSyncConversations({
   }
 
   let cacheDirty = hasPendingSave();
+  let forkSanitizeDirty = false;
   const diskConvMap = isRemote ? new Map() : discoverLocalConversationFiles();
 
   // 构建大小写不敏感索引，将同一会话的不同大小写键合并至唯一规范键（优先保留 summariesObj 中的原始键以兼容 RPC）
@@ -1745,7 +1748,7 @@ export async function enumerateAndSyncConversations({
   for (const [cidLower, cascadeId] of canonicalIdByLower.entries()) {
     const item = summariesByLower.get(cidLower);
     const localSum = localSummaryByLower.get(cidLower) || null;
-    const cached = getEntry(cascadeId);
+    let cached = getEntry(cascadeId);
     const diskFiles = diskConvMap.get(cidLower) || [];
     const sqliteDbInfo = sqliteAvailable
       ? resolveBestSqliteDbInfo(diskFiles, { skipMissingWalFromListing: true })
@@ -1778,28 +1781,29 @@ export async function enumerateAndSyncConversations({
         cached?.subagentSpec?.typeName === 'side_question'
     );
 
-    const rawMeta = item?.trajectoryMetadata || item?.metadata || {};
-    const parentConversationId = String(
-      rawMeta.parentConversationId ||
-        sqParentInfo?.parentConversationId ||
-        item?.forkParentConversationId ||
-        localSum?.parentConversationId ||
-        localSum?.forkParentConversationId ||
-        cached?.parentConversationId ||
-        cached?.parentCascadeId ||
-        ''
-    ).toLowerCase();
-    const rawRootCid = String(
-      rawMeta.rootConversationId || localSum?.rootConversationId || ''
-    )
-      .trim()
-      .toLowerCase();
-    const cachedRootCid = String(cached?.rootConversationId || '').trim().toLowerCase();
-    const rootConversationId =
-      (rawRootCid && rawRootCid !== cidLower ? rawRootCid : '') ||
-      (cachedRootCid && cachedRootCid !== cidLower ? cachedRootCid : '') ||
-      parentConversationId ||
-      '';
+    const {
+      rawMeta,
+      isStandaloneForkRoot,
+      parentConversationId,
+      rootConversationId,
+      isSubagent,
+    } = resolveConversationParentContext({
+      cidLower,
+      isSideQuestion,
+      item,
+      localSum,
+      sqParentInfo,
+      cached,
+    });
+    if (isStandaloneForkRoot && cached) {
+      const sanitized = sanitizeStandaloneForkCacheEntry(cached);
+      if (sanitized) {
+        setEntry(cascadeId, sanitized);
+        cached = getEntry(cascadeId) || sanitized;
+        cacheDirty = true;
+        forkSanitizeDirty = true;
+      }
+    }
     const localAgentSpec =
       parentConversationId && (localSum?.subagentSpec || localSum?.agentName)
         ? localSum.subagentSpec || { role: localSum.agentName }
@@ -1821,11 +1825,6 @@ export async function enumerateAndSyncConversations({
       0;
     const spawnOrder = Number.isFinite(cached?.spawnOrder) ? cached.spawnOrder : null;
     const subagentRefs = Array.isArray(cached?.subagentRefs) ? cached.subagentRefs : null;
-    const isSubagent =
-      isSideQuestion ||
-      Boolean(cached?.isSubagent) ||
-      Boolean(parentConversationId) ||
-      Boolean(rootConversationId && rootConversationId !== cidLower);
     const isKilled = Boolean(item?.killed || localSum?.killed);
     const latestLocalTouchMs = Math.max(diskMtimeMs || 0, localSum?.lastModifiedMs || 0);
     const localStatus =
@@ -2136,6 +2135,19 @@ export async function enumerateAndSyncConversations({
             const { steps: rawSteps, generatorMeta } = loadedViaSqlite
               ? { steps: rawStepsUnfiltered, generatorMeta: rawGenMeta }
               : filterClonedTrajectorySteps(rawStepsUnfiltered, rawGenMeta, cidLower);
+            if (!isRemote && !loadedViaSqlite) {
+              for (const rawSt of rawSteps) {
+                const gi = rawSt?.generateImage;
+                const mediaUri = gi?.generatedMedia?.uri;
+                if (gi && mediaUri && !(Number(gi.width) > 0 && Number(gi.height) > 0)) {
+                  const dims = readLocalImageDimensionsFromUri(mediaUri);
+                  if (dims) {
+                    gi.width = dims.width;
+                    gi.height = dims.height;
+                  }
+                }
+              }
+            }
             const steps = extractModelSteps(rawSteps, generatorMeta);
             const nextLast = steps[steps.length - 1];
 
@@ -2289,6 +2301,8 @@ export async function enumerateAndSyncConversations({
               wakeupTurnTelemetry: true,
               contextGroupsTelemetry: 2,
               anomalyTelemetry: 1,
+              imageGenTelemetry: 1,
+              contextDetailsTelemetry: 1,
               steps: stepsWithOwners,
               subagentRefs,
             };
@@ -2316,7 +2330,10 @@ export async function enumerateAndSyncConversations({
               JSON.stringify(prev?.subagentRefs) !== JSON.stringify(subagentRefs) ||
               !isDeepStrictEqual(prev?.swarmMeta || null, cacheEntry.swarmMeta || null) ||
               Boolean(prev?.parkedOnSwarmWait) !== Boolean(cacheEntry.parkedOnSwarmWait) ||
+              (prev?.parentConversationId || '') !== (cacheEntry.parentConversationId || '') ||
               (prev?.rootConversationId || '') !== (cacheEntry.rootConversationId || '') ||
+              Boolean(prev?.parentCascadeId) ||
+              Boolean(prev?.isSubagent) ||
               Boolean(prev?.isSideQuestion) !== Boolean(cacheEntry.isSideQuestion);
             const stepsChanged =
               !prev ||
@@ -2328,6 +2345,8 @@ export async function enumerateAndSyncConversations({
               !prev.turnRailTelemetry ||
               !prev.contextGroupsTelemetry ||
               !prev.anomalyTelemetry ||
+              !prev.imageGenTelemetry ||
+              Number(prev.contextDetailsTelemetry || 0) < 1 ||
               metaChanged ||
               !isDeepStrictEqual(prev.steps, stepsWithOwners);
 
@@ -2415,6 +2434,11 @@ export async function enumerateAndSyncConversations({
                   prev.title !== offlineEntry.title ||
                   Boolean(prev.wasRunning) !== isRunning ||
                   Boolean(prev.offlineSqliteTelemetry) !== Boolean(offlineEntry.offlineSqliteTelemetry) ||
+                  JSON.stringify(prev.subagentRefs || []) !== JSON.stringify(offlineEntry.subagentRefs || []) ||
+                  (prev.parentConversationId || '') !== (offlineEntry.parentConversationId || '') ||
+                  (prev.rootConversationId || '') !== (offlineEntry.rootConversationId || '') ||
+                  Boolean(prev.parentCascadeId) ||
+                  Boolean(prev.isSubagent) ||
                   !isDeepStrictEqual(prev.steps, offlineEntry.steps);
                 if (!changed) offlineEntry.steps = prev.steps;
                 setEntry(conv.cascadeId, offlineEntry);
@@ -2558,6 +2582,23 @@ export async function enumerateAndSyncConversations({
     return steps.length > 0 && steps.every((s) => !s?.turnIndex);
   }
 
+  function hasStaticContextBreakdownWithoutDetails(cached) {
+    const steps = Array.isArray(cached?.steps) ? cached.steps : [];
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const cb = steps[i]?.contextBreakdown;
+      if (!cb || typeof cb !== 'object') continue;
+      if (cb.details && typeof cb.details === 'object') return false;
+      const staticSum =
+        Number(cb.systemToolsTokens || 0) +
+        Number(cb.mcpToolsTokens || 0) +
+        Number(cb.skillsTokens || 0) +
+        Number(cb.systemPromptTokens || 0) +
+        Number(cb.userRulesTokens || 0);
+      return staticSum > 0;
+    }
+    return false;
+  }
+
   let remainingTimingRefreshes = LEGACY_MIGRATION_BATCH_SIZE;
   const toFetch = rawConversations.filter((conv) => {
     const sig = buildConvSig(conv);
@@ -2571,9 +2612,28 @@ export async function enumerateAndSyncConversations({
       lowerCid === selectedRootId ||
       Boolean(conv.rootConversationId && conv.rootConversationId.toLowerCase() === selectedRootId);
     if (!cached.contextLimitTelemetry && lowerCid === contextTelemetryCascadeId) return true;
+    const isImgGenAgent =
+      String(
+        conv.subagentSpec?.typeName ||
+          cached.subagentSpec?.typeName ||
+          cached.agentTypeName ||
+          ''
+      )
+        .trim()
+        .toLowerCase() === 'image-generator';
+    if (!cached.imageGenTelemetry && isImgGenAgent) {
+      return true;
+    }
+    const hasLiveBacking = Boolean(conv.inSummaries || (conv.dbPath && sqliteAvailable));
+    const needsContextDetailsUpgrade =
+      Number(cached.contextDetailsTelemetry || 0) < 1 &&
+      !cached.offlineTranscriptFallback &&
+      hasLiveBacking &&
+      hasStaticContextBreakdownWithoutDetails(cached);
     if (
       (!cached.turnRailTelemetry ||
         !cached.anomalyTelemetry ||
+        needsContextDetailsUpgrade ||
         hasMissingTurnRailFields(cached) ||
         needsWakeupTurnRefresh(conv, cached) ||
         hasDroppedContextGroups(cached)) &&
@@ -2815,6 +2875,15 @@ export async function enumerateAndSyncConversations({
           const targetCacheKey = subConv.cascadeId;
           const existingSubCache = getEntry(targetCacheKey);
           const isSelectedSubFamily = rootId === selectedRootId;
+          const isImgGenSub =
+            String(
+              subConv.subagentSpec?.typeName ||
+                existingSubCache?.subagentSpec?.typeName ||
+                existingSubCache?.agentTypeName ||
+                ''
+            )
+              .trim()
+              .toLowerCase() === 'image-generator';
           const hasValidSubCache =
             existingSubCache &&
             !(existingSubCache.offlineTranscriptFallback && subConv.inSummaries) &&
@@ -2824,9 +2893,16 @@ export async function enumerateAndSyncConversations({
                 : `${CACHE_SCHEMA_VERSION}:`
             ) &&
             !hasMissingStepFields(existingSubCache) &&
+            (!isImgGenSub || Boolean(existingSubCache.imageGenTelemetry)) &&
             (!isSelectedSubFamily ||
               (Boolean(existingSubCache.turnRailTelemetry) &&
                 Boolean(existingSubCache.anomalyTelemetry) &&
+                !(
+                  Number(existingSubCache.contextDetailsTelemetry || 0) < 1 &&
+                  !existingSubCache.offlineTranscriptFallback &&
+                  Boolean(subConv.inSummaries || (subConv.dbPath && sqliteAvailable)) &&
+                  hasStaticContextBreakdownWithoutDetails(existingSubCache)
+                ) &&
                 !hasMissingTurnRailFields(existingSubCache) &&
                 !needsWakeupTurnRefresh(subConv, existingSubCache) &&
                 !hasDroppedContextGroups(existingSubCache)));
@@ -3207,7 +3283,7 @@ export async function enumerateAndSyncConversations({
     rootConv.groupLastModifiedMs = Math.max(rootConv.lastModifiedMs || 0, maxSubModMs);
   }
 
-  if (titleBackfillDirty) {
+  if (titleBackfillDirty || forkSanitizeDirty) {
     const hasRunningSessions = rawConversations.some(
       (c) => c.status === 'CASCADE_RUN_STATUS_RUNNING'
     );
@@ -3238,4 +3314,112 @@ export async function enumerateAndSyncConversations({
     activeConvSummary,
     activeCascadeId,
   };
+}
+
+/**
+ * Resolves conversation parent/root ownership and separates standalone `/fork`
+ * sessions from side questions (`isSideQuestion`) and nested subagents.
+ */
+export function resolveConversationParentContext({
+  cidLower,
+  isSideQuestion,
+  item,
+  localSum,
+  sqParentInfo,
+  cached,
+}) {
+  const rawMeta = item?.trajectoryMetadata || item?.metadata || {};
+  const rawMetaParentCid = String(rawMeta.parentConversationId || '').trim().toLowerCase();
+  const localSumParentCid = String(localSum?.parentConversationId || '').trim().toLowerCase();
+  const sqParentCid = String(sqParentInfo?.parentConversationId || '').trim().toLowerCase();
+  const forkParentCid = String(
+    item?.forkParentConversationId || localSum?.forkParentConversationId || ''
+  )
+    .trim()
+    .toLowerCase();
+  const rawRootCid = String(
+    rawMeta.rootConversationId || localSum?.rootConversationId || ''
+  )
+    .trim()
+    .toLowerCase();
+  const isStandaloneForkRoot =
+    !isSideQuestion &&
+    Boolean(forkParentCid) &&
+    !rawMetaParentCid &&
+    !localSumParentCid &&
+    !sqParentCid &&
+    !(rawRootCid && rawRootCid !== cidLower) &&
+    !rawMeta.subagentSpec &&
+    !localSum?.subagentSpec &&
+    !cached?.subagentSpec;
+  const cachedParentCid = isStandaloneForkRoot
+    ? ''
+    : String(cached?.parentConversationId || cached?.parentCascadeId || '')
+        .trim()
+        .toLowerCase();
+  const parentConversationId =
+    rawMetaParentCid ||
+    sqParentCid ||
+    (isSideQuestion ? forkParentCid : '') ||
+    localSumParentCid ||
+    cachedParentCid ||
+    '';
+  const cachedRootCid = isStandaloneForkRoot
+    ? ''
+    : String(cached?.rootConversationId || '').trim().toLowerCase();
+  const rootConversationId =
+    (rawRootCid && rawRootCid !== cidLower ? rawRootCid : '') ||
+    (cachedRootCid && cachedRootCid !== cidLower ? cachedRootCid : '') ||
+    parentConversationId ||
+    '';
+  const isSubagent =
+    isSideQuestion ||
+    (!isStandaloneForkRoot && Boolean(cached?.isSubagent)) ||
+    Boolean(parentConversationId) ||
+    Boolean(rootConversationId && rootConversationId !== cidLower);
+  return {
+    rawMeta,
+    isStandaloneForkRoot,
+    parentConversationId,
+    rootConversationId,
+    isSubagent,
+  };
+}
+
+/**
+ * Strips poisoned subagent/parent fields from a standalone `/fork` root entry in cache.
+ */
+export function sanitizeStandaloneForkCacheEntry(cached) {
+  if (!cached || typeof cached !== 'object') return null;
+  const hasPoisonedCachedParent =
+    Boolean(cached.isSubagent) ||
+    Boolean(String(cached.parentConversationId || '').trim()) ||
+    Boolean(String(cached.parentCascadeId || '').trim()) ||
+    Boolean(String(cached.rootConversationId || '').trim());
+  const hasPoisonedRemoteIncMeta = Boolean(
+    String(cached.remoteIncMeta?.trajectoryMetadata?.parentConversationId || '').trim() ||
+      String(cached.remoteIncMeta?.trajectoryMetadata?.rootConversationId || '').trim()
+  );
+  if (!hasPoisonedCachedParent && !hasPoisonedRemoteIncMeta) return null;
+
+  const sanitized = { ...cached };
+  delete sanitized.parentConversationId;
+  delete sanitized.parentCascadeId;
+  delete sanitized.rootConversationId;
+  delete sanitized.isSubagent;
+  if (hasPoisonedRemoteIncMeta && sanitized.remoteIncMeta) {
+    const nextIncMeta = { ...sanitized.remoteIncMeta };
+    if (nextIncMeta.trajectoryMetadata && typeof nextIncMeta.trajectoryMetadata === 'object') {
+      const nextTrajMeta = { ...nextIncMeta.trajectoryMetadata };
+      delete nextTrajMeta.parentConversationId;
+      delete nextTrajMeta.rootConversationId;
+      if (Object.keys(nextTrajMeta).length > 0) {
+        nextIncMeta.trajectoryMetadata = nextTrajMeta;
+      } else {
+        delete nextIncMeta.trajectoryMetadata;
+      }
+    }
+    sanitized.remoteIncMeta = nextIncMeta;
+  }
+  return sanitized;
 }

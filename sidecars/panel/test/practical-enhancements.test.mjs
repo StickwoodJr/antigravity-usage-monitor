@@ -2833,7 +2833,9 @@ test('P2 regressions: bundler regex-after-paren lexer, shared URI/prompt/atomic 
     experimentalQuotaReservation: true,
   });
   const parsedExport = JSON.parse(exported);
-  assert.equal(Object.keys(parsedExport.settings).length, 31);
+  assert.equal(Object.keys(parsedExport.settings).length, 42);
+  assert.equal(parsedExport.settings.detectExternalQuotaUsage, false);
+  assert.equal(parsedExport.settings.promptCacheAlertEnabled, false);
   const reimported = parseImportedSettingsJson(exported);
   assert.equal(reimported.ok, true);
   assert.equal(reimported.patch.modernUi, false);

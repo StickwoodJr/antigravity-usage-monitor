@@ -1143,6 +1143,7 @@ export const StepsDetailView = defineComponent({
           showStepTurnRail: slice.showStepTurnRail === true,
           showStepAgentBadge: slice.showStepAgentBadge !== false,
           showStepSpeedColor: slice.showStepSpeedColor === true,
+          showStepSafetyReview: slice.showStepSafetyReview === true,
           stepTokenComboFormat: slice.stepTokenComboFormat,
           displaySettings,
           allConversationSteps,
@@ -1728,6 +1729,7 @@ export const StepsDetailView = defineComponent({
         showStepAgentBadge: st.telemetry?.settings?.showStepAgentBadge !== false,
         showStepSpeedColor: st.telemetry?.settings?.showStepSpeedColor === true,
         showStepFilterToolbar: st.telemetry?.settings?.showStepFilterToolbar === true,
+        showStepSafetyReview: st.telemetry?.settings?.showStepSafetyReview === true,
         stepTokenComboFormat: normalizeClientStepTokenComboFormat(
           st.telemetry?.settings?.stepTokenComboFormat
         ),

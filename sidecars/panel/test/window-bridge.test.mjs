@@ -1712,9 +1712,9 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     let capRowSelects = capSlotWrap.querySelectorAll('.custom-select');
     assert.equal(capRowSelects.length, 3, 'Default 3 capsule slot rows in EditableSlotList');
 
-    // Slot 0 ('tps') -> Gemini 5h (index 9), Slot 1 stays TTFT, Slot 2 ('context') -> Cost (index 4)
+    // Slot 0 ('tps') -> Gemini 5h (index 10), Slot 1 stays TTFT, Slot 2 ('context') -> Cost (index 5)
     capRowSelects[0].querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
-    capRowSelects[0].querySelectorAll('.select-option')[9].dispatchEvent({ type: 'click', stopPropagation() {} });
+    capRowSelects[0].querySelectorAll('.select-option')[10].dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(capSlots[0].getAttribute('data-metric'), 'gemini_5h');
     assert.equal(capSlots[0].querySelector('.wm-slot-prefix')?.textContent, 'G5h');
@@ -1727,7 +1727,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(readCapVal(capSlots[1].children[0]), '0.85s');
 
     capRowSelects[2].querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
-    capRowSelects[2].querySelectorAll('.select-option')[4].dispatchEvent({ type: 'click', stopPropagation() {} });
+    capRowSelects[2].querySelectorAll('.select-option')[5].dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(capSlots[2].getAttribute('data-metric'), 'cost');
     assert.equal(capSlots[2].children.length, 1, 'Ring SVG detached cleanly when slot leaves context');
@@ -1928,8 +1928,9 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.ok(sec3SettingLabels.includes('Main/Sub Agent Badge'), 'Main/Sub agent badge switch rendered in Step Table');
     assert.ok(sec3SettingLabels.includes('Speed Multi-Color'), 'Speed multi-color switch rendered in Step Table');
     assert.ok(sec3SettingLabels.includes('Search & Filter Bar'), 'Search & filter toolbar switch rendered in Step Table');
+    assert.ok(sec3SettingLabels.includes('Safety Review Markers'), 'Safety review markers switch rendered in Step Table');
     const sec3SegControls = sec3.querySelectorAll('.segmented');
-    assert.equal(sec3SegControls.length, 4, 'Four independent switches rendered in 调用明细字段');
+    assert.equal(sec3SegControls.length, 5, 'Five independent switches rendered in Step Table settings');
     const getRowSpeedClasses = (tableEl) =>
       Array.from(tableEl.children[1].children).map(
         (tr) => tr.children[2].querySelector('.cell-value')?.getAttribute('class') || ''
@@ -2024,7 +2025,8 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(otherPane.hasAttribute('hidden'), false);
     assert.equal(thirdNavBar.hasAttribute('hidden'), true, '3rd-level menu hidden when switching to Other tab');
     const otherSelects = otherPane.querySelectorAll('.custom-select');
-    assert.equal(otherSelects.length, 4);
+    assert.equal(otherSelects.length, 8);
+    assert.equal(otherPane.querySelector('.prompt-cache-config-box').hasAttribute('hidden'), true);
     const modelFormatSelectEl = otherSelects[0];
     const orchestratorIdSelectEl = otherSelects[1];
 
@@ -2056,7 +2058,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(mockSettings.orchestratorIdMode, 'full');
     assert.ok(orchestratorIdSelectEl.querySelector('.select-label').textContent.includes('Full Upstream ID'));
 
-    const [contextModel, contextWindow] = otherSelects.slice(2);
+    const [contextModel, contextWindow] = otherSelects.slice(6);
     const selectOption = (select, index) => {
       select.querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
       select.querySelectorAll('.select-option')[index].dispatchEvent({ type: 'click', stopPropagation() {} });

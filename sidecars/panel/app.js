@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const { SUPPORTED_LANGUAGES, THEME_ACCENT_KEYS, FONT_SCALE_KEYS, TOPBAR_SLOT_KEYS, DEFAULT_TOPBAR_SLOTS, MIN_TOPBAR_SLOTS, MAX_TOPBAR_SLOTS, DEFAULT_CLI_STATUSLINE_SLOTS, MIN_CLI_STATUSLINE_SLOTS, MAX_CLI_STATUSLINE_SLOTS, CLI_STATUSLINE_PRESETS, OVERVIEW_MODULE_KEYS, DEFAULT_OVERVIEW_MODULES, DEFAULT_HOVER_MODULES, OVERVIEW_METRIC_KEYS, DEFAULT_OVERVIEW_METRICS, STEP_TABLE_COLUMN_KEYS, DEFAULT_STEP_TABLE_COLUMNS, DEFAULT_STEP_TOKEN_COMBO_FORMAT, STEP_TOKEN_SEGMENT_ALIASES, POPOVER_WIDTH_MODES, MIN_POPOVER_WIDTH, MAX_POPOVER_WIDTH, DEFAULT_POPOVER_WIDTH, normalizeLanguageSetting, normalizeThemeAccent, normalizeFontScale, normalizeModelDisplayMode, normalizeOrchestratorIdMode, normalizePopoverWidthMode, normalizePopoverWidth, parseStepTokenComboSegments, normalizeStepTokenComboFormat, normalizePluginUpdateMode, normalizeWindowMountMode, normalizeWeeklyLimitMode, normalizeTopbarCapsuleSlots, normalizeCliStatusLineSlots, resolveEffectiveCliStatusLineSlots, normalizeOverviewMetrics, normalizeOverviewModules, normalizeHoverModules, normalizeStepTableColumns, normalizeStandalonePort, normalizeModernUi, CONTEXT_AGENT_MODES, DEFAULT_CONTEXT_AGENT_MODE, normalizeContextAgentMode, normalizeExperimentalQuotaReservation, normalizeExperimentalModernUi, normalizeEnableChatTurnSummary, PRISM_PALETTE_KEYS, PRISM_LIGHT_PRESET_KEYS, PRISM_DARK_AURA_STYLE_KEYS, PRISM_ACCENT_TONE_KEYS, PRISM_CORNER_STYLE_KEYS, PRISM_CODE_FONT_KEYS, PRISM_AMBIENT_INTENSITY_KEYS, PRISM_DARK_AURA_KEYS, PRISM_MOTION_LEVEL_KEYS, PRISM_TARGET_FPS_KEYS, PRISM_CONV_RIPPLE_KEYS, PRISM_ON_OFF_AUTO_KEYS, PRISM_ON_OFF_KEYS, PRISM_LINK_TARGET_KEYS, normalizePrismPalette, normalizePrismLightPreset, normalizePrismDarkAuraStyle, normalizePrismAccentTone, normalizePrismCornerStyle, normalizePrismCodeFont, normalizePrismAmbientIntensity, normalizePrismDarkAura, normalizePrismMotionLevel, normalizePrismTargetFps, normalizePrismConvRipple, normalizePrismAutoOnOff, normalizePrismOnOff, normalizePrismLinkTarget, normalizePrismMascot, normalizePrismEnabled, normalizePrismBoolTrue, normalizePrismBoolFalse, mapSettingsToPrismRuntimeConfig, mapPrismPatchToSettingsPatch } = (() => {
+const { SUPPORTED_LANGUAGES, THEME_ACCENT_KEYS, FONT_SCALE_KEYS, TOPBAR_SLOT_KEYS, DEFAULT_TOPBAR_SLOTS, MIN_TOPBAR_SLOTS, MAX_TOPBAR_SLOTS, DEFAULT_CLI_STATUSLINE_SLOTS, MIN_CLI_STATUSLINE_SLOTS, MAX_CLI_STATUSLINE_SLOTS, CLI_STATUSLINE_PRESETS, OVERVIEW_MODULE_KEYS, DEFAULT_OVERVIEW_MODULES, DEFAULT_HOVER_MODULES, OVERVIEW_METRIC_KEYS, DEFAULT_OVERVIEW_METRICS, STEP_TABLE_COLUMN_KEYS, DEFAULT_STEP_TABLE_COLUMNS, DEFAULT_STEP_TOKEN_COMBO_FORMAT, STEP_TOKEN_SEGMENT_ALIASES, POPOVER_WIDTH_MODES, MIN_POPOVER_WIDTH, MAX_POPOVER_WIDTH, DEFAULT_POPOVER_WIDTH, QUOTA_RESET_TIME_FORMATS, DEFAULT_QUOTA_RESET_TIME_FORMAT, normalizeQuotaResetTimeFormat, QUOTA_PACE_MARKER_MODES, DEFAULT_QUOTA_PACE_MARKER, normalizeQuotaPaceMarker, normalizeLanguageSetting, normalizeThemeAccent, normalizeFontScale, normalizeModelDisplayMode, normalizeOrchestratorIdMode, normalizePopoverWidthMode, normalizePopoverWidth, parseStepTokenComboSegments, normalizeStepTokenComboFormat, normalizePluginUpdateMode, normalizeWindowMountMode, normalizeWeeklyLimitMode, normalizeTopbarCapsuleSlots, normalizeCliStatusLineSlots, resolveEffectiveCliStatusLineSlots, normalizeOverviewMetrics, normalizeOverviewModules, normalizeHoverModules, normalizeStepTableColumns, normalizeStandalonePort, normalizeModernUi, CONTEXT_AGENT_MODES, DEFAULT_CONTEXT_AGENT_MODE, normalizeContextAgentMode, normalizeExperimentalQuotaReservation, normalizeExperimentalModernUi, normalizeEnableChatTurnSummary, PRISM_PALETTE_KEYS, PRISM_LIGHT_PRESET_KEYS, PRISM_DARK_AURA_STYLE_KEYS, PRISM_ACCENT_TONE_KEYS, PRISM_CORNER_STYLE_KEYS, PRISM_CODE_FONT_KEYS, PRISM_AMBIENT_INTENSITY_KEYS, PRISM_DARK_AURA_KEYS, PRISM_MOTION_LEVEL_KEYS, PRISM_TARGET_FPS_KEYS, PRISM_CONV_RIPPLE_KEYS, PRISM_ON_OFF_AUTO_KEYS, PRISM_ON_OFF_KEYS, PRISM_LINK_TARGET_KEYS, normalizePrismPalette, normalizePrismLightPreset, normalizePrismDarkAuraStyle, normalizePrismAccentTone, normalizePrismCornerStyle, normalizePrismCodeFont, normalizePrismAmbientIntensity, normalizePrismDarkAura, normalizePrismMotionLevel, normalizePrismTargetFps, normalizePrismConvRipple, normalizePrismAutoOnOff, normalizePrismOnOff, normalizePrismLinkTarget, normalizePrismMascot, normalizePrismEnabled, normalizePrismBoolTrue, normalizePrismBoolFalse, mapSettingsToPrismRuntimeConfig, mapPrismPatchToSettingsPatch, DEFAULT_PROMPT_CACHE_ALERT_ENABLED, DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT, PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS, DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC, PROMPT_CACHE_WARN_BEFORE_PRESETS, DEFAULT_PROMPT_CACHE_OVERLAY_ALERT, DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY, PROMPT_CACHE_FAMILIES, DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC, PROMPT_CACHE_TTL_PRESET_SECONDS, MIN_PROMPT_CACHE_TTL_SEC, MAX_PROMPT_CACHE_TTL_SEC, normalizePromptCacheAlertEnabled, normalizePromptCacheMinContextPct, normalizePromptCacheWarnBeforeSec, normalizePromptCacheOverlayAlert, normalizePromptCacheDesktopNotify, normalizePromptCacheTtlSeconds, normalizePromptCacheFamilyTtlSec, normalizePromptCacheModelTtlSec, normalizePromptCacheFamilyName, derivePromptCacheModelGroupId, resolvePromptCacheTtlSec } = (() => {
 const SUPPORTED_LANGUAGES = Object.freeze(['auto', 'zh-CN', 'en-US']);
 const THEME_ACCENT_KEYS = Object.freeze([
 'host',
@@ -15,11 +15,13 @@ const FONT_SCALE_KEYS = Object.freeze(['sm', 'md', 'lg', 'xl']);
 const TOPBAR_SLOT_KEYS = Object.freeze([
 'context',
 'tps',
+'stream_tps',
 'ttft',
 'avg_tps',
 'cost',
 'session_cost',
 'cache_hit',
+'cache_ttl',
 'session_tokens',
 'quota_auto',
 'gemini_5h',
@@ -60,6 +62,7 @@ const DEFAULT_OVERVIEW_MODULES = Object.freeze([
 const DEFAULT_HOVER_MODULES = Object.freeze(['metrics', 'context', 'quotas']);
 const OVERVIEW_METRIC_KEYS = Object.freeze([
 'tps',
+'stream_tps',
 'ttft',
 'avg_tps',
 'step_cost',
@@ -80,6 +83,7 @@ const STEP_TABLE_COLUMN_KEYS = Object.freeze([
 'time',
 'model',
 'tps',
+'stream_tps',
 'ttft',
 'duration',
 'tokens_combo',
@@ -128,6 +132,21 @@ const POPOVER_WIDTH_MODES = Object.freeze(['auto', 'custom']);
 const MIN_POPOVER_WIDTH = 440;
 const MAX_POPOVER_WIDTH = 1080;
 const DEFAULT_POPOVER_WIDTH = 580;
+const QUOTA_RESET_TIME_FORMATS = Object.freeze(['relative', 'exact']);
+const DEFAULT_QUOTA_RESET_TIME_FORMAT = 'relative';
+function normalizeQuotaResetTimeFormat(raw) {
+const val = String(raw || '').trim().toLowerCase();
+return val === 'exact' ? 'exact' : 'relative';
+}
+const QUOTA_PACE_MARKER_MODES = Object.freeze(['off', 'overpace', 'weekly', 'all']);
+const DEFAULT_QUOTA_PACE_MARKER = 'off';
+function normalizeQuotaPaceMarker(raw) {
+if (raw === true) return 'all';
+if (raw === false || raw === null || raw === undefined) return DEFAULT_QUOTA_PACE_MARKER;
+const val = String(raw).trim().toLowerCase();
+if (val === 'overpace' || val === 'weekly' || val === 'all' || val === 'off') return val;
+return DEFAULT_QUOTA_PACE_MARKER;
+}
 function normalizeLanguageSetting(lang) {
 const raw = String(lang ?? '').trim();
 if (!raw) return 'auto';
@@ -562,6 +581,8 @@ effortSliderModule: effort,
 effortMemory: effortMem,
 workbenchEnhancer: workbench,
 omniModule: omni,
+composerDrafts: normalizePrismOnOff(s.prismComposerDrafts, 'off'),
+hostPerf: normalizePrismOnOff(s.prismHostPerf, 'off'),
 linkTarget: normalizePrismLinkTarget(s.prismLinkTarget),
 mascot,
 wallpaperEnabled: wallpaperOn,
@@ -623,14 +644,201 @@ out.prismHomeStudio = raw === 'off' || raw === false ? 'off' : 'on';
 }
 if ('workbenchEnhancer' in prismPatch) out.prismWorkbenchEnhancer = normalizePrismOnOff(prismPatch.workbenchEnhancer, 'on');
 if ('omniModule' in prismPatch) out.prismOmniModule = normalizePrismOnOff(prismPatch.omniModule, 'on');
+if ('composerDrafts' in prismPatch) out.prismComposerDrafts = normalizePrismOnOff(prismPatch.composerDrafts, 'off');
+if ('hostPerf' in prismPatch) out.prismHostPerf = normalizePrismOnOff(prismPatch.hostPerf, 'off');
 if ('linkTarget' in prismPatch) out.prismLinkTarget = normalizePrismLinkTarget(prismPatch.linkTarget);
 if ('mascot' in prismPatch) out.prismMascot = normalizePrismMascot(prismPatch.mascot);
 if ('wallpaperEnabled' in prismPatch) out.prismWallpaperEnabled = normalizePrismBoolFalse(prismPatch.wallpaperEnabled);
 return out;
 }
-return { SUPPORTED_LANGUAGES, THEME_ACCENT_KEYS, FONT_SCALE_KEYS, TOPBAR_SLOT_KEYS, DEFAULT_TOPBAR_SLOTS, MIN_TOPBAR_SLOTS, MAX_TOPBAR_SLOTS, DEFAULT_CLI_STATUSLINE_SLOTS, MIN_CLI_STATUSLINE_SLOTS, MAX_CLI_STATUSLINE_SLOTS, CLI_STATUSLINE_PRESETS, OVERVIEW_MODULE_KEYS, DEFAULT_OVERVIEW_MODULES, DEFAULT_HOVER_MODULES, OVERVIEW_METRIC_KEYS, DEFAULT_OVERVIEW_METRICS, STEP_TABLE_COLUMN_KEYS, DEFAULT_STEP_TABLE_COLUMNS, DEFAULT_STEP_TOKEN_COMBO_FORMAT, STEP_TOKEN_SEGMENT_ALIASES, POPOVER_WIDTH_MODES, MIN_POPOVER_WIDTH, MAX_POPOVER_WIDTH, DEFAULT_POPOVER_WIDTH, normalizeLanguageSetting, normalizeThemeAccent, normalizeFontScale, normalizeModelDisplayMode, normalizeOrchestratorIdMode, normalizePopoverWidthMode, normalizePopoverWidth, parseStepTokenComboSegments, normalizeStepTokenComboFormat, normalizePluginUpdateMode, normalizeWindowMountMode, normalizeWeeklyLimitMode, normalizeTopbarCapsuleSlots, normalizeCliStatusLineSlots, resolveEffectiveCliStatusLineSlots, normalizeOverviewMetrics, normalizeOverviewModules, normalizeHoverModules, normalizeStepTableColumns, normalizeStandalonePort, normalizeModernUi, CONTEXT_AGENT_MODES, DEFAULT_CONTEXT_AGENT_MODE, normalizeContextAgentMode, normalizeExperimentalQuotaReservation, normalizeExperimentalModernUi, normalizeEnableChatTurnSummary, PRISM_PALETTE_KEYS, PRISM_LIGHT_PRESET_KEYS, PRISM_DARK_AURA_STYLE_KEYS, PRISM_ACCENT_TONE_KEYS, PRISM_CORNER_STYLE_KEYS, PRISM_CODE_FONT_KEYS, PRISM_AMBIENT_INTENSITY_KEYS, PRISM_DARK_AURA_KEYS, PRISM_MOTION_LEVEL_KEYS, PRISM_TARGET_FPS_KEYS, PRISM_CONV_RIPPLE_KEYS, PRISM_ON_OFF_AUTO_KEYS, PRISM_ON_OFF_KEYS, PRISM_LINK_TARGET_KEYS, normalizePrismPalette, normalizePrismLightPreset, normalizePrismDarkAuraStyle, normalizePrismAccentTone, normalizePrismCornerStyle, normalizePrismCodeFont, normalizePrismAmbientIntensity, normalizePrismDarkAura, normalizePrismMotionLevel, normalizePrismTargetFps, normalizePrismConvRipple, normalizePrismAutoOnOff, normalizePrismOnOff, normalizePrismLinkTarget, normalizePrismMascot, normalizePrismEnabled, normalizePrismBoolTrue, normalizePrismBoolFalse, mapSettingsToPrismRuntimeConfig, mapPrismPatchToSettingsPatch };
+const DEFAULT_PROMPT_CACHE_ALERT_ENABLED = false;
+const DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT = 50;
+const PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS = Object.freeze([
+0,
+20,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+]);
+const DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC = 60;
+const PROMPT_CACHE_WARN_BEFORE_PRESETS = Object.freeze([30, 60, 90, 120, 180]);
+const DEFAULT_PROMPT_CACHE_OVERLAY_ALERT = true;
+const DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY = false;
+const PROMPT_CACHE_FAMILIES = Object.freeze(['Claude', 'Gemini', 'GPT', 'Other']);
+const DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC = Object.freeze({
+Claude: 300,
+Gemini: 300,
+GPT: 300,
+Other: 0,
+});
+const PROMPT_CACHE_TTL_PRESET_SECONDS = Object.freeze([
+0,
+120,
+180,
+240,
+300,
+480,
+600,
+900,
+1800,
+3600,
+]);
+const MIN_PROMPT_CACHE_TTL_SEC = 60;
+const MAX_PROMPT_CACHE_TTL_SEC = 7200;
+const MAX_PROMPT_CACHE_MODEL_OVERRIDES = 128;
+const PROMPT_CACHE_MODEL_KEY_RE =
+/^(?:model:[a-z0-9][a-z0-9._-]{0,119}|MODEL_[A-Z0-9_]{1,120})$/;
+function normalizePromptCacheAlertEnabled(val) {
+return val === true;
+}
+function normalizePromptCacheMinContextPct(val) {
+if (val === undefined || val === null || val === '') {
+return DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+}
+const num = Number(val);
+if (!Number.isFinite(num) || num < 0) return DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+return Math.min(100, Math.round(num));
+}
+function normalizePromptCacheWarnBeforeSec(val) {
+if (val === undefined || val === null || val === '') {
+return DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC;
+}
+const num = Number(val);
+if (!Number.isFinite(num) || num <= 0) return DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC;
+return Math.max(15, Math.min(600, Math.round(num)));
+}
+function normalizePromptCacheOverlayAlert(val) {
+return val !== false;
+}
+function normalizePromptCacheDesktopNotify(val) {
+return val === true;
+}
+function normalizePromptCacheTtlSeconds(val, fallback = null) {
+if (val === undefined || val === null || val === '') return fallback;
+const num = Number(val);
+if (!Number.isFinite(num) || num < 0) return fallback;
+if (num === 0) return 0;
+return Math.max(MIN_PROMPT_CACHE_TTL_SEC, Math.min(MAX_PROMPT_CACHE_TTL_SEC, Math.round(num)));
+}
+function normalizePromptCacheFamilyTtlSec(raw) {
+const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+const out = {};
+for (const family of PROMPT_CACHE_FAMILIES) {
+const defVal = DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC[family];
+const parsed = normalizePromptCacheTtlSeconds(src[family], defVal);
+out[family] = parsed === null ? defVal : parsed;
+}
+return out;
+}
+function normalizePromptCacheModelTtlSec(raw) {
+const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+const out = {};
+let count = 0;
+for (const [rawKey, rawVal] of Object.entries(src)) {
+if (count >= MAX_PROMPT_CACHE_MODEL_OVERRIDES) break;
+const key = String(rawKey || '').trim();
+if (!PROMPT_CACHE_MODEL_KEY_RE.test(key)) continue;
+const parsed = normalizePromptCacheTtlSeconds(rawVal, null);
+if (parsed === null) continue;
+out[key] = parsed;
+count += 1;
+}
+return out;
+}
+function normalizePromptCacheFamilyName(rawFamily) {
+const text = String(rawFamily || '').trim().toLowerCase();
+if (text === 'claude' || text.includes('anthropic')) return 'Claude';
+if (text === 'gemini' || text.includes('google')) return 'Gemini';
+if (text === 'gpt' || text.includes('openai')) return 'GPT';
+return 'Other';
+}
+function derivePromptCacheModelGroupId({
+modelKey = '',
+modelUpstream = '',
+modelLabel = '',
+} = {}) {
+const cleanUpstream = String(modelUpstream || '')
+.trim()
+.replace(/·(?:压缩|Compact)\s*$/iu, '')
+.replace(/\s*\[[^\]]+\]\s*$/, '')
+.trim()
+.toLowerCase();
+const pickSlug = (raw) => {
+const s = String(raw || '').trim().toLowerCase();
+if (!s || /^model_placeholder_/i.test(s) || s === 'unknown') return '';
+const stripped = s
+.replace(/-(?:extra-high|extra-low|low|medium|high|xhigh|extra|max)$/i, '')
+.replace(/[^a-z0-9._-]+/g, '-')
+.replace(/-+/g, '-')
+.replace(/^-+|-+$/g, '');
+return stripped && /^[a-z0-9][a-z0-9._-]{0,119}$/.test(stripped) ? `model:${stripped}` : '';
+};
+const fromUpstream = pickSlug(cleanUpstream);
+if (fromUpstream) return fromUpstream;
+const cleanKey = String(modelKey || '').trim();
+if (/^MODEL_[A-Z0-9_]{1,120}$/.test(cleanKey) && cleanKey !== 'MODEL_UNSPECIFIED' && cleanKey !== 'MODEL_UNKNOWN') {
+return cleanKey;
+}
+const fromKey = pickSlug(cleanKey);
+if (fromKey) return fromKey;
+const cleanLabel = String(modelLabel || '')
+.trim()
+.replace(/\s*\[[^\]]+\]\s*$/, '')
+.replace(/\s*\((?:Max|XHigh|High|Medium|Low|Extra[ -]High|Extra[ -]Low|Extra)\)\s*$/i, '')
+.trim();
+return pickSlug(cleanLabel);
+}
+function resolvePromptCacheTtlSec(info, settings = null) {
+const family = normalizePromptCacheFamilyName(info?.modelFamily);
+const familyMap = normalizePromptCacheFamilyTtlSec(settings?.promptCacheFamilyTtlSec);
+const modelMap = normalizePromptCacheModelTtlSec(settings?.promptCacheModelTtlSec);
+const familyDefaultSec = Number(familyMap[family] ?? 0);
+const groupId = String(info?.modelGroupId || '').trim();
+const modelKey = String(info?.modelKey || '').trim();
+if (groupId && Object.prototype.hasOwnProperty.call(modelMap, groupId)) {
+const val = Number(modelMap[groupId]);
+return {
+ttlSec: val,
+source: val > 0 ? 'model' : 'disabled',
+family,
+familyDefaultSec,
+};
+}
+if (groupId.endsWith('-thinking')) {
+const baseGroupId = groupId.slice(0, -'-thinking'.length);
+if (baseGroupId && Object.prototype.hasOwnProperty.call(modelMap, baseGroupId)) {
+const val = Number(modelMap[baseGroupId]);
+return {
+ttlSec: val,
+source: val > 0 ? 'model' : 'disabled',
+family,
+familyDefaultSec,
+};
+}
+}
+if (modelKey && Object.prototype.hasOwnProperty.call(modelMap, modelKey)) {
+const val = Number(modelMap[modelKey]);
+return {
+ttlSec: val,
+source: val > 0 ? 'model' : 'disabled',
+family,
+familyDefaultSec,
+};
+}
+return {
+ttlSec: familyDefaultSec,
+source: familyDefaultSec > 0 ? 'family' : 'disabled',
+family,
+familyDefaultSec,
+};
+}
+return { SUPPORTED_LANGUAGES, THEME_ACCENT_KEYS, FONT_SCALE_KEYS, TOPBAR_SLOT_KEYS, DEFAULT_TOPBAR_SLOTS, MIN_TOPBAR_SLOTS, MAX_TOPBAR_SLOTS, DEFAULT_CLI_STATUSLINE_SLOTS, MIN_CLI_STATUSLINE_SLOTS, MAX_CLI_STATUSLINE_SLOTS, CLI_STATUSLINE_PRESETS, OVERVIEW_MODULE_KEYS, DEFAULT_OVERVIEW_MODULES, DEFAULT_HOVER_MODULES, OVERVIEW_METRIC_KEYS, DEFAULT_OVERVIEW_METRICS, STEP_TABLE_COLUMN_KEYS, DEFAULT_STEP_TABLE_COLUMNS, DEFAULT_STEP_TOKEN_COMBO_FORMAT, STEP_TOKEN_SEGMENT_ALIASES, POPOVER_WIDTH_MODES, MIN_POPOVER_WIDTH, MAX_POPOVER_WIDTH, DEFAULT_POPOVER_WIDTH, QUOTA_RESET_TIME_FORMATS, DEFAULT_QUOTA_RESET_TIME_FORMAT, normalizeQuotaResetTimeFormat, QUOTA_PACE_MARKER_MODES, DEFAULT_QUOTA_PACE_MARKER, normalizeQuotaPaceMarker, normalizeLanguageSetting, normalizeThemeAccent, normalizeFontScale, normalizeModelDisplayMode, normalizeOrchestratorIdMode, normalizePopoverWidthMode, normalizePopoverWidth, parseStepTokenComboSegments, normalizeStepTokenComboFormat, normalizePluginUpdateMode, normalizeWindowMountMode, normalizeWeeklyLimitMode, normalizeTopbarCapsuleSlots, normalizeCliStatusLineSlots, resolveEffectiveCliStatusLineSlots, normalizeOverviewMetrics, normalizeOverviewModules, normalizeHoverModules, normalizeStepTableColumns, normalizeStandalonePort, normalizeModernUi, CONTEXT_AGENT_MODES, DEFAULT_CONTEXT_AGENT_MODE, normalizeContextAgentMode, normalizeExperimentalQuotaReservation, normalizeExperimentalModernUi, normalizeEnableChatTurnSummary, PRISM_PALETTE_KEYS, PRISM_LIGHT_PRESET_KEYS, PRISM_DARK_AURA_STYLE_KEYS, PRISM_ACCENT_TONE_KEYS, PRISM_CORNER_STYLE_KEYS, PRISM_CODE_FONT_KEYS, PRISM_AMBIENT_INTENSITY_KEYS, PRISM_DARK_AURA_KEYS, PRISM_MOTION_LEVEL_KEYS, PRISM_TARGET_FPS_KEYS, PRISM_CONV_RIPPLE_KEYS, PRISM_ON_OFF_AUTO_KEYS, PRISM_ON_OFF_KEYS, PRISM_LINK_TARGET_KEYS, normalizePrismPalette, normalizePrismLightPreset, normalizePrismDarkAuraStyle, normalizePrismAccentTone, normalizePrismCornerStyle, normalizePrismCodeFont, normalizePrismAmbientIntensity, normalizePrismDarkAura, normalizePrismMotionLevel, normalizePrismTargetFps, normalizePrismConvRipple, normalizePrismAutoOnOff, normalizePrismOnOff, normalizePrismLinkTarget, normalizePrismMascot, normalizePrismEnabled, normalizePrismBoolTrue, normalizePrismBoolFalse, mapSettingsToPrismRuntimeConfig, mapPrismPatchToSettingsPatch, DEFAULT_PROMPT_CACHE_ALERT_ENABLED, DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT, PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS, DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC, PROMPT_CACHE_WARN_BEFORE_PRESETS, DEFAULT_PROMPT_CACHE_OVERLAY_ALERT, DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY, PROMPT_CACHE_FAMILIES, DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC, PROMPT_CACHE_TTL_PRESET_SECONDS, MIN_PROMPT_CACHE_TTL_SEC, MAX_PROMPT_CACHE_TTL_SEC, normalizePromptCacheAlertEnabled, normalizePromptCacheMinContextPct, normalizePromptCacheWarnBeforeSec, normalizePromptCacheOverlayAlert, normalizePromptCacheDesktopNotify, normalizePromptCacheTtlSeconds, normalizePromptCacheFamilyTtlSec, normalizePromptCacheModelTtlSec, normalizePromptCacheFamilyName, derivePromptCacheModelGroupId, resolvePromptCacheTtlSec };
 })();
-const { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact } = (() => {
+const { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact, formatPromptCacheCountdown, formatPromptCacheContextSummary, evaluatePromptCacheStatus } = (() => {
 const THIRD_PARTY_POOL_RE =
 /3p|claude|anthropic|fable|gpt|openai|oss|sonnet|opus|haiku|third[-_\s]?party/i;
 function isThirdPartyPoolText(text) {
@@ -854,7 +1062,135 @@ out[remainders[i % remainders.length].key] += 1;
 }
 return out;
 }
-return { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact };
+function formatPromptCacheCountdown(totalSeconds) {
+const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+if (sec < 60) return `${sec}s`;
+const mins = Math.floor(sec / 60);
+const remSec = sec % 60;
+if (mins < 60) {
+return remSec > 0 ? `${mins}m${String(remSec).padStart(2, '0')}s` : `${mins}m`;
+}
+const hrs = Math.floor(mins / 60);
+const remMin = mins % 60;
+return remMin > 0 ? `${hrs}h${String(remMin).padStart(2, '0')}m` : `${hrs}h`;
+}
+function formatPromptCacheContextSummary(contextPct, contextTokens = 0) {
+const pctNum = Number(contextPct);
+const tokNum = Math.max(0, Number(contextTokens || 0));
+const hasPct = Number.isFinite(pctNum) && pctNum > 0;
+const pctStr = hasPct ? `${Math.round(pctNum)}%` : '';
+const tokStr = tokNum > 0 ? formatCompactTokens(tokNum) : '';
+if (pctStr && tokStr) return `${pctStr} (${tokStr})`;
+return pctStr || tokStr || '0%';
+}
+function evaluatePromptCacheStatus(promptCache, settings = null, nowMs = Date.now()) {
+const enabled = normalizePromptCacheAlertEnabled(settings?.promptCacheAlertEnabled);
+const minContextPct = normalizePromptCacheMinContextPct(settings?.promptCacheMinContextPct);
+const configuredWarnSec = normalizePromptCacheWarnBeforeSec(settings?.promptCacheWarnBeforeSec);
+const contextTokens = Math.max(0, Number(promptCache?.contextTokens || 0));
+const contextLimitTokens = Math.max(0, Number(promptCache?.contextLimitTokens || 0));
+const rawPct = Number(promptCache?.contextPct);
+const contextPct =
+Number.isFinite(rawPct) && rawPct > 0
+? Math.round(rawPct * 10) / 10
+: contextLimitTokens > 0 && contextTokens > 0
+? Math.round((contextTokens / contextLimitTokens) * 1000) / 10
+: 0;
+const base = {
+enabled,
+state: 'disabled',
+toneClass: '',
+tier: 'muted',
+ttlSec: 0,
+ttlSource: 'disabled',
+warnBeforeSec: configuredWarnSec,
+minContextPct,
+elapsedSec: 0,
+remainingSec: 0,
+shouldAlert: false,
+cycleKey: '',
+lastTouchMs: 0,
+cascadeId: String(promptCache?.cascadeId || ''),
+title: String(promptCache?.title || ''),
+hasRunningSubagents: Boolean(promptCache?.hasRunningSubagents),
+waitingApproval: Boolean(promptCache?.waitingApproval),
+contextTokens,
+contextPct,
+modelLabel: String(promptCache?.modelLabel || ''),
+modelFamily: String(promptCache?.modelFamily || 'Other'),
+modelGroupId: String(promptCache?.modelGroupId || ''),
+};
+if (!enabled) return base;
+if (!promptCache || typeof promptCache !== 'object') {
+return { ...base, state: 'idle_empty' };
+}
+const lastTouchMs = Number(promptCache.lastTouchMs || 0);
+const resolvedTtl = resolvePromptCacheTtlSec(promptCache, settings);
+const ttlSec = resolvedTtl.ttlSec;
+const effectiveWarnSec = ttlSec > 0 ? Math.min(configuredWarnSec, Math.max(15, ttlSec - 10)) : configuredWarnSec;
+const common = {
+...base,
+ttlSec,
+ttlSource: resolvedTtl.source,
+warnBeforeSec: effectiveWarnSec,
+lastTouchMs: lastTouchMs > 0 ? Math.floor(lastTouchMs) : 0,
+modelFamily: resolvedTtl.family,
+cycleKey:
+promptCache.cascadeId && lastTouchMs > 0
+? `${String(promptCache.cascadeId).toLowerCase()}:${Math.floor(lastTouchMs)}`
+: '',
+};
+if (ttlSec <= 0) {
+return { ...common, state: 'model_disabled' };
+}
+if (promptCache.isMainRunning === true) {
+return { ...common, state: 'running', toneClass: 'tone-info', tier: 'info' };
+}
+if (!(lastTouchMs > 0)) {
+return { ...common, state: 'idle_empty' };
+}
+if (promptCache.lastStepIsCompaction === true) {
+return { ...common, state: 'compacted' };
+}
+if (minContextPct > 0 && common.contextPct < minContextPct) {
+return { ...common, state: 'below_threshold' };
+}
+const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+const elapsedSec = Math.max(0, Math.floor((safeNow - lastTouchMs) / 1000));
+const remainingSec = ttlSec - elapsedSec;
+if (remainingSec <= 0) {
+return {
+...common,
+state: 'expired',
+toneClass: 'tone-danger',
+tier: 'danger',
+elapsedSec,
+remainingSec: 0,
+shouldAlert: false,
+};
+}
+if (remainingSec <= effectiveWarnSec) {
+return {
+...common,
+state: 'expiring',
+toneClass: 'tone-warn',
+tier: 'warn',
+elapsedSec,
+remainingSec,
+shouldAlert: !common.hasRunningSubagents && !common.waitingApproval,
+};
+}
+return {
+...common,
+state: 'warm',
+toneClass: 'tone-good',
+tier: 'good',
+elapsedSec,
+remainingSec,
+shouldAlert: false,
+};
+}
+return { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact, formatPromptCacheCountdown, formatPromptCacheContextSummary, evaluatePromptCacheStatus };
 })();
 const { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, EFFICIENCY_COMPARE_EVENT, EFFICIENCY_COMPARE_MSG_TYPES, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge } = (() => {
 const WINDOW_BRIDGE_KEY = '__AGUsageMonitorBridge';
@@ -1294,6 +1630,11 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'fmt.speedInconsistent': 'Invalid timing',
 'fmt.speedShort': 'Too brief (<0.5s)',
 'fmt.speedLegacy': 'Legacy cached',
+'fmt.speedStreamUnavailable': 'No native stream timing',
+'fmt.speedStreamShort': 'Stream too brief (<0.5s)',
+'fmt.streamTipBasic': 'Streaming: {out} tok ÷ {sec}',
+'fmt.streamTipWithThink': 'Streaming: {out} tok (incl. {think} think) ÷ {sec}',
+'fmt.streamTipBuffered': 'May reflect tool/thinking buffering',
 'fmt.sampleSteps': '{valid}/{total} steps',
 'fmt.resetUnknown': 'Unknown reset',
 'fmt.resetSoon': 'Resetting soon',
@@ -1301,6 +1642,10 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'fmt.resetDaysHours': 'Resets in {d}d {h}h',
 'fmt.resetHoursMins': 'Resets in {h}h {m}m',
 'fmt.resetMins': 'Resets in {m}m',
+'fmt.resetAtTime': 'Resets at {time}',
+'fmt.resetAtDateTime': 'Resets {date} {time}',
+'fmt.cliStream': 'S {val}',
+'fmt.capsuleStreamPrefix': 'S',
 'fmt.selectTime': 'Select time',
 'fmt.unknownModel': 'Unknown model',
 'fmt.compactionSuffix': '·compact',
@@ -1357,6 +1702,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'module.live_tasks': 'Live Running Tasks',
 'capMetric.context': 'Context Usage (%)',
 'capMetric.tps': 'Output Speed (TPS)',
+'capMetric.stream_tps': 'Stream Speed (Stream TPS)',
 'capMetric.ttft': 'First Token Latency (TTFT)',
 'capMetric.avg_tps': 'Avg Speed (Avg TPS)',
 'capMetric.cost': 'Step Cost ($)',
@@ -1370,6 +1716,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'capMetric.claude_5h': 'Claude 5h Quota',
 'capMetric.claude_weekly': 'Claude Weekly Quota',
 'ovMetric.tps': 'Output Speed',
+'ovMetric.stream_tps': 'Stream Speed',
 'ovMetric.ttft': 'First Token',
 'ovMetric.avg_tps': 'Avg Speed',
 'ovMetric.step_cost': 'Step Cost',
@@ -1413,15 +1760,55 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'ctx.ch.skillsTitle': 'Installed Skills index and instructions',
 'ctx.ch.userRules': 'User Rules',
 'ctx.ch.userRulesTitle': 'Global and workspace custom user_rules',
+'ctx.detail.itemCount': '{count} injected',
+'ctx.detail.toolCount': '{count} tools',
+'ctx.detail.scopeBuiltin': 'Built-in',
+'ctx.detail.scopeGlobal': 'Global',
+'ctx.detail.scopeWorkspace': 'Workspace',
+'ctx.detail.scopePlugin': 'Plugin',
 'quota.weeklyShort': 'Weekly',
 'quota.weeklyPool': 'Weekly ({pool})',
 'quota.loading': 'Loading...',
 'quota.failed': 'Unavailable (--%)',
 'quota.usedAndLeft': '{reset} · {left}% left',
+'quota.remainingAndReset': '{reset} · {remaining}% left',
+'quota.usedAndReset': '{reset} · Used {used}%',
 'quota.reservedTip': 'Estimated lease reservation (Experimental): ~{rsv}% (~{left}% left, ~{actual}% used); unused share refunds after ~10 min idle',
 'quota.reservedTipMulti': 'Estimated lease reservation (Experimental): ~{rsv}% ({leases} stacked leases, ~{left}% left, ~{actual}% used); unused share refunds after ~10 min idle',
-'quota.legendActual': 'Remaining',
+'quota.externalTip': 'Local self ~{self}% · Non-self (family / other device) ~{ext}%',
+'quota.externalReservedTip': 'Local self ~{self}% · Non-self ~{ext}% · Reserved ~{rsv}% (unused share refunds after ~10 min idle)',
+'quota.externalReservedTipMulti': 'Local self ~{self}% · Non-self ~{ext}% · Reserved ~{rsv}% ({leases} stacked leases, unused share refunds after ~10 min idle)',
+'quota.safetyTip': 'Local self ~{self}% · Safety review ~{safety}%',
+'quota.legendActual': 'Actual',
+'quota.legendSafety': 'Safety review',
+'quota.legendRemaining': 'Remaining',
+'quota.legendExternal': 'Non-self',
 'quota.legendReserved': 'Reserved',
+'quota.paceTipSafeUsed': '{elapsed}% of cycle elapsed ({actual}% used) · Projected ~{proj}% used by reset',
+'quota.paceTipSafeRemaining': '{remTime}% of cycle left ({actual}% remaining) · Projected ~{proj}% left at reset',
+'quota.paceTipOverPaceUsed': '{elapsed}% of cycle elapsed ({actual}% used) · At current pace, depletes in ~{depleteIn} ({earlyBy} early)',
+'quota.paceTipOverPaceRemaining': '{remTime}% of cycle left ({actual}% remaining) · At current pace, depletes in ~{depleteIn} ({earlyBy} early)',
+'quota.paceTipEarlyUsed': '{elapsed}% of cycle elapsed ({actual}% used)',
+'quota.paceTipEarlyRemaining': '{remTime}% of cycle left ({actual}% remaining)',
+'quota.safetyReviewTipSuffix': 'Safety review ~{pct}%',
+'safety.cardTitle': 'Background Safety Reviews',
+'safety.alert429Badge': '429 Fallback',
+'safety.alertBurstBadge': 'Heavy Burst',
+'safety.alertLimitBadge': 'Near 5h Cap',
+'safety.scopeRetentionCap': 'Last {days}d logs',
+'safety.scopeRetentionCapTip': 'Local safety review logs retain up to {days} days; showing available entries within this range.',
+'safety.metricShareTitle': 'Background Review Share',
+'safety.legendNormal': 'Normal',
+'safety.legendPrecheck': 'Pre-check',
+'safety.legendHeavy': 'Heavy Review',
+'safety.legendPrecheckTip': 'Flash Lite pre-check · 5h usage {used} / {cap} ref cap',
+'safety.helpStatusMeta': '429 throttles: {r429} · Fallbacks: {fb}',
+'safety.metricEstTokens': 'Est. Heavy Input',
+'safety.metricBlocked': 'Review Time',
+'safety.disclaimer': 'Counts, share, chars, and duration are exact local log observations (excluded from visible ledger); token range is estimated as chars/4–chars/3 excluding monitor prompts and cache discounts.',
+'safety.emptyWindow': 'No background safety reviews observed in this time range.',
+'safety.emptyWindowCapped': 'No background safety reviews observed in this range (local logs retain up to {days} days).',
+'quota.cycleFullSuffix': 'Full ~{full}',
 'quota.cycle5hTitle': 'Current 5h cycle ({pool}): {tok} Tokens · {cost} · {calls} calls',
 'quota.cycleWkCustomTitle': 'Current calendar week: {tok} Tokens · {cost} · {calls} calls',
 'quota.cycleWkPoolTitle': 'Current weekly cycle ({pool}): {tok} Tokens · {cost} · {calls} calls',
@@ -1441,8 +1828,14 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'quota.ratePopEqWkLabel': 'Weekly full',
 'quota.ratePopPerUsd': '{win} {rate}%/$',
 'quota.ratePopSamples': '{n} samples',
-'quota.ratePopEmpty': 'Not enough clean single-model samples yet (at least 3 clean steps per model). Estimates appear automatically during use.',
-'quota.ratePopNote': 'Measured from clean single-model steps; lowest burn in pool = 1x. Account isolated.',
+'quota.ratePopPrelimSlope': 'slope est.',
+'quota.ratePopPrelimCycle': 'cycle est.',
+'quota.ratePopEmpty': 'Not enough clean single-model samples yet (unlocks at 2% weekly burn or 3 clean single-model steps).',
+'quota.ratePopNote': 'Measured from net burn & priced steps; lowest in pool = 1x. Account isolated.',
+'quota.ratePopSharedBadge': 'Shared active',
+'quota.ratePopSharedBadgeTip': 'External pool usage seen within 15 min; new reservations display after verification',
+'quota.ratePopExternalDetail': 'Family group / other-device usage detected',
+'quota.ratePopExternalBaseline': 'Family group / other-device usage detected this cycle; reservations & rates calibrate on local steps only',
 'live.currentSession': 'Current Session',
 'live.switchSessionTitle': 'Switch monitor to session: {title}',
 'live.thinking': 'Thinking',
@@ -1627,6 +2020,9 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'cons.topConvsSortCost': 'Cost',
 'cons.topConvsSortTokens': 'Tokens',
 'cons.topConvCacheMeta': 'Cache {pct}%',
+'cons.safetyModelAvgDur': 'Avg {dur}',
+'cons.safetyModelInRange': 'In ~{low}–{high}',
+'cons.safetyModelCacheUnknown': 'Cache —',
 'cons.topConvJumpTip': 'Click to inspect this session in Steps',
 'cons.modelsSortAria': 'Sort models ranking',
 'cons.modelsSortTokens': 'Tokens',
@@ -1712,6 +2108,36 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'steps.compactionSummaryRow': 'Input {input} → Summary {output}',
 'steps.compactionDetailHint': 'Automatic context compaction step triggered to summarize history and free window space',
 'steps.compactionAnomalyHint': 'This step is also an auto-compaction step',
+'steps.safetyStepLightTitle': 'Step #{step} · Light Pre-check',
+'steps.safetyStepHeavyTitle': 'Step #{step} · Deep Review',
+'steps.safetyBlockedSub': 'Blocked {dur}',
+'steps.safetyBreakdownLabel': 'Reviews',
+'steps.safetyLightCount': 'Light ×{count}',
+'steps.safetyHeavyCount': 'Deep ×{count}',
+'steps.safetyEstInputLabel': 'Est. input',
+'steps.safetyModelsLabel': 'Review model',
+'steps.safetyEstLightInputLabel': 'Pre-check in',
+'steps.safetyEstOutputLabel': 'Visible out',
+'steps.safetyTriggerLabel': 'Trigger',
+'steps.safetyThrottleLabel': '429 / Fallback',
+'steps.safetyFallbackCount': 'Fallback ×{count}',
+'steps.safetyRuleShellOps': 'Shell operators',
+'steps.safetyRuleUnknownCmd': 'Unknown command',
+'steps.safetyRuleUnallowedFlag': 'Restricted flag',
+'steps.safetyReasonTriggeredLabel': 'Deep Flagged',
+'steps.safetyReasonEscalatedLabel': 'Escalation',
+'steps.safetyReasonHeavyFailedLabel': 'Deep Error',
+'steps.safetyReasonLightFailedLabel': 'Pre-check Error',
+'steps.safetyReasonClearedLabel': 'Review Note',
+'steps.safetyOutcomeFlagged': 'Flagged',
+'steps.safetyOutcomeEscalated': 'Escalated',
+'steps.safetyOutcomeCleared': 'Cleared',
+'steps.safetyOutcomeTimeout': 'Timeout',
+'steps.safetyOutcomeError': 'Failed',
+'steps.safetyNoDetailHint': 'Host log omitted detailed rationale',
+'steps.safetyAmbiguousHint': 'Estimated by time window during concurrent sessions',
+'steps.safetyAmbiguousShort': 'Concurrent est.',
+'steps.safetyInlineLabel': 'Safety review',
 'steps.timingStepTitle': '#{step} · Timing Breakdown',
 'steps.timingTotalSub': 'Total {sec}',
 'steps.timingTtftLabel': 'First Token (TTFT)',
@@ -1765,8 +2191,11 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'stepCol.time.opt': 'Timestamp (HH:mm:ss)',
 'stepCol.model.th': 'Model',
 'stepCol.model.opt': 'Model',
+'step.routeMismatchTooltip': 'Route mismatch: selected {selected}, routed to {routed}',
 'stepCol.tps.th': 'Speed',
 'stepCol.tps.opt': 'Output Speed (TPS)',
+'stepCol.stream_tps.th': 'Stream',
+'stepCol.stream_tps.opt': 'Stream Speed (Stream TPS)',
 'stepCol.ttft.th': 'TTFT',
 'stepCol.ttft.opt': 'First Token (TTFT)',
 'stepCol.duration.th': 'Time(s)',
@@ -1971,12 +2400,22 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.str.overviewMetricsLabel': 'First-Row Metrics (Left → Right, 1–4, draggable)',
 'settings.str.overviewMetricsInactiveHint': '"Live Metrics" is hidden here; these cells still apply to Hover Quick-View or when re-added',
 'settings.str.addOverviewMetric': 'Add Metric ({count}/{max})',
+'settings.str.quotaResetTimeFormatLabel': 'Reset Time',
+'settings.str.quotaResetTimeRelative': 'Countdown',
+'settings.str.quotaResetTimeExact': 'Exact Time',
+'settings.str.quotaPaceMarkerLabel': 'Pace Marker',
+'settings.str.quotaPaceOff': 'Off',
+'settings.str.quotaPaceOverpace': 'Over-Pace',
+'settings.str.quotaPaceWeekly': 'Weekly',
+'settings.str.quotaPaceAll': 'All',
 'settings.str.stepsSection': 'Step Table Columns',
 'settings.str.stepsBadge': '{count} cols',
 'settings.str.stepTurnRailToggle': 'Turn Rail & Preview',
 'settings.str.stepAgentBadgeToggle': 'Main/Sub Agent Badge',
 'settings.str.stepSpeedColorToggle': 'Speed Multi-Color',
 'settings.str.stepFilterToolbarToggle': 'Search & Filter Bar',
+'settings.str.stepSafetyReviewToggle': 'Safety Review Markers',
+'settings.str.stepSafetyReviewHint': 'Color the first column orange/red on reviewed steps with hover details (local only; time-window matched during concurrency)',
 'settings.str.stepTokenComboLabel': 'Custom Token Combo Format',
 'settings.str.stepTokenComboPlaceholder': 'e.g. context:new:cache or in:out:cache',
 'settings.str.stepTokenComboHint': 'Tokens: context, in/new, out, cache, think, reply, total — separated by : or / (1–4 items)',
@@ -2000,6 +2439,9 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.oth.orchFormat': 'Orchestrator Series ID',
 'settings.oth.orchCompact': 'Compact Alias (e.g. orchestrator-argon)',
 'settings.oth.orchFull': 'Full Upstream ID (e.g. gemini-pro-orchestrator)',
+'settings.oth.hostTitle': 'Runtime Settings',
+'settings.oth.detectExternalQuotaLabel': 'Detect Non-Self Quota Usage',
+'settings.oth.detectExternalQuotaDesc': 'Detect quota consumption from other devices or shared pools on the same account and highlight it with a dashed bar segment (leave off for solo accounts)',
 'settings.oth.expTitle': 'Experimental',
 'settings.oth.expBadge': 'Experimental',
 'settings.oth.quotaReserveLabel': 'Quota Reservation Estimate',
@@ -2113,6 +2555,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'live.act.schedule': 'Schedule Task',
 'live.act.ask_question': 'Waiting for User Choice',
 'live.act.search_marketplace': 'Search Plugins',
+'live.act.generate_image': 'Generate Image',
 'live.act.mcp_tool': 'Call MCP Tool',
 'live.act.tool_call': 'Call Tool',
 'live.act.thinking': 'Thinking',
@@ -2260,6 +2703,8 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.prism.ligatures': 'Code Ligatures',
 'settings.prism.homeRipple': 'Home Ripple',
 'settings.prism.smoothCaret': 'Smooth Caret',
+'settings.prism.composerDrafts': 'Composer Draft Persistence',
+'settings.prism.hostPerf': 'Host Performance Accelerator',
 'settings.prism.effortSlider': 'Effort Slider',
 'settings.prism.workbench': 'Workbench Enhancer',
 'settings.prism.homeStudio': 'Home Dashboard',
@@ -2275,6 +2720,46 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.prism.wallpaperBlur': 'Blur',
 'settings.prism.wallpaperNone': 'No local image/video selected (0fps when off)',
 'settings.prism.attribution': 'Optical UI, motion choreography, workbench enhancements, effort slider, Omni viewer, Home Studio, wallpaper, and pixel mascots adapted from Obsidian Prism (@RMvdesi, github.com/RMvdesi/obsidian-prism) under GNU GPL-3.0-only.',
+'capMetric.cache_ttl': 'Cache TTL (Est.)',
+'fmt.capsuleCacheTtlPrefix': 'TTL ',
+'fmt.capsuleCacheExpiringPrefix': 'Exp ',
+'capsule.cacheExpired': 'Cold',
+'capsule.cacheRunning': 'Warm',
+'ctx.cacheWarm': 'Warm {time}',
+'ctx.cacheExpiring': 'Expiring {time}',
+'ctx.cacheExpired': 'Likely Cold',
+'ctx.cacheTooltip': 'Main session cache estimate: {model} · Configured TTL {ttl} · Idle {elapsed} (local heuristic, not an upstream SLA)',
+'promptCache.alertExpiringTitle': 'Main session cache expiring (~{time} left)',
+'promptCache.alertExpiredTitle': 'Main session cache likely expired',
+'promptCache.alertMeta': '{model} · Context {ctx} · Local estimate',
+'promptCache.copyCompactBtn': 'Copy /compact',
+'promptCache.copiedCompactBtn': 'Copied',
+'promptCache.copiedCompactToast': 'Copied /compact — paste into your main chat input',
+'promptCache.dismissAlert': 'Dismiss alert',
+'settings.oth.promptCacheAlertLabel': 'Main Session Cache Expiry Alert',
+'settings.oth.promptCacheAlertDesc': 'Tracks estimated Prompt Cache lifetime on idle main sessions and alerts before expiry',
+'settings.oth.promptCacheExpandBtn': 'Configure',
+'settings.oth.promptCacheCollapseBtn': 'Collapse',
+'settings.oth.promptCacheCollapsedSummary': 'Enabled · {pct} · warn {warn} before expiry',
+'settings.oth.promptCacheMinCtxLabel': 'Min context usage',
+'settings.oth.promptCacheMinCtxAny': 'Any context size',
+'settings.oth.promptCacheMinCtxPct': '≥ {pct}%',
+'settings.oth.promptCacheWarnBeforeLabel': 'Warn Before Expiry',
+'settings.oth.promptCacheOverlayAlertLabel': 'Chat glow & composer alert',
+'settings.oth.promptCacheOverlayAlertDesc': 'Show a soft red edge glow around the chat pane and an alert above the input box',
+'settings.oth.promptCacheDesktopNotifyLabel': 'OS Desktop Notification',
+'settings.oth.promptCacheDesktopNotifyDesc': 'Notifies via native desktop alert when away from the host window',
+'settings.oth.promptCacheModelTargetLabel': 'Target (Family / Model)',
+'settings.oth.promptCacheTtlLabel': 'Reference Cache TTL',
+'settings.oth.promptCacheTtlOff': 'Off',
+'settings.oth.promptCacheTtlMinutes': '{count} min',
+'settings.oth.promptCacheTtlSeconds': '{count} sec',
+'settings.oth.promptCacheTtlInheritOption': 'Follow family default ({duration})',
+'settings.oth.promptCacheTtlInheritMeta': 'Inherit · {duration}',
+'settings.oth.promptCacheTtlCustomMeta': 'Custom · {duration}',
+'settings.oth.promptCacheFamilyDefault': '{family} Family Default',
+'settings.oth.promptCacheFamilyOther': 'Other Models Default',
+'settings.oth.promptCacheEstimateHint': 'Tracks idle main sessions only (excludes subagents, swarm workers, and side questions). Timers are local estimates from the last valid LLM call, not an upstream SLA.',
 });
 return { I18N_MESSAGES_ZH_CN };
 })();
@@ -2319,6 +2804,11 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'fmt.speedInconsistent': 'Invalid timing',
 'fmt.speedShort': 'Too brief (<0.5s)',
 'fmt.speedLegacy': 'Legacy cached',
+'fmt.speedStreamUnavailable': 'No native stream timing',
+'fmt.speedStreamShort': 'Stream too brief (<0.5s)',
+'fmt.streamTipBasic': 'Streaming: {out} tok ÷ {sec}',
+'fmt.streamTipWithThink': 'Streaming: {out} tok (incl. {think} think) ÷ {sec}',
+'fmt.streamTipBuffered': 'May reflect tool/thinking buffering',
 'fmt.sampleSteps': '{valid}/{total} steps',
 'fmt.resetUnknown': 'Unknown reset',
 'fmt.resetSoon': 'Resetting soon',
@@ -2326,6 +2816,10 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'fmt.resetDaysHours': 'Resets in {d}d {h}h',
 'fmt.resetHoursMins': 'Resets in {h}h {m}m',
 'fmt.resetMins': 'Resets in {m}m',
+'fmt.resetAtTime': 'Resets at {time}',
+'fmt.resetAtDateTime': 'Resets {date} {time}',
+'fmt.cliStream': 'S {val}',
+'fmt.capsuleStreamPrefix': 'S',
 'fmt.selectTime': 'Select time',
 'fmt.unknownModel': 'Unknown model',
 'fmt.compactionSuffix': '·compact',
@@ -2382,6 +2876,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'module.live_tasks': 'Live Running Tasks',
 'capMetric.context': 'Context Usage (%)',
 'capMetric.tps': 'Output Speed (TPS)',
+'capMetric.stream_tps': 'Stream Speed (Stream TPS)',
 'capMetric.ttft': 'First Token Latency (TTFT)',
 'capMetric.avg_tps': 'Avg Speed (Avg TPS)',
 'capMetric.cost': 'Step Cost ($)',
@@ -2395,6 +2890,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'capMetric.claude_5h': 'Claude 5h Quota',
 'capMetric.claude_weekly': 'Claude Weekly Quota',
 'ovMetric.tps': 'Output Speed',
+'ovMetric.stream_tps': 'Stream Speed',
 'ovMetric.ttft': 'First Token',
 'ovMetric.avg_tps': 'Avg Speed',
 'ovMetric.step_cost': 'Step Cost',
@@ -2438,15 +2934,55 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'ctx.ch.skillsTitle': 'Installed Skills index and instructions',
 'ctx.ch.userRules': 'User Rules',
 'ctx.ch.userRulesTitle': 'Global and workspace custom user_rules',
+'ctx.detail.itemCount': '{count} injected',
+'ctx.detail.toolCount': '{count} tools',
+'ctx.detail.scopeBuiltin': 'Built-in',
+'ctx.detail.scopeGlobal': 'Global',
+'ctx.detail.scopeWorkspace': 'Workspace',
+'ctx.detail.scopePlugin': 'Plugin',
 'quota.weeklyShort': 'Weekly',
 'quota.weeklyPool': 'Weekly ({pool})',
 'quota.loading': 'Loading...',
 'quota.failed': 'Unavailable (--%)',
 'quota.usedAndLeft': '{reset} · {left}% left',
+'quota.remainingAndReset': '{reset} · {remaining}% left',
+'quota.usedAndReset': '{reset} · Used {used}%',
 'quota.reservedTip': 'Estimated lease reservation (Experimental): ~{rsv}% (~{left}% left, ~{actual}% used); unused share refunds after ~10 min idle',
 'quota.reservedTipMulti': 'Estimated lease reservation (Experimental): ~{rsv}% ({leases} stacked leases, ~{left}% left, ~{actual}% used); unused share refunds after ~10 min idle',
-'quota.legendActual': 'Remaining',
+'quota.externalTip': 'Local self ~{self}% · Non-self (family / other device) ~{ext}%',
+'quota.externalReservedTip': 'Local self ~{self}% · Non-self ~{ext}% · Reserved ~{rsv}% (unused share refunds after ~10 min idle)',
+'quota.externalReservedTipMulti': 'Local self ~{self}% · Non-self ~{ext}% · Reserved ~{rsv}% ({leases} stacked leases, unused share refunds after ~10 min idle)',
+'quota.safetyTip': 'Local self ~{self}% · Safety review ~{safety}%',
+'quota.legendActual': 'Actual',
+'quota.legendSafety': 'Safety review',
+'quota.legendRemaining': 'Remaining',
+'quota.legendExternal': 'Non-self',
 'quota.legendReserved': 'Reserved',
+'quota.paceTipSafeUsed': '{elapsed}% of cycle elapsed ({actual}% used) · Projected ~{proj}% used by reset',
+'quota.paceTipSafeRemaining': '{remTime}% of cycle left ({actual}% remaining) · Projected ~{proj}% left at reset',
+'quota.paceTipOverPaceUsed': '{elapsed}% of cycle elapsed ({actual}% used) · At current pace, depletes in ~{depleteIn} ({earlyBy} early)',
+'quota.paceTipOverPaceRemaining': '{remTime}% of cycle left ({actual}% remaining) · At current pace, depletes in ~{depleteIn} ({earlyBy} early)',
+'quota.paceTipEarlyUsed': '{elapsed}% of cycle elapsed ({actual}% used)',
+'quota.paceTipEarlyRemaining': '{remTime}% of cycle left ({actual}% remaining)',
+'quota.safetyReviewTipSuffix': 'Safety review ~{pct}%',
+'safety.cardTitle': 'Background Safety Reviews',
+'safety.alert429Badge': '429 Fallback',
+'safety.alertBurstBadge': 'Heavy Burst',
+'safety.alertLimitBadge': 'Near 5h Cap',
+'safety.scopeRetentionCap': 'Last {days}d logs',
+'safety.scopeRetentionCapTip': 'Local safety review logs retain up to {days} days; showing available entries within this range.',
+'safety.metricShareTitle': 'Background Review Share',
+'safety.legendNormal': 'Normal',
+'safety.legendPrecheck': 'Pre-check',
+'safety.legendHeavy': 'Heavy Review',
+'safety.legendPrecheckTip': 'Flash Lite pre-check · 5h usage {used} / {cap} ref cap',
+'safety.helpStatusMeta': '429 throttles: {r429} · Fallbacks: {fb}',
+'safety.metricEstTokens': 'Est. Heavy Input',
+'safety.metricBlocked': 'Review Time',
+'safety.disclaimer': 'Counts, share, chars, and duration are exact local log observations (excluded from visible ledger); token range is estimated as chars/4–chars/3 excluding monitor prompts and cache discounts.',
+'safety.emptyWindow': 'No background safety reviews observed in this time range.',
+'safety.emptyWindowCapped': 'No background safety reviews observed in this range (local logs retain up to {days} days).',
+'quota.cycleFullSuffix': 'Full ~{full}',
 'quota.cycle5hTitle': 'Current 5h cycle ({pool}): {tok} Tokens · {cost} · {calls} calls',
 'quota.cycleWkCustomTitle': 'Current calendar week: {tok} Tokens · {cost} · {calls} calls',
 'quota.cycleWkPoolTitle': 'Current weekly cycle ({pool}): {tok} Tokens · {cost} · {calls} calls',
@@ -2466,8 +3002,14 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'quota.ratePopEqWkLabel': 'Weekly full',
 'quota.ratePopPerUsd': '{win} {rate}%/$',
 'quota.ratePopSamples': '{n} samples',
-'quota.ratePopEmpty': 'Not enough clean single-model samples yet (at least 3 clean steps per model). Estimates appear automatically during use.',
-'quota.ratePopNote': 'Measured from clean single-model steps; lowest burn in pool = 1x. Account isolated.',
+'quota.ratePopPrelimSlope': 'slope est.',
+'quota.ratePopPrelimCycle': 'cycle est.',
+'quota.ratePopEmpty': 'Not enough clean single-model samples yet (unlocks at 2% weekly burn or 3 clean single-model steps).',
+'quota.ratePopNote': 'Measured from net burn & priced steps; lowest in pool = 1x. Account isolated.',
+'quota.ratePopSharedBadge': 'Shared active',
+'quota.ratePopSharedBadgeTip': 'External pool usage seen within 15 min; new reservations display after verification',
+'quota.ratePopExternalDetail': 'Family group / other-device usage detected',
+'quota.ratePopExternalBaseline': 'Family group / other-device usage detected this cycle; reservations & rates calibrate on local steps only',
 'live.currentSession': 'Current Session',
 'live.switchSessionTitle': 'Switch monitor to session: {title}',
 'live.thinking': 'Thinking',
@@ -2652,6 +3194,9 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'cons.topConvsSortCost': 'Cost',
 'cons.topConvsSortTokens': 'Tokens',
 'cons.topConvCacheMeta': 'Cache {pct}%',
+'cons.safetyModelAvgDur': 'Avg {dur}',
+'cons.safetyModelInRange': 'In ~{low}–{high}',
+'cons.safetyModelCacheUnknown': 'Cache —',
 'cons.topConvJumpTip': 'Click to inspect this session in Steps',
 'cons.modelsSortAria': 'Sort models ranking',
 'cons.modelsSortTokens': 'Tokens',
@@ -2737,6 +3282,36 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'steps.compactionSummaryRow': 'Input {input} → Summary {output}',
 'steps.compactionDetailHint': 'Automatic context compaction step triggered to summarize history and free window space',
 'steps.compactionAnomalyHint': 'This step is also an auto-compaction step',
+'steps.safetyStepLightTitle': 'Step #{step} · Light Pre-check',
+'steps.safetyStepHeavyTitle': 'Step #{step} · Deep Review',
+'steps.safetyBlockedSub': 'Blocked {dur}',
+'steps.safetyBreakdownLabel': 'Reviews',
+'steps.safetyLightCount': 'Light ×{count}',
+'steps.safetyHeavyCount': 'Deep ×{count}',
+'steps.safetyEstInputLabel': 'Est. input',
+'steps.safetyModelsLabel': 'Review model',
+'steps.safetyEstLightInputLabel': 'Pre-check in',
+'steps.safetyEstOutputLabel': 'Visible out',
+'steps.safetyTriggerLabel': 'Trigger',
+'steps.safetyThrottleLabel': '429 / Fallback',
+'steps.safetyFallbackCount': 'Fallback ×{count}',
+'steps.safetyRuleShellOps': 'Shell operators',
+'steps.safetyRuleUnknownCmd': 'Unknown command',
+'steps.safetyRuleUnallowedFlag': 'Restricted flag',
+'steps.safetyReasonTriggeredLabel': 'Deep Flagged',
+'steps.safetyReasonEscalatedLabel': 'Escalation',
+'steps.safetyReasonHeavyFailedLabel': 'Deep Error',
+'steps.safetyReasonLightFailedLabel': 'Pre-check Error',
+'steps.safetyReasonClearedLabel': 'Review Note',
+'steps.safetyOutcomeFlagged': 'Flagged',
+'steps.safetyOutcomeEscalated': 'Escalated',
+'steps.safetyOutcomeCleared': 'Cleared',
+'steps.safetyOutcomeTimeout': 'Timeout',
+'steps.safetyOutcomeError': 'Failed',
+'steps.safetyNoDetailHint': 'Host log omitted detailed rationale',
+'steps.safetyAmbiguousHint': 'Estimated by time window during concurrent sessions',
+'steps.safetyAmbiguousShort': 'Concurrent est.',
+'steps.safetyInlineLabel': 'Safety review',
 'steps.timingStepTitle': '#{step} · Timing Breakdown',
 'steps.timingTotalSub': 'Total {sec}',
 'steps.timingTtftLabel': 'First Token (TTFT)',
@@ -2790,8 +3365,11 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'stepCol.time.opt': 'Timestamp (HH:mm:ss)',
 'stepCol.model.th': 'Model',
 'stepCol.model.opt': 'Model',
+'step.routeMismatchTooltip': 'Route mismatch: selected {selected}, routed to {routed}',
 'stepCol.tps.th': 'Speed',
 'stepCol.tps.opt': 'Output Speed (TPS)',
+'stepCol.stream_tps.th': 'Stream',
+'stepCol.stream_tps.opt': 'Stream Speed (Stream TPS)',
 'stepCol.ttft.th': 'TTFT',
 'stepCol.ttft.opt': 'First Token (TTFT)',
 'stepCol.duration.th': 'Time(s)',
@@ -2996,12 +3574,22 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.str.overviewMetricsLabel': 'First-Row Metrics (Left → Right, 1–4, draggable)',
 'settings.str.overviewMetricsInactiveHint': '"Live Metrics" is hidden here; these cells still apply to Hover Quick-View or when re-added',
 'settings.str.addOverviewMetric': 'Add Metric ({count}/{max})',
+'settings.str.quotaResetTimeFormatLabel': 'Reset Time',
+'settings.str.quotaResetTimeRelative': 'Countdown',
+'settings.str.quotaResetTimeExact': 'Exact Time',
+'settings.str.quotaPaceMarkerLabel': 'Pace Marker',
+'settings.str.quotaPaceOff': 'Off',
+'settings.str.quotaPaceOverpace': 'Over-Pace',
+'settings.str.quotaPaceWeekly': 'Weekly',
+'settings.str.quotaPaceAll': 'All',
 'settings.str.stepsSection': 'Step Table Columns',
 'settings.str.stepsBadge': '{count} cols',
 'settings.str.stepTurnRailToggle': 'Turn Rail & Preview',
 'settings.str.stepAgentBadgeToggle': 'Main/Sub Agent Badge',
 'settings.str.stepSpeedColorToggle': 'Speed Multi-Color',
 'settings.str.stepFilterToolbarToggle': 'Search & Filter Bar',
+'settings.str.stepSafetyReviewToggle': 'Safety Review Markers',
+'settings.str.stepSafetyReviewHint': 'Color the first column orange/red on reviewed steps with hover details (local only; time-window matched during concurrency)',
 'settings.str.stepTokenComboLabel': 'Custom Token Combo Format',
 'settings.str.stepTokenComboPlaceholder': 'e.g. context:new:cache or in:out:cache',
 'settings.str.stepTokenComboHint': 'Tokens: context, in/new, out, cache, think, reply, total — separated by : or / (1–4 items)',
@@ -3025,6 +3613,9 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.oth.orchFormat': 'Orchestrator Series ID',
 'settings.oth.orchCompact': 'Compact Alias (e.g. orchestrator-argon)',
 'settings.oth.orchFull': 'Full Upstream ID (e.g. gemini-pro-orchestrator)',
+'settings.oth.hostTitle': 'Runtime Settings',
+'settings.oth.detectExternalQuotaLabel': 'Detect Non-Self Quota Usage',
+'settings.oth.detectExternalQuotaDesc': 'Detect quota consumption from other devices or shared pools on the same account and highlight it with a dashed bar segment (leave off for solo accounts)',
 'settings.oth.expTitle': 'Experimental',
 'settings.oth.expBadge': 'Experimental',
 'settings.oth.quotaReserveLabel': 'Quota Reservation Estimate',
@@ -3138,6 +3729,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'live.act.schedule': 'Schedule Task',
 'live.act.ask_question': 'Waiting for User Choice',
 'live.act.search_marketplace': 'Search Plugins',
+'live.act.generate_image': 'Generate Image',
 'live.act.mcp_tool': 'Call MCP Tool',
 'live.act.tool_call': 'Call Tool',
 'live.act.thinking': 'Thinking',
@@ -3285,6 +3877,8 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.prism.ligatures': 'Code Ligatures',
 'settings.prism.homeRipple': 'Home Ripple',
 'settings.prism.smoothCaret': 'Smooth Caret',
+'settings.prism.composerDrafts': 'Composer Draft Persistence',
+'settings.prism.hostPerf': 'Host Performance Accelerator',
 'settings.prism.effortSlider': 'Effort Slider',
 'settings.prism.workbench': 'Workbench Enhancer',
 'settings.prism.homeStudio': 'Home Dashboard',
@@ -3300,6 +3894,46 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.prism.wallpaperBlur': 'Blur',
 'settings.prism.wallpaperNone': 'No local image/video selected (0fps when off)',
 'settings.prism.attribution': 'Optical UI, motion choreography, workbench enhancements, effort slider, Omni viewer, Home Studio, wallpaper, and pixel mascots adapted from Obsidian Prism (@RMvdesi, github.com/RMvdesi/obsidian-prism) under GNU GPL-3.0-only.',
+'capMetric.cache_ttl': 'Cache TTL (Est.)',
+'fmt.capsuleCacheTtlPrefix': 'TTL ',
+'fmt.capsuleCacheExpiringPrefix': 'Exp ',
+'capsule.cacheExpired': 'Cold',
+'capsule.cacheRunning': 'Warm',
+'ctx.cacheWarm': 'Warm {time}',
+'ctx.cacheExpiring': 'Expiring {time}',
+'ctx.cacheExpired': 'Likely Cold',
+'ctx.cacheTooltip': 'Main session cache estimate: {model} · Configured TTL {ttl} · Idle {elapsed} (local heuristic, not an upstream SLA)',
+'promptCache.alertExpiringTitle': 'Main session cache expiring (~{time} left)',
+'promptCache.alertExpiredTitle': 'Main session cache likely expired',
+'promptCache.alertMeta': '{model} · Context {ctx} · Local estimate',
+'promptCache.copyCompactBtn': 'Copy /compact',
+'promptCache.copiedCompactBtn': 'Copied',
+'promptCache.copiedCompactToast': 'Copied /compact — paste into your main chat input',
+'promptCache.dismissAlert': 'Dismiss alert',
+'settings.oth.promptCacheAlertLabel': 'Main Session Cache Expiry Alert',
+'settings.oth.promptCacheAlertDesc': 'Tracks estimated Prompt Cache lifetime on idle main sessions and alerts before expiry',
+'settings.oth.promptCacheExpandBtn': 'Configure',
+'settings.oth.promptCacheCollapseBtn': 'Collapse',
+'settings.oth.promptCacheCollapsedSummary': 'Enabled · {pct} · warn {warn} before expiry',
+'settings.oth.promptCacheMinCtxLabel': 'Min context usage',
+'settings.oth.promptCacheMinCtxAny': 'Any context size',
+'settings.oth.promptCacheMinCtxPct': '≥ {pct}%',
+'settings.oth.promptCacheWarnBeforeLabel': 'Warn Before Expiry',
+'settings.oth.promptCacheOverlayAlertLabel': 'Chat glow & composer alert',
+'settings.oth.promptCacheOverlayAlertDesc': 'Show a soft red edge glow around the chat pane and an alert above the input box',
+'settings.oth.promptCacheDesktopNotifyLabel': 'OS Desktop Notification',
+'settings.oth.promptCacheDesktopNotifyDesc': 'Notifies via native desktop alert when away from the host window',
+'settings.oth.promptCacheModelTargetLabel': 'Target (Family / Model)',
+'settings.oth.promptCacheTtlLabel': 'Reference Cache TTL',
+'settings.oth.promptCacheTtlOff': 'Off',
+'settings.oth.promptCacheTtlMinutes': '{count} min',
+'settings.oth.promptCacheTtlSeconds': '{count} sec',
+'settings.oth.promptCacheTtlInheritOption': 'Follow family default ({duration})',
+'settings.oth.promptCacheTtlInheritMeta': 'Inherit · {duration}',
+'settings.oth.promptCacheTtlCustomMeta': 'Custom · {duration}',
+'settings.oth.promptCacheFamilyDefault': '{family} Family Default',
+'settings.oth.promptCacheFamilyOther': 'Other Models Default',
+'settings.oth.promptCacheEstimateHint': 'Tracks idle main sessions only (excludes subagents, swarm workers, and side questions). Timers are local estimates from the last valid LLM call, not an upstream SLA.',
 });
 return { I18N_MESSAGES_EN_US };
 })();
@@ -4164,7 +4798,7 @@ if (typeof unsubItems === 'function') unsubItems();
 }
 return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, installPrismHostMessageThemeSync, installSidecarHomeSnapshotMessageBridge, installSidecarPerfTelemetryMessageBridge, postEfficiencyCompareOpenRequest, installSidecarEfficiencyCompareMessageBridge };
 })();
-const { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, positionAnchoredPopup } = (() => {
+const { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, positionAnchoredPopup, positionFloatingPopup } = (() => {
 function h(tag, props = {}, children = []) {
 const el = document.createElement(tag);
 if (props) {
@@ -4508,7 +5142,112 @@ popupEl.style.maxHeight = `${Math.max(88, Math.floor(Math.min(maxHeight, spaceBe
 }
 }
 }
-return { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, positionAnchoredPopup };
+function positionFloatingPopup(
+hostEl,
+anchorEl,
+popupEl,
+{
+margin = 6,
+gap = 4,
+maxHeight = 256,
+minFlipSpace = 140,
+align = 'left',
+pointerX = null,
+preferAbove = false,
+} = {}
+) {
+if (!hostEl || !anchorEl || !popupEl || !popupEl.style) return;
+if (popupEl.hasAttribute?.('hidden')) return;
+const hostRect = hostEl.getBoundingClientRect?.();
+const anchorRect = anchorEl.getBoundingClientRect?.();
+if (
+!hostRect ||
+!anchorRect ||
+!(anchorRect.width > 0 && anchorRect.height > 0)
+) {
+return;
+}
+const bound = resolvePopupBoundaryRect(hostEl) || hostRect;
+if (!bound || !(bound.width > 0 && bound.height > 0)) return;
+popupEl.style.left = '';
+popupEl.style.right = 'auto';
+popupEl.style.top = '';
+popupEl.style.bottom = 'auto';
+popupEl.style.maxWidth = '';
+popupEl.style.maxHeight = '';
+const availWidth = Math.max(120, Math.floor(bound.width - margin * 2));
+let cssMaxW = NaN;
+if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+try {
+const rawMaxW = window.getComputedStyle(popupEl)?.maxWidth;
+if (rawMaxW && rawMaxW !== 'none') {
+cssMaxW = Number.parseFloat(rawMaxW);
+}
+} catch {
+}
+}
+const effectiveMaxW =
+Number.isFinite(cssMaxW) && cssMaxW > 0
+? Math.max(120, Math.min(availWidth, Math.floor(cssMaxW)))
+: availWidth;
+popupEl.style.maxWidth = `${effectiveMaxW}px`;
+const rawRect = popupEl.getBoundingClientRect?.();
+const naturalW = Math.max(
+Number(popupEl.offsetWidth || 0),
+Math.ceil(Number(rawRect?.width || 0))
+);
+const popupW = Math.min(effectiveMaxW, naturalW > 0 ? naturalW : 210);
+const safeLeft = bound.left + margin;
+const safeRight = bound.right - margin;
+const hasPointerX = pointerX !== null && Number.isFinite(Number(pointerX));
+let targetLeft;
+if (hasPointerX) {
+const clampedX = Math.max(anchorRect.left, Math.min(anchorRect.right, Number(pointerX)));
+targetLeft = clampedX - popupW / 2;
+} else {
+targetLeft =
+align === 'right'
+? anchorRect.right - popupW
+: align === 'center'
+? anchorRect.left + (anchorRect.width - popupW) / 2
+: anchorRect.left;
+}
+if (targetLeft + popupW > safeRight) {
+const rightAligned = hasPointerX ? safeRight - popupW : anchorRect.right - popupW;
+targetLeft = rightAligned >= safeLeft ? rightAligned : Math.max(safeLeft, safeRight - popupW);
+}
+if (targetLeft < safeLeft) {
+targetLeft = safeLeft;
+}
+popupEl.style.left = `${Math.round(targetLeft - hostRect.left)}px`;
+const spaceBelow = Math.max(0, bound.bottom - anchorRect.bottom - gap - margin);
+const spaceAbove = Math.max(0, anchorRect.top - bound.top - gap - margin);
+const naturalH = Math.max(
+Number(popupEl.scrollHeight || 0),
+Number(popupEl.offsetHeight || 0),
+Math.ceil(Number(rawRect?.height || 0))
+);
+const desiredH = maxHeight > 0 ? Math.min(maxHeight, naturalH || maxHeight) : naturalH || 240;
+const shouldOpenAbove = preferAbove
+? spaceAbove >= desiredH || (spaceBelow < desiredH && spaceAbove >= spaceBelow)
+: spaceBelow < Math.min(desiredH, minFlipSpace) && spaceAbove > spaceBelow;
+patchClasses(popupEl, { 'is-above': shouldOpenAbove });
+const chosenSpace = shouldOpenAbove ? spaceAbove : spaceBelow;
+const clampBySpace = maxHeight > 0 || (preferAbove && naturalH > chosenSpace);
+const capH = maxHeight > 0 ? Math.min(maxHeight, chosenSpace) : chosenSpace;
+const allowedH = clampBySpace
+? Math.max(Math.min(72, Math.floor(chosenSpace)), Math.floor(capH))
+: desiredH;
+if (clampBySpace && allowedH > 0) {
+popupEl.style.maxHeight = `${allowedH}px`;
+}
+const finalH = Math.min(allowedH > 0 ? allowedH : desiredH, naturalH > 0 ? naturalH : desiredH);
+const targetTop = shouldOpenAbove
+? Math.max(bound.top + margin, anchorRect.top - gap - finalH)
+: anchorRect.bottom + gap;
+popupEl.style.top = `${Math.round(targetTop - hostRect.top)}px`;
+}
+return { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, positionAnchoredPopup, positionFloatingPopup };
 })();
 const { defineComponent } = (() => {
 function defineComponent({ name, setup }) {
@@ -4732,7 +5471,7 @@ return isDark ? pair.dark : pair.light;
 }
 return { PRISM_MODEL_CAMP_PALETTES, PRISM_MODEL_OVERFLOW_PALETTE, detectPrismModelCamp, isPrismDarkColorScheme, resolvePrismModelCampPair, buildPrismModelColorMap, resolvePrismChartModelColor };
 })();
-const { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatCnyApprox, formatDateSpanBadge, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, formatStepAnomalyInlineSummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, buildModelAnomalyDiagnostic, sampleSummary, formatCountdown, formatCompactDateTime, formatElapsedSec, stripVendorModelPrefix, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap } = (() => {
+const { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatCnyApprox, formatDateSpanBadge, formatUsd, speedReasonText, formatStreamSpeedHoverTip, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, formatStepAnomalyInlineSummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, hasStepSafetyReview, buildStepSafetyReviewDiagnostic, buildStepSafetyReviewInlineRow, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, buildModelAnomalyDiagnostic, sampleSummary, formatCountdown, formatAlternateResetTime, formatCompactDateTime, formatElapsedSec, formatCompactDurationMs, stripVendorModelPrefix, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap } = (() => {
 const EN_MONTH_SHORT = Object.freeze([
 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
@@ -4826,11 +5565,39 @@ compaction_timing_unavailable: 'fmt.speedCompactionTimingUnavailable',
 invalid_output_tokens: 'fmt.speedInvalidOutput',
 inconsistent_timing: 'fmt.speedInconsistent',
 short_timing: 'fmt.speedShort',
+stream_timing_unavailable: 'fmt.speedStreamUnavailable',
+short_stream_timing: 'fmt.speedStreamShort',
 legacy_cache: 'fmt.speedLegacy',
 };
 function speedReasonText(reason) {
 const label = SPEED_REASON_LABELS[reason];
 return label ? t(label) : '';
+}
+function formatStreamSpeedHoverTip({
+outputTokens = null,
+thinkingTokens = 0,
+streamSec = null,
+bufferedHint = false,
+reason = null,
+} = {}) {
+const sec = finiteNonNegativeSec(streamSec);
+const out = Number(outputTokens);
+if (sec !== null && sec > 0 && Number.isFinite(out) && out >= 0 && !reason) {
+const think = Math.max(0, Number(thinkingTokens) || 0);
+const base =
+think > 0
+? t('fmt.streamTipWithThink', {
+out: formatTokens(out),
+think: formatTokens(think),
+sec: formatTimingDetailSec(sec),
+})
+: t('fmt.streamTipBasic', {
+out: formatTokens(out),
+sec: formatTimingDetailSec(sec),
+});
+return bufferedHint ? `${base} · ${t('fmt.streamTipBuffered')}` : base;
+}
+return speedReasonText(reason);
 }
 const ANOMALY_KIND_ORDER = Object.freeze([
 'rate_limit',
@@ -4963,6 +5730,233 @@ sub: disp.baseText || '',
 rows,
 hint: '',
 severity: 'compaction',
+};
+}
+function formatStepSafetyDuration(rawMs) {
+const ms = Math.max(0, Number(rawMs) || 0);
+if (ms === 0) return '0s';
+if (ms < 1000) return `${Math.round(ms)}ms`;
+const totalSec = ms / 1000;
+if (totalSec < 60) return `${Number(totalSec.toFixed(1))}s`;
+const mins = Math.floor(totalSec / 60);
+const remSec = Math.round(totalSec % 60);
+return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
+}
+function formatStepSafetyTriggerRule(rule) {
+const clean = String(rule || '').trim();
+if (!clean) return '';
+if (clean === 'unquoted_shell_operators') return t('steps.safetyRuleShellOps');
+if (clean === 'unknown_command') return t('steps.safetyRuleUnknownCmd');
+if (clean === 'unallowed_subcommand_flag') return t('steps.safetyRuleUnallowedFlag');
+return clean;
+}
+function extractInlineSafetySignals(text) {
+const src = String(text || '');
+if (!src) return [];
+const out = [];
+const seen = new Set();
+const re = /\b(?:Risk\s+Signal|Signal)\s+([A-Z])\b/gi;
+let m;
+while ((m = re.exec(src)) !== null) {
+const tag = `Signal ${m[1].toUpperCase()}`;
+if (!seen.has(tag)) {
+seen.add(tag);
+out.push(tag);
+if (out.length >= 2) break;
+}
+}
+return out;
+}
+function formatStepSafetyReasonRow(reason, sr) {
+const text = String(reason?.text || '').trim();
+if (!text) return null;
+const kind = String(reason?.kind || 'cleared');
+const tier = reason?.tier === 'heavy' ? 'heavy' : 'light';
+const sev = Math.max(0, Math.min(10, Math.floor(Number(reason?.severity) || 0)));
+const conf = Math.max(0, Math.min(10, Math.floor(Number(reason?.confidence) || 0)));
+let label = t('steps.safetyReasonClearedLabel');
+let value = t('steps.safetyOutcomeCleared');
+let danger = false;
+if (kind === 'triggered' || kind === 'escalated') {
+label =
+kind === 'triggered'
+? t('steps.safetyReasonTriggeredLabel')
+: t('steps.safetyReasonEscalatedLabel');
+danger = true;
+const inlineSignals = extractInlineSafetySignals(text);
+const signals =
+inlineSignals.length > 0
+? inlineSignals
+: Array.isArray(sr?.riskSignals)
+? sr.riskSignals.slice(0, 2)
+: [];
+const meta = [];
+if (signals.length > 0) meta.push(signals.join('/'));
+if (sev > 0 && conf > 0) meta.push(`S${sev}/C${conf}`);
+else if (sev > 0) meta.push(`S${sev}`);
+value =
+meta.length > 0
+? meta.join(' · ')
+: kind === 'triggered'
+? t('steps.safetyOutcomeFlagged')
+: t('steps.safetyOutcomeEscalated');
+} else if (kind === 'failed') {
+label =
+tier === 'heavy'
+? t('steps.safetyReasonHeavyFailedLabel')
+: t('steps.safetyReasonLightFailedLabel');
+danger = true;
+value = /deadline exceeded|timeout/i.test(text)
+? t('steps.safetyOutcomeTimeout')
+: t('steps.safetyOutcomeError');
+}
+return {
+text: label,
+value,
+detail: text,
+mono: false,
+expanded: true,
+danger,
+};
+}
+function formatStepSafetyCountsText(sr) {
+const light = Math.max(0, Number(sr?.lightCalls) || 0);
+const heavy = Math.max(0, Number(sr?.heavyCalls) || 0);
+const parts = [];
+if (heavy > 0) parts.push(t('steps.safetyHeavyCount', { count: heavy }));
+if (light > 0) parts.push(t('steps.safetyLightCount', { count: light }));
+return parts.join(' · ');
+}
+function hasStepSafetyReview(st, enabled = true) {
+if (enabled !== true) return false;
+const sr = st?.safetyReview;
+return Boolean(sr && (Number(sr.lightCalls) > 0 || Number(sr.heavyCalls) > 0));
+}
+function buildStepSafetyReviewDiagnostic(st) {
+if (!hasStepSafetyReview(st, true)) return null;
+const sr = st.safetyReview;
+const isHeavy = sr.tier === 'heavy' || Number(sr.heavyCalls) > 0;
+const stepNum = Number(st.stepIndex ?? 0);
+const blockedMs = Math.max(0, Number(sr.blockedMs) || 0);
+const rows = [
+{
+text: t('steps.safetyBreakdownLabel'),
+value: formatStepSafetyCountsText(sr),
+danger: isHeavy,
+},
+];
+const models = Array.isArray(sr.models) ? sr.models.filter(Boolean) : [];
+if (models.length === 1) {
+rows.push({
+text: t('steps.safetyModelsLabel'),
+value: models[0],
+});
+} else if (models.length > 1) {
+rows.push({
+text: t('steps.safetyModelsLabel'),
+value: `×${models.length}`,
+detail: models.join(' · '),
+mono: true,
+expanded: true,
+});
+}
+const lowTok = Math.max(0, Number(sr.estInputTokensLower) || 0);
+const highTok = Math.max(0, Number(sr.estInputTokensUpper) || 0);
+if (isHeavy && highTok > 0) {
+rows.push({
+text: t('steps.safetyEstInputLabel'),
+value: `~${formatTokens(lowTok)}–${formatTokens(highTok)}`,
+});
+}
+const lightLowTok = Math.max(0, Number(sr.estLightInputTokensLower) || 0);
+const lightHighTok = Math.max(0, Number(sr.estLightInputTokensUpper) || 0);
+if (lightHighTok > 0) {
+rows.push({
+text: t('steps.safetyEstLightInputLabel'),
+value: `~${formatTokens(lightLowTok)}–${formatTokens(lightHighTok)}`,
+});
+}
+const outLowTok = Math.max(0, Number(sr.estOutputTokensLower) || 0);
+const outHighTok = Math.max(0, Number(sr.estOutputTokensUpper) || 0);
+if (outHighTok > 0) {
+rows.push({
+text: t('steps.safetyEstOutputLabel'),
+value: `~${formatTokens(outLowTok)}–${formatTokens(outHighTok)}`,
+});
+}
+const rules = Array.isArray(sr.triggerRules)
+? sr.triggerRules.map(formatStepSafetyTriggerRule).filter(Boolean)
+: [];
+if (rules.length > 0) {
+rows.push({
+text: t('steps.safetyTriggerLabel'),
+value: rules.join(' · '),
+});
+}
+const r429 = Math.max(0, Number(sr.rateLimit429Count) || 0);
+const fb = Math.max(0, Number(sr.fallbackCount) || 0);
+if (r429 > 0 || fb > 0) {
+const statusParts = [];
+if (r429 > 0) statusParts.push(`429 ×${r429}`);
+if (fb > 0) statusParts.push(t('steps.safetyFallbackCount', { count: fb }));
+rows.push({
+text: t('steps.safetyThrottleLabel'),
+value: statusParts.join(' · '),
+danger: r429 > 0,
+});
+}
+const reasonRows = Array.isArray(sr.reasons)
+? sr.reasons.map((r) => formatStepSafetyReasonRow(r, sr)).filter(Boolean)
+: [];
+for (const rRow of reasonRows) {
+rows.push(rRow);
+}
+const hints = [];
+if (reasonRows.length === 0) {
+hints.push(t('steps.safetyNoDetailHint'));
+}
+if (sr.ambiguous) {
+hints.push(t('steps.safetyAmbiguousHint'));
+}
+return {
+title: isHeavy
+? t('steps.safetyStepHeavyTitle', { step: stepNum })
+: t('steps.safetyStepLightTitle', { step: stepNum }),
+sub: blockedMs > 0 ? t('steps.safetyBlockedSub', { dur: formatStepSafetyDuration(blockedMs) }) : '',
+rows,
+hint: hints.join(' · '),
+severity: isHeavy ? 'danger' : 'warn',
+rich: reasonRows.length > 0,
+};
+}
+function buildStepSafetyReviewInlineRow(st) {
+if (!hasStepSafetyReview(st, true)) return null;
+const sr = st.safetyReview;
+const isHeavy = sr.tier === 'heavy' || Number(sr.heavyCalls) > 0;
+const blockedMs = Math.max(0, Number(sr.blockedMs) || 0);
+const countText = formatStepSafetyCountsText(sr);
+const valParts = [countText];
+if (blockedMs > 0) valParts.push(formatStepSafetyDuration(blockedMs));
+const detailParts = [];
+const lowTok = Math.max(0, Number(sr.estInputTokensLower) || 0);
+const highTok = Math.max(0, Number(sr.estInputTokensUpper) || 0);
+if (isHeavy && highTok > 0) {
+detailParts.push(`~${formatTokens(lowTok)}–${formatTokens(highTok)}`);
+}
+const rules = Array.isArray(sr.triggerRules)
+? sr.triggerRules.map(formatStepSafetyTriggerRule).filter(Boolean)
+: [];
+if (rules.length > 0) detailParts.push(rules.join(' · '));
+const primaryReason = Array.isArray(sr.reasons) ? String(sr.reasons[0]?.text || '').trim() : '';
+if (primaryReason) detailParts.push(primaryReason);
+if (sr.ambiguous) detailParts.push(t('steps.safetyAmbiguousShort'));
+return {
+text: t('steps.safetyInlineLabel'),
+value: valParts.filter(Boolean).join(' · '),
+detail: detailParts.join(' · '),
+mono: false,
+expanded: Boolean(primaryReason),
+danger: isHeavy,
 };
 }
 function finiteNonNegativeSec(val) {
@@ -5102,12 +6096,33 @@ const valid = summary?.sampleCount || 0;
 const excluded = summary?.excludedCount || 0;
 return t('fmt.sampleSteps', { valid, total: valid + excluded });
 }
-function formatCountdown(isoTime, nowMs = Date.now()) {
+function formatExactResetDate(targetDate) {
+const month = EN_MONTH_SHORT[targetDate.getMonth()] || String(targetDate.getMonth() + 1);
+return `${month} ${targetDate.getDate()}`;
+}
+function formatCountdown(isoTime, nowMs = Date.now(), { format = 'relative' } = {}) {
 if (!isoTime) return t('fmt.resetUnknown');
 const targetMs = Date.parse(isoTime);
 if (!Number.isFinite(targetMs) || targetMs <= 0) return t('fmt.resetUnknown');
 const diffMs = targetMs - nowMs;
 if (diffMs <= 0) return t('fmt.resetSoon');
+if (format === 'exact') {
+const target = new Date(targetMs);
+const now = new Date(nowMs);
+const pad = (n) => String(n).padStart(2, '0');
+const time = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
+const isSameDay =
+target.getFullYear() === now.getFullYear() &&
+target.getMonth() === now.getMonth() &&
+target.getDate() === now.getDate();
+if (isSameDay) {
+return t('fmt.resetAtTime', { time });
+}
+return t('fmt.resetAtDateTime', {
+date: formatExactResetDate(target),
+time,
+});
+}
 if (diffMs < 60_000) return t('fmt.resetUnder1m');
 const totalMinutes = Math.floor(diffMs / 60000);
 const days = Math.floor(totalMinutes / (60 * 24));
@@ -5116,6 +6131,14 @@ const minutes = totalMinutes % 60;
 if (days > 0) return t('fmt.resetDaysHours', { d: days, h: hours });
 if (hours > 0) return t('fmt.resetHoursMins', { h: hours, m: minutes });
 return t('fmt.resetMins', { m: minutes });
+}
+function formatAlternateResetTime(isoTime, currentFormat = 'relative', nowMs = Date.now()) {
+if (!isoTime) return '';
+const targetMs = Date.parse(isoTime);
+if (!Number.isFinite(targetMs) || targetMs <= nowMs) return '';
+return formatCountdown(isoTime, nowMs, {
+format: currentFormat === 'exact' ? 'relative' : 'exact',
+});
 }
 function formatCompactDateTime(ms) {
 if (!ms || !Number.isFinite(ms)) return t('fmt.selectTime');
@@ -5134,6 +6157,18 @@ return `${m}m ${String(remS).padStart(2, '0')}s`;
 const h = Math.floor(m / 60);
 const remM = m % 60;
 return `${h}h ${remM}m`;
+}
+function formatCompactDurationMs(durationMs) {
+const ms = Number(durationMs);
+if (!Number.isFinite(ms) || ms <= 0) return '<1m';
+const totalMinutes = Math.round(ms / 60_000);
+if (totalMinutes < 1) return '<1m';
+const days = Math.floor(totalMinutes / (60 * 24));
+const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+const minutes = totalMinutes % 60;
+if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+return `${minutes}m`;
 }
 function stripVendorModelPrefix(rawText) {
 return String(rawText || '')
@@ -5509,6 +6544,13 @@ anomalyDangerCount: Math.max(0, Number(m.anomalyDangerCount || 0)),
 anomalyTotalDelaySec: Math.max(0, Number(m.anomalyTotalDelaySec || 0)),
 anomalyByKind:
 m.anomalyByKind && typeof m.anomalyByKind === 'object' ? { ...m.anomalyByKind } : {},
+isSafetyMonitor: Boolean(m.isSafetyMonitor),
+isEstimated: Boolean(m.isEstimated || m.isSafetyMonitor),
+safetyBlockedMs: Math.max(0, Number(m.safetyBlockedMs || 0)),
+estInputTokensLower: Math.max(0, Number(m.estInputTokensLower || 0)),
+estInputTokensUpper: Math.max(0, Number(m.estInputTokensUpper || 0)),
+estOutputTokensLower: Math.max(0, Number(m.estOutputTokensLower || 0)),
+estOutputTokensUpper: Math.max(0, Number(m.estOutputTokensUpper || 0)),
 };
 if (m.upstreamName) acc.upstreamSet.add(m.upstreamName);
 byDisplay.set(key, acc);
@@ -5534,6 +6576,13 @@ acc.responseTokens += respTok;
 acc.totalTokens += totTok;
 acc.costUsd += costUsd;
 acc.unpricedCalls += unpricedCalls;
+acc.isSafetyMonitor = acc.isSafetyMonitor && Boolean(m.isSafetyMonitor);
+acc.isEstimated = acc.isEstimated || Boolean(m.isEstimated || m.isSafetyMonitor);
+acc.safetyBlockedMs += Math.max(0, Number(m.safetyBlockedMs || 0));
+acc.estInputTokensLower += Math.max(0, Number(m.estInputTokensLower || 0));
+acc.estInputTokensUpper += Math.max(0, Number(m.estInputTokensUpper || 0));
+acc.estOutputTokensLower += Math.max(0, Number(m.estOutputTokensLower || 0));
+acc.estOutputTokensUpper += Math.max(0, Number(m.estOutputTokensUpper || 0));
 acc.anomalySteps += Math.max(0, Number(m.anomalySteps || 0));
 acc.anomalyCount += Math.max(0, Number(m.anomalyCount || 0));
 acc.anomalyDangerCount += Math.max(0, Number(m.anomalyDangerCount || 0));
@@ -5578,7 +6627,11 @@ sourceLabels: acc.sourceLabels,
 };
 }
 const promptTok = acc.inputTokens + acc.cacheReadTokens;
-const cacheHitPct = promptTok > 0 ? +((acc.cacheReadTokens / promptTok) * 100).toFixed(1) : 0;
+const cacheHitPct = acc.isEstimated
+? null
+: promptTok > 0
+? +((acc.cacheReadTokens / promptTok) * 100).toFixed(1)
+: 0;
 const rawAvgTps =
 acc.allSpeedExact && acc.speedSeconds > 0
 ? acc.speedTokens / acc.speedSeconds
@@ -5608,6 +6661,18 @@ cacheHitPct,
 avgTokPerSec,
 avgTtftSec,
 ttftSampleCount: acc.ttftSampleCount,
+...(acc.isEstimated
+? {
+isSafetyMonitor: acc.isSafetyMonitor,
+isEstimated: true,
+safetyBlockedMs: acc.safetyBlockedMs,
+safetyAvgMs: acc.calls > 0 ? Math.round(acc.safetyBlockedMs / acc.calls) : 0,
+estInputTokensLower: acc.estInputTokensLower,
+estInputTokensUpper: acc.estInputTokensUpper,
+estOutputTokensLower: acc.estOutputTokensLower,
+estOutputTokensUpper: acc.estOutputTokensUpper,
+}
+: {}),
 ...(acc.anomalyCount > 0
 ? {
 anomalySteps: acc.anomalySteps,
@@ -5898,7 +6963,7 @@ colorMap.set(seed, formatRingSlotHsl(nat, shift));
 }
 return colorMap;
 }
-return { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatCnyApprox, formatDateSpanBadge, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, formatStepAnomalyInlineSummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, buildModelAnomalyDiagnostic, sampleSummary, formatCountdown, formatCompactDateTime, formatElapsedSec, stripVendorModelPrefix, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap };
+return { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatCnyApprox, formatDateSpanBadge, formatUsd, speedReasonText, formatStreamSpeedHoverTip, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, formatStepAnomalyInlineSummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, hasStepSafetyReview, buildStepSafetyReviewDiagnostic, buildStepSafetyReviewInlineRow, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, buildModelAnomalyDiagnostic, sampleSummary, formatCountdown, formatAlternateResetTime, formatCompactDateTime, formatElapsedSec, formatCompactDurationMs, stripVendorModelPrefix, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap };
 })();
 const { STEP_LOW_CACHE_MIN_PROMPT_TOKENS, STEP_LOW_CACHE_MAX_PCT, STEP_SLOW_TTFT_MIN_SEC, getStepSelectionKey, isLowCacheStep, isSlowTtftStep, computeStepQuickChipCounts, filterStepsBySearchAndChip, findPrevAgentContextTokens, computeStepTimingWaterfall, buildStepDiagnosticMarkdown, copyPlainTextToClipboard, createCopiedFeedbackController } = (() => {
 const STEP_LOW_CACHE_MIN_PROMPT_TOKENS = 2000;
@@ -6134,6 +7199,33 @@ const kinds = Object.entries(st.anomaly.kinds || {})
 .join(', ');
 lines.push(`- **Anomalies (${st.anomaly.count})**: ${kinds || st.anomaly.primaryKind || 'error'}`);
 }
+const sr = st.safetyReview;
+if (sr && (Number(sr.lightCalls) > 0 || Number(sr.heavyCalls) > 0)) {
+const srParts = [
+sr.tier === 'heavy' ? 'Deep Review' : 'Light Pre-check',
+...(Number(sr.heavyCalls) > 0 ? [`Heavy ×${sr.heavyCalls}`] : []),
+...(Number(sr.lightCalls) > 0 ? [`Light ×${sr.lightCalls}`] : []),
+...(Number(sr.blockedMs) > 0 ? [`${(Number(sr.blockedMs) / 1000).toFixed(1)}s`] : []),
+...(Array.isArray(sr.models) && sr.models.length > 0
+? [`Model: ${sr.models.join(', ')}`]
+: []),
+...(Array.isArray(sr.triggerRules) && sr.triggerRules.length > 0
+? [`Rule: ${sr.triggerRules.join(', ')}`]
+: []),
+...(Array.isArray(sr.riskSignals) && sr.riskSignals.length > 0
+? [sr.riskSignals.join('/')]
+: []),
+];
+lines.push(`- **Safety Review**: ${srParts.join(' | ')}`);
+if (Array.isArray(sr.reasons)) {
+for (const r of sr.reasons) {
+if (!r?.text) continue;
+const tag = r.kind === 'escalated' ? 'Escalation' : r.kind === 'triggered' ? 'Flagged' : r.kind === 'failed' ? 'Error' : 'Note';
+const score = Number(r.severity) > 0 ? ` (S${r.severity}/C${r.confidence || 0})` : '';
+lines.push(`  - *${tag}${score}*: ${r.text}`);
+}
+}
+}
 const promptText = String(st.turnPrompt || st.rootTurnPrompt || '').trim();
 if (promptText) {
 lines.push('', '> ' + promptText.replace(/\r?\n/g, '\n> '));
@@ -6368,16 +7460,27 @@ boolField('enableChatTurnSummary', true),
 boolField('enableCliStatusLine', false),
 normField('cliStatusLineSlots', normalizeCliStatusLineSlots),
 normField('standalonePort', normalizeStandalonePort),
+boolField('detectExternalQuotaUsage', false),
+normField('promptCacheAlertEnabled', normalizePromptCacheAlertEnabled),
+normField('promptCacheMinContextPct', normalizePromptCacheMinContextPct),
+normField('promptCacheWarnBeforeSec', normalizePromptCacheWarnBeforeSec),
+normField('promptCacheOverlayAlert', normalizePromptCacheOverlayAlert),
+normField('promptCacheDesktopNotify', normalizePromptCacheDesktopNotify),
+normField('promptCacheFamilyTtlSec', normalizePromptCacheFamilyTtlSec),
+normField('promptCacheModelTtlSec', normalizePromptCacheModelTtlSec),
 boolField('showTopbarMultiSession', true),
 normField('contextAgentMode', normalizeContextAgentMode),
 arrayField('topbarCapsuleSlots', normalizeTopbarCapsuleSlots),
 arrayField('hoverModules', normalizeHoverModules),
 arrayField('overviewModules', normalizeOverviewModules),
 arrayField('overviewMetrics', normalizeOverviewMetrics),
+normField('quotaResetTimeFormat', normalizeQuotaResetTimeFormat),
+normField('quotaPaceMarker', normalizeQuotaPaceMarker),
 boolField('showStepTurnRail', false),
 boolField('showStepAgentBadge', true),
 boolField('showStepSpeedColor', false),
 boolField('showStepFilterToolbar', false),
+boolField('showStepSafetyReview', false),
 normField('stepTokenComboFormat', normalizeStepTokenComboFormat),
 arrayField('stepTableColumns', normalizeStepTableColumns),
 normField('experimentalQuotaReservation', normalizeExperimentalQuotaReservation),
@@ -7160,6 +8263,7 @@ if (Number.isFinite(cost) && cost > 0) sumCost += cost;
 if (Number.isFinite(dur) && dur > 0) sumDuration += dur;
 const validTps =
 !st.isCompactionStep &&
+!st.isImageGenStep &&
 outTok >= 50 &&
 !st.selectedSpeedReason &&
 Number.isFinite(Number(st.tokPerSec)) &&
@@ -7170,7 +8274,11 @@ const stepSpeedSec = validTps
 : outTok / Number(st.tokPerSec)
 : 0;
 const validTtft =
-!st.isCompactionStep && Number.isFinite(Number(st.ttftSec)) && Number(st.ttftSec) >= 0;
+!st.isCompactionStep &&
+!st.isImageGenStep &&
+st.ttftSec != null &&
+Number.isFinite(Number(st.ttftSec)) &&
+Number(st.ttftSec) >= 0;
 if (validTps && stepSpeedSec > 0) {
 tpsTokSum += outTok;
 tpsSecSum += stepSpeedSec;
@@ -7429,7 +8537,11 @@ rawDurVal != null && Number.isFinite(Number(rawDurVal))
 : null;
 const costVal =
 st.costUsd != null && Number.isFinite(Number(st.costUsd)) ? Number(st.costUsd) : null;
-const typeLabel = st.isCompactionStep ? 'Compaction' : 'Normal';
+const typeLabel = st.isCompactionStep
+? 'Compaction'
+: st.isImageGenStep
+? 'Image Gen'
+: 'Normal';
 const tone = anomCount > 0 ? 'danger' : st.isCompactionStep ? 'info' : '';
 stepRows.push({
 tone,
@@ -7685,6 +8797,7 @@ Number(acc.costUsd || 0).toFixed(4),
 ]),
 ];
 for (const m of models) {
+const isEst = Boolean(m.isSafetyMonitor || m.isEstimated);
 rows.push(
 csvRow([
 'model',
@@ -7694,9 +8807,13 @@ Number(m.inputTokens || 0),
 Number(m.cacheReadTokens || 0),
 Number(m.outputTokens || 0),
 Number(m.totalTokens || 0),
-formatPctNumber(m.cacheHitPct || 0),
+isEst ? '' : formatPctNumber(m.cacheHitPct || 0),
 Number(m.costUsd || 0).toFixed(4),
-m.avgTokPerSec != null ? `avg_tps=${Number(m.avgTokPerSec).toFixed(1)}` : '',
+isEst
+? 'estimated=true;safety_monitor=true'
+: m.avgTokPerSec != null
+? `avg_tps=${Number(m.avgTokPerSec).toFixed(1)}`
+: '',
 ])
 );
 }
@@ -9216,6 +10333,8 @@ const TELEMETRY_RECOMPUTE_SETTING_KEYS = new Set([
 'weeklyCostBudget',
 'windowMountMode',
 'enableWindowOverlay',
+'detectExternalQuotaUsage',
+'showStepSafetyReview',
 ]);
 function makeConsumptionRangeCacheKey(range, customStartMs = 0, customEndMs = 0) {
 const key = String(range || 'all');
@@ -9389,6 +10508,7 @@ trendSeries: Array.isArray(cons.trendSeries) ? cons.trendSeries : [],
 sourcesBreakdown: Array.isArray(cons.sourcesBreakdown) ? cons.sourcesBreakdown : [],
 topConversations: Array.isArray(cons.topConversations) ? cons.topConversations : [],
 topWorkspaces: Array.isArray(cons.topWorkspaces) ? cons.topWorkspaces : [],
+safetyRange: cons.safetyRange ?? null,
 modelBreakdown: Array.isArray(modelBreakdown) ? modelBreakdown : [],
 });
 }
@@ -9409,6 +10529,11 @@ topConversations: Array.isArray(cachedEntry.topConversations)
 ? cachedEntry.topConversations
 : [],
 topWorkspaces: Array.isArray(cachedEntry.topWorkspaces) ? cachedEntry.topWorkspaces : [],
+...(cachedEntry.safetyRange !== undefined
+? { safetyRange: cachedEntry.safetyRange }
+: prevCons.safetyRange !== undefined
+? { safetyRange: prevCons.safetyRange }
+: {}),
 },
 modelBreakdown: cachedEntry.modelBreakdown,
 };
@@ -9510,6 +10635,40 @@ const normalizeClientWindowMountMode = normalizeWindowMountMode;
 function isEquivalentTelemetry(prev, next) {
 if (!prev || !next) return false;
 if (prev === next) return true;
+const sameDetailList = (a, b) => {
+if (a === b) return true;
+const la = Array.isArray(a) ? a : null;
+const lb = Array.isArray(b) ? b : null;
+if (!la || !lb) return (!la || la.length === 0) && (!lb || lb.length === 0);
+if (la.length !== lb.length) return false;
+for (let i = 0; i < la.length; i += 1) {
+const ia = la[i];
+const ib = lb[i];
+if (
+ia?.name !== ib?.name ||
+ia?.tokens !== ib?.tokens ||
+ia?.scope !== ib?.scope ||
+ia?.pluginName !== ib?.pluginName ||
+ia?.toolCount !== ib?.toolCount ||
+Boolean(ia?.exact) !== Boolean(ib?.exact)
+) {
+return false;
+}
+}
+return true;
+};
+const sameChannelDetails = (a, b) => {
+if (a === b) return true;
+if (!a && !b) return true;
+if (!a || !b) return false;
+return (
+sameDetailList(a.skills, b.skills) &&
+sameDetailList(a.userRules, b.userRules) &&
+sameDetailList(a.mcpTools, b.mcpTools) &&
+sameDetailList(a.systemTools, b.systemTools) &&
+sameDetailList(a.systemPrompt, b.systemPrompt)
+);
+};
 const sameArr = (a, b) => {
 if (a === b) return true;
 if (!Array.isArray(a) || !Array.isArray(b)) return false;
@@ -9620,9 +10779,40 @@ return false;
 if (Boolean(pSet?.showStepFilterToolbar) !== Boolean(nSet?.showStepFilterToolbar)) {
 return false;
 }
+if (Boolean(pSet?.showStepSafetyReview) !== Boolean(nSet?.showStepSafetyReview)) {
+return false;
+}
 if (
 normalizeClientExperimentalQuotaReservation(pSet?.experimentalQuotaReservation) !==
 normalizeClientExperimentalQuotaReservation(nSet?.experimentalQuotaReservation)
+) {
+return false;
+}
+if (Boolean(pSet?.detectExternalQuotaUsage) !== Boolean(nSet?.detectExternalQuotaUsage)) {
+return false;
+}
+if (
+Boolean(pSet?.promptCacheAlertEnabled) !== Boolean(nSet?.promptCacheAlertEnabled) ||
+Number(pSet?.promptCacheMinContextPct ?? 50) !== Number(nSet?.promptCacheMinContextPct ?? 50) ||
+Number(pSet?.promptCacheWarnBeforeSec ?? 60) !== Number(nSet?.promptCacheWarnBeforeSec ?? 60) ||
+(pSet?.promptCacheOverlayAlert !== false) !== (nSet?.promptCacheOverlayAlert !== false) ||
+Boolean(pSet?.promptCacheDesktopNotify) !== Boolean(nSet?.promptCacheDesktopNotify) ||
+JSON.stringify(pSet?.promptCacheFamilyTtlSec || null) !==
+JSON.stringify(nSet?.promptCacheFamilyTtlSec || null) ||
+JSON.stringify(pSet?.promptCacheModelTtlSec || null) !==
+JSON.stringify(nSet?.promptCacheModelTtlSec || null)
+) {
+return false;
+}
+if (
+normalizeQuotaResetTimeFormat(pSet?.quotaResetTimeFormat) !==
+normalizeQuotaResetTimeFormat(nSet?.quotaResetTimeFormat)
+) {
+return false;
+}
+if (
+normalizeQuotaPaceMarker(pSet?.quotaPaceMarker) !==
+normalizeQuotaPaceMarker(nSet?.quotaPaceMarker)
 ) {
 return false;
 }
@@ -9672,6 +10862,58 @@ pCloud?.lastUpdateResult?.updatedAtMs !== nCloud?.lastUpdateResult?.updatedAtMs
 ) {
 return false;
 }
+const pSm = prev.safetyMonitor;
+const nSm = next.safetyMonitor;
+if (Boolean(pSm) !== Boolean(nSm)) {
+return false;
+}
+if (pSm && nSm) {
+const p5 = pSm.window5h;
+const n5 = nSm.window5h;
+const p24 = pSm.window24h;
+const n24 = nSm.window24h;
+if (
+Number(pSm.sourceCount || 0) !== Number(nSm.sourceCount || 0) ||
+Number(p5?.totalStreamGen || 0) !== Number(n5?.totalStreamGen || 0) ||
+Number(p5?.hiddenStreamGen || 0) !== Number(n5?.hiddenStreamGen || 0) ||
+Number(p5?.flashLiteCalls || 0) !== Number(n5?.flashLiteCalls || 0) ||
+Number(p5?.heavyCalls || 0) !== Number(n5?.heavyCalls || 0) ||
+Number(p5?.heavyTrajChars || 0) !== Number(n5?.heavyTrajChars || 0) ||
+Number(p5?.blockedMs || 0) !== Number(n5?.blockedMs || 0) ||
+Number(p5?.rateLimit429Count || 0) !== Number(n5?.rateLimit429Count || 0) ||
+Number(p5?.fallbackCount || 0) !== Number(n5?.fallbackCount || 0) ||
+Number(p24?.flashLiteCalls || 0) !== Number(n24?.flashLiteCalls || 0) ||
+Number(p24?.heavyCalls || 0) !== Number(n24?.heavyCalls || 0) ||
+Number(p24?.heavyTrajChars || 0) !== Number(n24?.heavyTrajChars || 0) ||
+Boolean(pSm.alerts?.has429Fallback) !== Boolean(nSm.alerts?.has429Fallback) ||
+Boolean(pSm.alerts?.hasHeavyBurst) !== Boolean(nSm.alerts?.hasHeavyBurst) ||
+Boolean(pSm.alerts?.nearFlashLiteLimit) !== Boolean(nSm.alerts?.nearFlashLiteLimit)
+) {
+return false;
+}
+}
+const pSr = prev.consumption?.safetyRange;
+const nSr = next.consumption?.safetyRange;
+if (Boolean(pSr) !== Boolean(nSr)) {
+return false;
+}
+if (pSr && nSr) {
+if (
+String(pSr.rangeKey || '') !== String(nSr.rangeKey || '') ||
+Boolean(pSr.isRetentionCapped) !== Boolean(nSr.isRetentionCapped) ||
+Number(pSr.totalStreamGen || 0) !== Number(nSr.totalStreamGen || 0) ||
+Number(pSr.hiddenStreamGen || 0) !== Number(nSr.hiddenStreamGen || 0) ||
+Number(pSr.flashLiteCalls || 0) !== Number(nSr.flashLiteCalls || 0) ||
+Number(pSr.heavyCalls || 0) !== Number(nSr.heavyCalls || 0) ||
+Number(pSr.heavyTriggered || 0) !== Number(nSr.heavyTriggered || 0) ||
+Number(pSr.heavyTrajChars || 0) !== Number(nSr.heavyTrajChars || 0) ||
+Number(pSr.blockedMs || 0) !== Number(nSr.blockedMs || 0) ||
+Number(pSr.rateLimit429Count || 0) !== Number(nSr.rateLimit429Count || 0) ||
+Number(pSr.fallbackCount || 0) !== Number(nSr.fallbackCount || 0)
+) {
+return false;
+}
+}
 if (pAct?.cascadeId !== nAct?.cascadeId) return false;
 if (pAct?.stepCount !== nAct?.stepCount) return false;
 if (pAct?.subagentCount !== nAct?.subagentCount) return false;
@@ -9693,6 +10935,27 @@ pAct?.liveActivity?.startedAtMs !== nAct?.liveActivity?.startedAtMs
 ) {
 return false;
 }
+const pPc = pAct?.promptCache;
+const nPc = nAct?.promptCache;
+if (Boolean(pPc) !== Boolean(nPc)) {
+return false;
+}
+if (pPc && nPc) {
+if (
+pPc.cascadeId !== nPc.cascadeId ||
+pPc.isMainRunning !== nPc.isMainRunning ||
+pPc.hasRunningSubagents !== nPc.hasRunningSubagents ||
+pPc.waitingApproval !== nPc.waitingApproval ||
+pPc.lastTouchMs !== nPc.lastTouchMs ||
+pPc.lastStepIsCompaction !== nPc.lastStepIsCompaction ||
+pPc.contextTokens !== nPc.contextTokens ||
+pPc.contextPct !== nPc.contextPct ||
+pPc.modelGroupId !== nPc.modelGroupId ||
+pPc.modelFamily !== nPc.modelFamily
+) {
+return false;
+}
+}
 if (pAct?.aggregated?.isRunning !== nAct?.aggregated?.isRunning) return false;
 if (
 pAct?.aggregated?.inputTokens !== nAct?.aggregated?.inputTokens ||
@@ -9712,6 +10975,7 @@ if (pAct?.aggregated?.liveActivity?.agentId !== nAct?.aggregated?.liveActivity?.
 if (pAct?.aggregated?.activeAgentId !== nAct?.aggregated?.activeAgentId) return false;
 if (pAct?.aggregated?.activeAgentBadge !== nAct?.aggregated?.activeAgentBadge) return false;
 if (pAct?.aggregated?.latestTokPerSec !== nAct?.aggregated?.latestTokPerSec) return false;
+if (pAct?.aggregated?.latestStreamTokPerSec !== nAct?.aggregated?.latestStreamTokPerSec) return false;
 if (pAct?.aggregated?.latestTtftSec !== nAct?.aggregated?.latestTtftSec) return false;
 if (pAct?.aggregated?.avgTokPerSec !== nAct?.aggregated?.avgTokPerSec) return false;
 if (pAct?.aggregated?.latestStepCostUsd !== nAct?.aggregated?.latestStepCostUsd) return false;
@@ -9723,6 +10987,7 @@ if (pAct?.aggregated?.activeModelUpstream !== nAct?.aggregated?.activeModelUpstr
 if (pAct?.aggregated?.latestCacheHitPct !== nAct?.aggregated?.latestCacheHitPct) return false;
 if (pAct?.aggregated?.latestSpeedReason !== nAct?.aggregated?.latestSpeedReason) return false;
 if (pAct?.latestTokPerSec !== nAct?.latestTokPerSec) return false;
+if (pAct?.latestStreamTokPerSec !== nAct?.latestStreamTokPerSec) return false;
 if (pAct?.latestTtftSec !== nAct?.latestTtftSec) return false;
 if (pAct?.avgTokPerSec !== nAct?.avgTokPerSec) return false;
 if (pAct?.latestCacheHitPct !== nAct?.latestCacheHitPct) return false;
@@ -9733,7 +10998,8 @@ if (pAct?.speedSummary?.sampleCount !== nAct?.speedSummary?.sampleCount) return 
 if (
 pAct?.activeModelShort !== nAct?.activeModelShort ||
 pAct?.activeModelLabel !== nAct?.activeModelLabel ||
-pAct?.activeModelUpstream !== nAct?.activeModelUpstream
+pAct?.activeModelUpstream !== nAct?.activeModelUpstream ||
+Boolean(pAct?.activeRouteMismatch) !== Boolean(nAct?.activeRouteMismatch)
 ) {
 return false;
 }
@@ -9770,6 +11036,7 @@ pa?.sessionCostUsd !== na?.sessionCostUsd ||
 pa?.sessionUnpricedCalls !== na?.sessionUnpricedCalls ||
 pa?.activeModelShort !== na?.activeModelShort ||
 pa?.activeModelUpstream !== na?.activeModelUpstream ||
+Boolean(pa?.activeRouteMismatch) !== Boolean(na?.activeRouteMismatch) ||
 pa?.context?.totalTokens !== na?.context?.totalTokens ||
 pa?.context?.compactionLimitTokens !== na?.context?.compactionLimitTokens ||
 pa?.context?.limitTokens !== na?.context?.limitTokens ||
@@ -9783,7 +11050,8 @@ pa?.context?.systemToolsTokens !== na?.context?.systemToolsTokens ||
 pa?.context?.mcpToolsTokens !== na?.context?.mcpToolsTokens ||
 pa?.context?.skillsTokens !== na?.context?.skillsTokens ||
 pa?.context?.systemPromptTokens !== na?.context?.systemPromptTokens ||
-pa?.context?.userRulesTokens !== na?.context?.userRulesTokens
+pa?.context?.userRulesTokens !== na?.context?.userRulesTokens ||
+!sameChannelDetails(pa?.context?.channelDetails, na?.context?.channelDetails)
 ) {
 return false;
 }
@@ -9806,9 +11074,12 @@ bs?.modelShort !== as?.modelShort ||
 bs?.modelLabel !== as?.modelLabel ||
 bs?.modelUpstream !== as?.modelUpstream ||
 bs?.responseModel !== as?.responseModel ||
+Boolean(bs?.routeMismatch) !== Boolean(as?.routeMismatch) ||
+bs?.routedModel !== as?.routedModel ||
 bs?.modelSource !== as?.modelSource ||
 bs?.costUsd !== as?.costUsd ||
 bs?.tokPerSec !== as?.tokPerSec ||
+bs?.streamTokPerSec !== as?.streamTokPerSec ||
 bs?.ttftSec !== as?.ttftSec ||
 bs?.outputTokens !== as?.outputTokens ||
 bs?.thinkingTokens !== as?.thinkingTokens ||
@@ -9819,6 +11090,7 @@ bs?.contextTokens !== as?.contextTokens ||
 bs?.cacheHitPct !== as?.cacheHitPct ||
 bs?.selectedSpeedReason !== as?.selectedSpeedReason ||
 bs?.anomalySig !== as?.anomalySig ||
+bs?.safetyReviewSig !== as?.safetyReviewSig ||
 bs?.turnIndex !== as?.turnIndex ||
 bs?.rootTurnIndex !== as?.rootTurnIndex ||
 bs?.isTurnStart !== as?.isTurnStart ||
@@ -9848,6 +11120,7 @@ if (pCtx?.mcpToolsTokens !== nCtx?.mcpToolsTokens) return false;
 if (pCtx?.skillsTokens !== nCtx?.skillsTokens) return false;
 if (pCtx?.systemPromptTokens !== nCtx?.systemPromptTokens) return false;
 if (pCtx?.userRulesTokens !== nCtx?.userRulesTokens) return false;
+if (!sameChannelDetails(pCtx?.channelDetails, nCtx?.channelDetails)) return false;
 if ((pAct?.recentSteps?.length || 0) !== (nAct?.recentSteps?.length || 0)) return false;
 for (let i = 0; pAct?.recentSteps !== nAct?.recentSteps && i < (pAct?.recentSteps?.length || 0); i++) {
 const before = pAct.recentSteps[i], after = nAct.recentSteps[i];
@@ -9864,9 +11137,12 @@ before.modelShort !== after.modelShort ||
 before.modelLabel !== after.modelLabel ||
 before.modelUpstream !== after.modelUpstream ||
 before.responseModel !== after.responseModel ||
+Boolean(before.routeMismatch) !== Boolean(after.routeMismatch) ||
+before.routedModel !== after.routedModel ||
 before.modelSource !== after.modelSource ||
 before.costUsd !== after.costUsd ||
 before.tokPerSec !== after.tokPerSec ||
+before.streamTokPerSec !== after.streamTokPerSec ||
 before.ttftSec !== after.ttftSec ||
 before.outputTokens !== after.outputTokens ||
 before.thinkingTokens !== after.thinkingTokens ||
@@ -9877,6 +11153,7 @@ before.contextTokens !== after.contextTokens ||
 before.cacheHitPct !== after.cacheHitPct ||
 before.selectedSpeedReason !== after.selectedSpeedReason ||
 before.anomalySig !== after.anomalySig ||
+before.safetyReviewSig !== after.safetyReviewSig ||
 before.turnIndex !== after.turnIndex ||
 before.rootTurnIndex !== after.rootTurnIndex ||
 before.isTurnStart !== after.isTurnStart ||
@@ -9931,6 +11208,10 @@ a[k]?.calls !== b[k]?.calls ||
 (a[k]?.avgTokPerSec ?? null) !== (b[k]?.avgTokPerSec ?? null) ||
 (a[k]?.avgTtftSec ?? null) !== (b[k]?.avgTtftSec ?? null) ||
 (a[k]?.cacheHitPct ?? null) !== (b[k]?.cacheHitPct ?? null) ||
+Boolean(a[k]?.isSafetyMonitor) !== Boolean(b[k]?.isSafetyMonitor) ||
+Number(a[k]?.safetyBlockedMs || 0) !== Number(b[k]?.safetyBlockedMs || 0) ||
+Number(a[k]?.estInputTokensUpper || 0) !== Number(b[k]?.estInputTokensUpper || 0) ||
+Number(a[k]?.estOutputTokensUpper || 0) !== Number(b[k]?.estOutputTokensUpper || 0) ||
 Number(a[k]?.anomalyCount || 0) !== Number(b[k]?.anomalyCount || 0) ||
 Number(a[k]?.anomalySteps || 0) !== Number(b[k]?.anomalySteps || 0)
 ) {
@@ -10055,6 +11336,12 @@ if (prev.quotas?.weekly?.costUsd !== next.quotas?.weekly?.costUsd) return false;
 if (prev.quotas?.weekly?.calls !== next.quotas?.weekly?.calls) return false;
 if (prev.quotas?.weekly?.unpricedCalls !== next.quotas?.weekly?.unpricedCalls) return false;
 if (prev.quotas?.weekly?.resetTime !== next.quotas?.weekly?.resetTime) return false;
+if (
+JSON.stringify(prev.quotas?.weeklyCapacityEstimate || null) !==
+JSON.stringify(next.quotas?.weeklyCapacityEstimate || null)
+) {
+return false;
+}
 const pPools = prev.quotas?.pools || [];
 const nPools = next.quotas?.pools || [];
 if (pPools.length !== nPools.length) return false;
@@ -10066,11 +11353,13 @@ pPools[i]?.usedPct !== nPools[i]?.usedPct ||
 pPools[i]?.remainingPct !== nPools[i]?.remainingPct ||
 pPools[i]?.reservedPct !== nPools[i]?.reservedPct ||
 pPools[i]?.reservedLeaseCount !== nPools[i]?.reservedLeaseCount ||
+pPools[i]?.externalUsedPct !== nPools[i]?.externalUsedPct ||
 pPools[i]?.resetTime !== nPools[i]?.resetTime ||
 pPools[i]?.weeklyUsedPct !== nPools[i]?.weeklyUsedPct ||
 pPools[i]?.weeklyRemainingPct !== nPools[i]?.weeklyRemainingPct ||
 pPools[i]?.weeklyReservedPct !== nPools[i]?.weeklyReservedPct ||
 pPools[i]?.weeklyReservedLeaseCount !== nPools[i]?.weeklyReservedLeaseCount ||
+pPools[i]?.weeklyExternalUsedPct !== nPools[i]?.weeklyExternalUsedPct ||
 pPools[i]?.weeklyResetTime !== nPools[i]?.weeklyResetTime ||
 pPools[i]?.cycle5h?.tokens !== nPools[i]?.cycle5h?.tokens ||
 pPools[i]?.cycle5h?.costUsd !== nPools[i]?.cycle5h?.costUsd ||
@@ -10327,6 +11616,9 @@ trendSeries: latestSt.telemetry.consumption.trendSeries,
 sourcesBreakdown: latestSt.telemetry.consumption.sourcesBreakdown,
 topConversations: latestSt.telemetry.consumption.topConversations,
 topWorkspaces: latestSt.telemetry.consumption.topWorkspaces,
+...(latestSt.telemetry.consumption.safetyRange !== undefined
+? { safetyRange: latestSt.telemetry.consumption.safetyRange }
+: {}),
 },
 modelBreakdown: latestSt.telemetry.modelBreakdown,
 };
@@ -10797,10 +12089,22 @@ safePatch.showStepSpeedColor = Boolean(safePatch.showStepSpeedColor);
 if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepFilterToolbar')) {
 safePatch.showStepFilterToolbar = Boolean(safePatch.showStepFilterToolbar);
 }
+if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepSafetyReview')) {
+safePatch.showStepSafetyReview = Boolean(safePatch.showStepSafetyReview);
+}
 if (Object.prototype.hasOwnProperty.call(safePatch, 'experimentalQuotaReservation')) {
 safePatch.experimentalQuotaReservation = normalizeClientExperimentalQuotaReservation(
 safePatch.experimentalQuotaReservation
 );
+}
+if (Object.prototype.hasOwnProperty.call(safePatch, 'detectExternalQuotaUsage')) {
+safePatch.detectExternalQuotaUsage = Boolean(safePatch.detectExternalQuotaUsage);
+}
+if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaResetTimeFormat')) {
+safePatch.quotaResetTimeFormat = normalizeQuotaResetTimeFormat(safePatch.quotaResetTimeFormat);
+}
+if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaPaceMarker')) {
+safePatch.quotaPaceMarker = normalizeQuotaPaceMarker(safePatch.quotaPaceMarker);
 }
 if (Object.prototype.hasOwnProperty.call(safePatch, 'topbarCapsuleSlots')) {
 safePatch.topbarCapsuleSlots = normalizeClientTopbarSlots(safePatch.topbarCapsuleSlots);
@@ -10957,6 +12261,8 @@ Object.prototype.hasOwnProperty.call(safePatch, 'weeklyTokenBudget') ||
 Object.prototype.hasOwnProperty.call(safePatch, 'weeklyCostBudget')
 ) {
 clearConsumptionRangeCache();
+clearConversationViewCache();
+} else if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepSafetyReview')) {
 clearConversationViewCache();
 }
 if (needsTelemetryRecompute) {
@@ -12405,6 +13711,247 @@ if (entry.title !== undefined) patchAttr(it.btn, 'title', entry.title);
 });
 return { ActionMenu };
 })();
+const { createHoverPopover } = (() => {
+const RETRACT_FALLBACK_MS = 200;
+function createHoverPopover({
+getHostEl,
+className = '',
+onCleanup = null,
+onHide = null,
+} = {}) {
+const baseClass = className ? `ui-hover-popover ${className}` : 'ui-hover-popover';
+const el = h('div', {
+className: baseClass,
+role: 'tooltip',
+hidden: true,
+});
+el.hidden = true;
+let open = false;
+let interactiveMode = false;
+let closeTimer = null;
+let retractTimer = null;
+let openRaf = 0;
+let trackRaf = 0;
+let activeAnchorEl = null;
+let activeOpts = null;
+let disposed = false;
+const canAnimateTransitions = () =>
+typeof window !== 'undefined' &&
+typeof window.requestAnimationFrame === 'function' &&
+typeof window.getComputedStyle === 'function' &&
+typeof el.getBoundingClientRect === 'function';
+const cancelFrameTimers = () => {
+if (
+openRaf &&
+typeof window !== 'undefined' &&
+typeof window.cancelAnimationFrame === 'function'
+) {
+window.cancelAnimationFrame(openRaf);
+}
+openRaf = 0;
+if (
+trackRaf &&
+typeof window !== 'undefined' &&
+typeof window.cancelAnimationFrame === 'function'
+) {
+window.cancelAnimationFrame(trackRaf);
+}
+trackRaf = 0;
+};
+const cancelClose = () => {
+if (closeTimer) {
+clearTimeout(closeTimer);
+closeTimer = null;
+}
+};
+const cancelRetract = () => {
+if (retractTimer) {
+clearTimeout(retractTimer);
+retractTimer = null;
+}
+};
+const finalizeHidden = () => {
+cancelRetract();
+if (open) return;
+el.hidden = true;
+patchAttr(el, 'hidden', true);
+patchClasses(el, { 'is-above': false });
+};
+function hide({ immediate = false } = {}) {
+cancelClose();
+cancelFrameTimers();
+const wasHidden = el.hasAttribute?.('hidden');
+if (!open && wasHidden) return;
+const shouldNotify = open;
+open = false;
+interactiveMode = false;
+activeAnchorEl = null;
+activeOpts = null;
+patchClasses(el, {
+'is-open': false,
+'is-interactive': false,
+'is-tracking': false,
+});
+if (shouldNotify) {
+onHide?.();
+}
+if (immediate || !canAnimateTransitions() || wasHidden) {
+finalizeHidden();
+return;
+}
+cancelRetract();
+retractTimer = setTimeout(finalizeHidden, RETRACT_FALLBACK_MS);
+}
+function scheduleHide(delayMs = 120) {
+if (disposed) return;
+cancelClose();
+if (!interactiveMode || delayMs <= 0) {
+hide();
+return;
+}
+closeTimer = setTimeout(() => {
+closeTimer = null;
+hide();
+}, delayMs);
+}
+function reposition(pointerX = null) {
+if (disposed || !open || !activeAnchorEl) return;
+const hostEl = typeof getHostEl === 'function' ? getHostEl() : null;
+if (!hostEl) return;
+const opts = activeOpts || {};
+positionFloatingPopup(hostEl, activeAnchorEl, el, {
+margin: opts.margin ?? 6,
+gap: opts.gap ?? 6,
+maxHeight: opts.maxHeight ?? 0,
+minFlipSpace: opts.minFlipSpace ?? 90,
+align: opts.align ?? 'center',
+pointerX: pointerX !== null ? pointerX : opts.pointerX ?? null,
+preferAbove: opts.preferAbove !== false,
+});
+}
+function show({
+anchorEl,
+contentNodes = [],
+interactive = false,
+pointerX = null,
+preferAbove = true,
+align = 'center',
+gap = 6,
+margin = 6,
+maxHeight = 0,
+minFlipSpace = 90,
+extraClasses = null,
+} = {}) {
+if (disposed || !anchorEl) {
+hide();
+return;
+}
+cancelClose();
+cancelRetract();
+cancelFrameTimers();
+const wasAlreadyOpen = open && !el.hasAttribute?.('hidden');
+while (el.firstChild) {
+el.removeChild(el.firstChild);
+}
+for (const node of contentNodes) {
+if (node) el.appendChild(node);
+}
+interactiveMode = Boolean(interactive);
+activeAnchorEl = anchorEl;
+activeOpts = {
+pointerX,
+preferAbove,
+align,
+gap,
+margin,
+maxHeight,
+minFlipSpace,
+};
+const extraPatch = extraClasses && typeof extraClasses === 'object' ? extraClasses : {};
+open = true;
+el.hidden = false;
+patchAttr(el, 'hidden', false);
+if (wasAlreadyOpen) {
+patchClasses(el, {
+...extraPatch,
+'is-open': true,
+'is-interactive': interactiveMode,
+});
+reposition(pointerX);
+return;
+}
+if (!canAnimateTransitions()) {
+patchClasses(el, {
+...extraPatch,
+'is-open': true,
+'is-interactive': interactiveMode,
+'is-tracking': false,
+});
+reposition(pointerX);
+return;
+}
+patchClasses(el, {
+...extraPatch,
+'is-open': false,
+'is-interactive': interactiveMode,
+'is-tracking': false,
+});
+reposition(pointerX);
+void el.offsetWidth;
+openRaf = window.requestAnimationFrame(() => {
+openRaf = 0;
+if (disposed || !open) return;
+patchClasses(el, { 'is-open': true, 'is-interactive': interactiveMode });
+trackRaf = window.requestAnimationFrame(() => {
+trackRaf = 0;
+if (disposed || !open) return;
+patchClasses(el, { 'is-tracking': true });
+});
+});
+}
+const onPopoverEnter = () => {
+if (interactiveMode) cancelClose();
+};
+const onPopoverLeave = () => {
+if (interactiveMode) scheduleHide(110);
+};
+const onTransitionEnd = (ev) => {
+if (ev?.target !== el || open) return;
+if (ev.propertyName === 'opacity' || ev.propertyName === 'transform') {
+finalizeHidden();
+}
+};
+el.addEventListener?.('mouseenter', onPopoverEnter);
+el.addEventListener?.('mouseleave', onPopoverLeave);
+el.addEventListener?.('transitionend', onTransitionEnd);
+function destroy() {
+if (disposed) return;
+disposed = true;
+cancelClose();
+cancelRetract();
+cancelFrameTimers();
+el.removeEventListener?.('mouseenter', onPopoverEnter);
+el.removeEventListener?.('mouseleave', onPopoverLeave);
+el.removeEventListener?.('transitionend', onTransitionEnd);
+hide({ immediate: true });
+}
+if (typeof onCleanup === 'function') {
+onCleanup(destroy);
+}
+return {
+el,
+show,
+reposition,
+scheduleHide,
+cancelClose,
+hide,
+isOpen: () => open,
+getAnchorEl: () => activeAnchorEl,
+destroy,
+};
+}
+return { createHoverPopover };
+})();
 const { CustomNumberInput } = (() => {
 const CustomNumberInput = defineComponent({
 name: 'CustomNumberInput',
@@ -13305,9 +14852,31 @@ getVal: (c) => Number(c.userInputTokens ?? c.messagesTokens ?? 0),
 const ContextSegmentMeter = defineComponent({
 name: 'ContextSegmentMeter',
 setup({ getProps }) {
-const slotEls = SEGMENT_DEFS.map((def) =>
-h('div', { className: `progress-seg ${def.cls}` })
-);
+const slotMeta = new Array(SEGMENT_DEFS.length).fill(null);
+const slotEls = SEGMENT_DEFS.map((def, idx) => {
+const el = h('div', { className: `progress-seg ${def.cls}` });
+el.addEventListener?.('mouseenter', (ev) => {
+const meta = slotMeta[idx];
+const cb = getProps()?.onSegmentEnter;
+if (meta?.isActive && typeof cb === 'function') {
+cb(meta, el, ev);
+}
+});
+el.addEventListener?.('mousemove', (ev) => {
+const meta = slotMeta[idx];
+const cb = getProps()?.onSegmentMove;
+if (meta?.isActive && typeof cb === 'function') {
+cb(meta, el, ev);
+}
+});
+el.addEventListener?.('mouseleave', () => {
+const cb = getProps()?.onSegmentLeave;
+if (typeof cb === 'function') {
+cb(el);
+}
+});
+return el;
+});
 const trackEl = h(
 'div',
 {
@@ -13346,14 +14915,17 @@ const hasSep = isActive && seenActive;
 if (isActive) seenActive = true;
 const cls = `progress-seg ${item.def.cls}${isActive ? ' is-active' : ''}${hasSep ? ' has-sep' : ''}`;
 patchAttr(slotEl, 'class', cls);
+patchAttr(slotEl, 'data-seg-key', item.def.key);
+patchAttr(slotEl, 'title', null);
 patchStyleVar(slotEl, '--seg-w', isActive ? `${item.pct.toFixed(2)}%` : '0%');
-patchAttr(
-slotEl,
-'title',
-isActive
-? `${t(item.def.labelKey)} · ${formatTokens(item.val)} (${formatPctNumber(item.pct, { withSymbol: true })})`
-: null
-);
+slotMeta[i] = {
+key: item.def.key,
+labelKey: item.def.labelKey,
+cls: item.def.cls,
+val: item.val,
+pct: item.pct,
+isActive,
+};
 }
 patchAttr(trackEl, 'aria-valuenow', Math.round(ctx.compactionUsedPct ?? ctx.usedPct ?? 0));
 }
@@ -18227,16 +19799,25 @@ return { MODEL_COLOR_VARS, getStepModelGroupKey, toChronologicalSteps, computeLi
 })();
 const { CAPSULE_METRIC_KEYS, getCapsuleMetricOptions, getOverviewMetricOptions, resolveQuotaCapsuleSummary, resolveSpecificQuotaSlotSummary, resolveCapsuleMetricPresentation, resolveOverviewMetricCell } = (() => {
 const CAPSULE_METRIC_KEYS = TOPBAR_SLOT_KEYS;
-function getCapsuleMetricOptions({ quotas = null, selectedSlots = [] } = {}) {
-const showArgonWeekly =
-hasArgonWeeklyQuotaPool(quotas) ||
-(Array.isArray(selectedSlots) && selectedSlots.includes('argon_weekly'));
-return CAPSULE_METRIC_KEYS.filter((key) => key !== 'argon_weekly' || showArgonWeekly).map(
-(key) => ({
+function getCapsuleMetricOptions({
+quotas = null,
+selectedSlots = [],
+settings = null,
+includeCacheTtl = false,
+} = {}) {
+const selectedSet = new Set(Array.isArray(selectedSlots) ? selectedSlots : []);
+const showArgonWeekly = hasArgonWeeklyQuotaPool(quotas) || selectedSet.has('argon_weekly');
+const showCacheTtl =
+(includeCacheTtl && settings?.promptCacheAlertEnabled === true) ||
+selectedSet.has('cache_ttl');
+return CAPSULE_METRIC_KEYS.filter((key) => {
+if (key === 'argon_weekly') return showArgonWeekly;
+if (key === 'cache_ttl') return showCacheTtl;
+return true;
+}).map((key) => ({
 value: key,
 label: t(`capMetric.${key}`),
-})
-);
+}));
 }
 function getOverviewMetricOptions() {
 return OVERVIEW_METRIC_KEYS.map((key) => ({
@@ -18425,6 +20006,25 @@ warn: toneClass === 'tone-warn',
 danger: toneClass === 'tone-danger',
 };
 }
+if (metricKey === 'stream_tps') {
+const streamVal = slotCtx.hasTelemetry ? slotCtx.streamTps : null;
+const valid = Number.isFinite(streamVal) && streamVal > 0;
+const toneClass = valid ? getSpeedToneClass(streamVal) : '';
+return {
+hidden: false,
+metric: 'stream_tps',
+segClass: 'wm-cap-slot wm-seg-speed',
+textClass: 'wm-slot-text wm-speed-text',
+showRing: false,
+dashOffset: ringCircumference,
+prefix: t('fmt.capsuleStreamPrefix'),
+text: valid ? `${streamVal >= 100 ? Math.round(streamVal) : streamVal.toFixed(1)} t/s` : '-- t/s',
+toneClass,
+running: false,
+warn: toneClass === 'tone-warn',
+danger: toneClass === 'tone-danger',
+};
+}
 if (metricKey === 'avg_tps') {
 const avgVal = slotCtx.hasTelemetry ? slotCtx.avgTps : null;
 const valid = Number.isFinite(avgVal) && avgVal > 0;
@@ -18503,6 +20103,52 @@ toneClass,
 running: false,
 warn: toneClass === 'tone-warn',
 danger: toneClass === 'tone-danger',
+};
+}
+if (metricKey === 'cache_ttl') {
+const ev = slotCtx.hasTelemetry
+? evaluatePromptCacheStatus(slotCtx.promptCache, slotCtx.settings || null)
+: null;
+let text = '--';
+let prefix = t('fmt.capsuleCacheTtlPrefix');
+let toneClass = '';
+let running = false;
+let warn = false;
+let danger = false;
+if (ev && ev.enabled) {
+if (ev.state === 'warm') {
+text = formatPromptCacheCountdown(ev.remainingSec);
+toneClass = 'tone-good';
+} else if (ev.state === 'expiring') {
+text = formatPromptCacheCountdown(ev.remainingSec);
+prefix = t('fmt.capsuleCacheExpiringPrefix');
+toneClass = 'tone-warn';
+warn = true;
+} else if (ev.state === 'expired') {
+text = t('capsule.cacheExpired');
+prefix = '';
+toneClass = 'tone-danger';
+danger = true;
+} else if (ev.state === 'running') {
+text = t('capsule.cacheRunning');
+prefix = '';
+toneClass = 'tone-info';
+running = true;
+}
+}
+return {
+hidden: false,
+metric: 'cache_ttl',
+segClass: 'wm-cap-slot wm-seg-cache-ttl',
+textClass: 'wm-slot-text wm-cache-ttl-text',
+showRing: false,
+dashOffset: ringCircumference,
+prefix,
+text,
+toneClass,
+running,
+warn,
+danger,
 };
 }
 if (metricKey === 'session_tokens') {
@@ -18609,6 +20255,46 @@ subText: reason
 : `${modelAndAgent} · ${reason}`
 : modelAndAgent,
 subClass: 'cell-sub',
+};
+}
+if (metricKey === 'stream_tps') {
+const activeModelDisplay = resolveModelDisplayInfo(active, settings, {
+fallback: t('fmt.unknownModel'),
+}).text;
+const badgeStr = resolveActiveBadgeText(active);
+const modelAndAgent =
+hasSubagents && badgeStr ? `[${badgeStr}] ${activeModelDisplay}` : activeModelDisplay;
+const streamVal = active.latestStreamTokPerSec;
+const hasSpeed = Number.isFinite(streamVal) && Number(streamVal) > 0;
+const speedTone = hasAnySteps && hasSpeed ? getSpeedToneClass(streamVal) : '';
+const streamSec = active.latestStreamSec;
+const outTok = active.latestOutputTokens;
+const thinkTok = active.latestThinkingTokens;
+const reason = hasSpeed ? '' : speedReasonText(active.latestStreamSpeedReason);
+const tooltip = formatStreamSpeedHoverTip({
+outputTokens: outTok,
+thinkingTokens: thinkTok,
+streamSec,
+bufferedHint: Boolean(active.latestStreamBufferedHint),
+reason: hasSpeed ? null : active.latestStreamSpeedReason,
+});
+const subText =
+hasSpeed && Number.isFinite(Number(outTok)) && Number(streamSec) > 0
+? `${formatTokens(outTok)} / ${formatTimingDetailSec(streamSec)}`
+: reason
+? `${reason} · ${modelAndAgent}`
+: modelAndAgent;
+return {
+key: 'stream_tps',
+label: t('ovMetric.stream_tps'),
+icon: 'dot',
+iconSize: 10,
+isPulsing: Boolean(active.isRunning),
+valueText: formatMetric(streamVal, ' tok/s'),
+valueClass: speedTone ? `cell-value ${speedTone}` : 'cell-value',
+subText,
+subClass: 'cell-sub',
+tooltip,
 };
 }
 if (metricKey === 'ttft') {
@@ -18799,7 +20485,7 @@ subEl,
 ]);
 return {
 el,
-refs: { labelSpan, iconSvg, valueEl, subEl },
+refs: { el, labelSpan, iconSvg, valueEl, subEl },
 };
 }
 function update({ data } = {}) {
@@ -18830,7 +20516,7 @@ hasSubagents,
 patchKeyedList(matrixEl, cells, {
 keyFn: (cell) => cell.key,
 sigFn: (cell) =>
-`${locale}:${cell.key}:${cell.label}:${cell.icon}:${cell.isPulsing}:${cell.valueClass}:${cell.valueText}:${cell.subClass}:${cell.subText}`,
+`${locale}:${cell.key}:${cell.label}:${cell.icon}:${cell.isPulsing}:${cell.valueClass}:${cell.valueText}:${cell.subClass}:${cell.subText}:${cell.tooltip || ''}`,
 createRow: createMetricCellNode,
 updateRow: (refs, cell) => {
 patchText(refs.labelSpan, cell.label);
@@ -18842,6 +20528,7 @@ patchAttr(refs.valueEl, 'class', cell.valueClass);
 patchText(refs.valueEl, cell.valueText);
 patchAttr(refs.subEl, 'class', cell.subClass);
 patchText(refs.subEl, cell.subText);
+patchAttr(refs.el, 'title', cell.tooltip || null);
 },
 });
 }
@@ -18999,6 +20686,114 @@ segClass: 'seg-user-rules',
 getValue: (c) => Number(c.userRulesTokens || 0),
 },
 ];
+function formatCtxDetailScopeTag(item) {
+if (!item) return '';
+if (Number(item.toolCount) > 0) {
+return t('ctx.detail.toolCount', { count: Number(item.toolCount) });
+}
+const scope = String(item.scope || '').trim();
+if (scope === 'builtin') return t('ctx.detail.scopeBuiltin');
+if (scope === 'global') return t('ctx.detail.scopeGlobal');
+if (scope === 'workspace') return t('ctx.detail.scopeWorkspace');
+if (scope === 'plugin') {
+return item.pluginName
+? `${t('ctx.detail.scopePlugin')}:${item.pluginName}`
+: t('ctx.detail.scopePlugin');
+}
+return '';
+}
+function buildCtxDetailSig(chKey, val, pct, details, locale) {
+const list = Array.isArray(details) ? details : [];
+const head = list[0] ? `${list[0].name}:${list[0].tokens}` : '';
+const tail = list.length > 1 ? `${list[list.length - 1].name}:${list[list.length - 1].tokens}` : '';
+return `${locale}|${chKey}|${val}|${pct.toFixed(2)}|${list.length}|${head}|${tail}`;
+}
+function buildCtxSegmentHoverContent({ ch, val, pct, details }) {
+const pctStr = formatPctNumber(pct, { withSymbol: true });
+const nodes = [
+h('div', { className: 'ctx-tip-head' }, [
+h('span', { className: 'ctx-tip-title-wrap' }, [
+h('span', { className: `swatch ${ch.segClass}`, 'aria-hidden': 'true' }),
+h('span', { className: 'ctx-tip-title', text: ch.label }),
+]),
+h('span', {
+className: 'ctx-tip-metric text-mono',
+text: `${formatTokens(val)} · ${pctStr}`,
+}),
+]),
+];
+if (Array.isArray(details) && details.length > 0) {
+const previewNames = details
+.slice(0, 3)
+.map((item) => item.name)
+.join(' · ');
+const moreSuffix = details.length > 3 ? ` …` : '';
+nodes.push(
+h('div', {
+className: 'ctx-tip-summary',
+text: `${t('ctx.detail.itemCount', { count: details.length })} · ${previewNames}${moreSuffix}`,
+})
+);
+}
+return nodes;
+}
+function buildCtxLegendHoverContent({ ch, val, pct, details }) {
+const pctStr = formatPctNumber(pct, { withSymbol: true });
+const hasDetails = Array.isArray(details) && details.length > 0;
+const titleNodes = [
+h('span', { className: `swatch ${ch.segClass}`, 'aria-hidden': 'true' }),
+h('span', { className: 'ctx-tip-title', text: ch.label }),
+];
+if (hasDetails) {
+titleNodes.push(
+h('span', {
+className: 'ctx-tip-count text-mono',
+text: String(details.length),
+})
+);
+}
+const nodes = [
+h('div', { className: 'ctx-tip-head' }, [
+h('span', { className: 'ctx-tip-title-wrap' }, titleNodes),
+h('span', {
+className: 'ctx-tip-metric text-mono',
+text: `${formatTokens(val)} · ${pctStr}`,
+}),
+]),
+];
+if (!hasDetails) {
+return nodes;
+}
+const listRows = details.map((item) => {
+const tagText = formatCtxDetailScopeTag(item);
+const leftNodes = [
+h('span', { className: 'ctx-detail-name text-mono', text: item.name }),
+];
+if (tagText) {
+leftNodes.push(h('span', { className: 'ctx-detail-tag', text: tagText }));
+}
+const tokNum = Math.max(0, Math.round(Number(item.tokens || 0)));
+const tokStr =
+tokNum > 0 ? `${item.exact ? '' : '~'}${formatTokens(tokNum)}` : '—';
+const rowChildren = [
+h('div', { className: 'ctx-detail-row-main' }, [
+h('span', { className: 'ctx-detail-left' }, leftNodes),
+h('span', { className: 'ctx-detail-tok text-mono', text: tokStr }),
+]),
+];
+if (Array.isArray(item.subItems) && item.subItems.length > 0) {
+const moreCount = Math.max(0, Number(item.toolCount || item.subItems.length) - item.subItems.length);
+const subText =
+moreCount > 0
+? `${item.subItems.join(', ')} +${moreCount}`
+: item.subItems.join(', ');
+rowChildren.push(h('div', { className: 'ctx-detail-sub text-mono', text: subText }));
+}
+return h('div', { className: 'ctx-detail-row' }, rowChildren);
+});
+nodes.push(h('div', { className: 'ctx-detail-list' }, listRows));
+return nodes;
+}
 const ContextWindowWidget = defineComponent({
 name: 'ContextWindowWidget',
 setup({ props, onCleanup }) {
@@ -19019,8 +20814,176 @@ className: 'agent-badge badge-main',
 hidden: true,
 text: t('fmt.mainAgent'),
 });
+const ctxRouteMismatchEl = h('span', {
+className: 'ctx-route-mismatch-badge',
+hidden: true,
+text: '⚡',
+});
+const ctxCachePillTextEl = h('span', { className: 'ctx-cache-ttl-text', text: '' });
+const ctxCachePillEl = h(
+'span',
+{ className: 'ctx-cache-ttl-pill text-mono', hidden: true },
+[createSvgIcon('clock', { size: 10 }), ctxCachePillTextEl]
+);
 const ctxSummaryText = h('span', { className: 'text-mono', text: '0 / 256.0k (0%)' });
-const ctxSegmentBar = ContextSegmentMeter({ context: {} });
+const channelDefByKey = new Map(CTX_CHANNEL_DEFS.map((ch) => [ch.key, ch]));
+let latestCtxSnapshot = {};
+let latestLimitTokens = 256000;
+let activeLegendEntry = null;
+let activePopoverKind = null;
+let activePopoverKey = '';
+let activePopoverSig = '';
+let legendOpenTimer = null;
+let ctxPanel = null;
+const cancelLegendOpenIntent = () => {
+if (legendOpenTimer) {
+clearTimeout(legendOpenTimer);
+legendOpenTimer = null;
+}
+};
+const clearActiveLegendHighlight = () => {
+cancelLegendOpenIntent();
+if (activeLegendEntry) {
+patchClasses(activeLegendEntry.labelEl, { 'is-detail-hover': false });
+activeLegendEntry = null;
+}
+activePopoverKind = null;
+activePopoverKey = '';
+activePopoverSig = '';
+};
+const hoverPopover = interactiveInspector
+? createHoverPopover({
+getHostEl: () => ctxPanel,
+className: 'ctx-hover-popover',
+onCleanup,
+onHide: clearActiveLegendHighlight,
+})
+: null;
+const getChannelDetails = (chKey) => {
+const raw = latestCtxSnapshot?.channelDetails?.[chKey];
+return Array.isArray(raw) && raw.length > 0 ? raw : null;
+};
+const showSegmentHover = (segMeta, slotEl, ev = null) => {
+if (!hoverPopover || !segMeta?.isActive) return;
+const ch = channelDefByKey.get(segMeta.key);
+if (!ch) return;
+cancelLegendOpenIntent();
+if (activeLegendEntry) {
+patchClasses(activeLegendEntry.labelEl, { 'is-detail-hover': false });
+activeLegendEntry = null;
+}
+const details = getChannelDetails(ch.key);
+const pointerX = Number.isFinite(Number(ev?.clientX)) ? Number(ev.clientX) : null;
+const nextSig = `seg|${buildCtxDetailSig(ch.key, segMeta.val, segMeta.pct, details, getEffectiveLocale())}`;
+if (hoverPopover.isOpen() && hoverPopover.getAnchorEl() === slotEl && nextSig === activePopoverSig) {
+if (pointerX !== null) hoverPopover.reposition(pointerX);
+return;
+}
+activePopoverKind = 'segment';
+activePopoverKey = ch.key;
+activePopoverSig = nextSig;
+hoverPopover.show({
+anchorEl: slotEl,
+contentNodes: buildCtxSegmentHoverContent({
+ch,
+val: segMeta.val,
+pct: segMeta.pct,
+details,
+}),
+interactive: false,
+pointerX,
+preferAbove: true,
+align: 'center',
+gap: 6,
+extraClasses: { 'is-rich-detail': false },
+});
+};
+const showLegendHover = (entry) => {
+if (!hoverPopover || !entry) return;
+const val = entry.ch.getValue(latestCtxSnapshot);
+const details = val > 0 ? getChannelDetails(entry.ch.key) : null;
+const hasDetails = Boolean(details && details.length > 0);
+if (!hasDetails) {
+if (hoverPopover.getAnchorEl() === entry.labelEl) {
+hoverPopover.hide();
+}
+return;
+}
+const pct = latestLimitTokens > 0 ? Math.min(100, (val / latestLimitTokens) * 100) : 0;
+const nextSig = `legend|${buildCtxDetailSig(entry.ch.key, val, pct, details, getEffectiveLocale())}`;
+if (activeLegendEntry && activeLegendEntry !== entry) {
+patchClasses(activeLegendEntry.labelEl, { 'is-detail-hover': false });
+}
+activeLegendEntry = entry;
+patchClasses(entry.labelEl, { 'is-detail-hover': true });
+if (
+hoverPopover.isOpen() &&
+hoverPopover.getAnchorEl() === entry.labelEl &&
+nextSig === activePopoverSig
+) {
+hoverPopover.cancelClose();
+return;
+}
+activePopoverKind = 'legend';
+activePopoverKey = entry.ch.key;
+activePopoverSig = nextSig;
+hoverPopover.show({
+anchorEl: entry.labelEl,
+contentNodes: buildCtxLegendHoverContent({
+ch: entry.ch,
+val,
+pct,
+details,
+}),
+interactive: true,
+preferAbove: true,
+align: 'left',
+gap: 6,
+maxHeight: 240,
+extraClasses: { 'is-rich-detail': true },
+});
+};
+const scheduleLegendHover = (entry) => {
+if (!hoverPopover || !entry) return;
+const val = entry.ch.getValue(latestCtxSnapshot);
+const details = val > 0 ? getChannelDetails(entry.ch.key) : null;
+if (!details || details.length === 0) return;
+cancelLegendOpenIntent();
+const hasLiveLayout =
+typeof window !== 'undefined' &&
+typeof window.getComputedStyle === 'function' &&
+typeof entry.labelEl.getBoundingClientRect === 'function';
+if (hoverPopover.isOpen() || !hasLiveLayout) {
+showLegendHover(entry);
+return;
+}
+legendOpenTimer = setTimeout(() => {
+legendOpenTimer = null;
+showLegendHover(entry);
+}, 65);
+};
+const ctxSegmentBar = ContextSegmentMeter({
+context: {},
+...(hoverPopover
+? {
+onSegmentEnter: (segMeta, slotEl, ev) => showSegmentHover(segMeta, slotEl, ev),
+onSegmentMove: (segMeta, slotEl, ev) => {
+if (
+hoverPopover.isOpen() &&
+hoverPopover.getAnchorEl() === slotEl &&
+Number.isFinite(Number(ev?.clientX))
+) {
+hoverPopover.reposition(Number(ev.clientX));
+}
+},
+onSegmentLeave: (slotEl) => {
+if (hoverPopover.getAnchorEl() === slotEl) {
+hoverPopover.hide();
+}
+},
+}
+: {}),
+});
 const ctxPillGroup = h('div', { className: 'ctx-pill-group' });
 const ctxInspectorBar = h(
 'div',
@@ -19029,14 +20992,25 @@ const ctxInspectorBar = h(
 );
 const ctxChannels = CTX_CHANNEL_DEFS.map((ch, idx) => {
 const swatchEl = h('span', { className: `swatch ${ch.segClass}` });
-const labelEl = h('span', { text: ch.label });
+const labelEl = h('span', { className: 'legend-label', text: ch.label });
 const valEl = h('strong', { className: 'text-mono', text: '0' });
-const itemEl = h(
-'div',
-{ className: 'legend-item', ...(interactiveInspector ? { title: ch.title } : {}) },
-[h('span', { className: 'legend-left' }, [swatchEl, labelEl]), valEl]
-);
-return { ch, defaultOrder: idx, swatchEl, labelEl, valEl, itemEl };
+const itemEl = h('div', { className: 'legend-item', 'data-ch-key': ch.key }, [
+h('span', { className: 'legend-left' }, [swatchEl, labelEl]),
+valEl,
+]);
+const entry = { ch, defaultOrder: idx, swatchEl, labelEl, valEl, itemEl };
+if (hoverPopover) {
+labelEl.addEventListener?.('mouseenter', () => {
+scheduleLegendHover(entry);
+});
+labelEl.addEventListener?.('mouseleave', () => {
+cancelLegendOpenIntent();
+if (hoverPopover.getAnchorEl() === labelEl) {
+hoverPopover.scheduleHide(140);
+}
+});
+}
+return entry;
 });
 const ctxLegendGrid = h(
 'div',
@@ -19051,6 +21025,8 @@ h('span', { className: 'panel-title' }, [
 createSvgIcon('layers', { size: 13 }),
 titleTextEl,
 ctxAgentBadge,
+ctxRouteMismatchEl,
+ctxCachePillEl,
 ]),
 h('span', { className: 'panel-meta' }, [ctxSummaryText]),
 ]),
@@ -19059,13 +21035,72 @@ if (interactiveInspector) {
 children.push(ctxInspectorBar);
 }
 children.push(ctxSegmentBar.el, ctxLegendGrid);
-const ctxPanel = h('section', { className: 'panel' }, children);
+if (hoverPopover) {
+children.push(hoverPopover.el);
+}
+ctxPanel = h('section', { className: 'panel ctx-panel' }, children);
 let latestData = null;
 let ctxPillsExpanded = false;
 let isCollapsingCtxPills = false;
 let ctxCollapseTimer = null;
+let cacheTickTimer = null;
 let lastCascadeId = '';
 let cachedBarWidth = 0;
+function stopCacheTicker() {
+if (cacheTickTimer) {
+clearInterval(cacheTickTimer);
+cacheTickTimer = null;
+}
+}
+function syncPromptCachePill(data, { isMainScope } = {}) {
+const promptCache = data?.activeConversation?.promptCache || null;
+const ev = evaluatePromptCacheStatus(promptCache, data?.settings);
+const visible =
+Boolean(isMainScope) &&
+ev.enabled &&
+(ev.state === 'warm' || ev.state === 'expiring' || ev.state === 'expired');
+patchAttr(ctxCachePillEl, 'hidden', !visible);
+if (!visible) {
+stopCacheTicker();
+return false;
+}
+const remText = formatPromptCacheCountdown(ev.remainingSec);
+const pillLabel =
+ev.state === 'expired'
+? t('ctx.cacheExpired')
+: ev.state === 'expiring'
+? t('ctx.cacheExpiring', { time: remText })
+: t('ctx.cacheWarm', { time: remText });
+const ttlLabel = formatPromptCacheCountdown(ev.ttlSec);
+const elapsedLabel = formatPromptCacheCountdown(ev.elapsedSec);
+const tipText = t('ctx.cacheTooltip', {
+model: ev.modelLabel || ev.modelFamily || t('fmt.unknownModel'),
+ttl: ttlLabel,
+elapsed: elapsedLabel,
+});
+patchText(ctxCachePillTextEl, pillLabel);
+patchAttr(ctxCachePillEl, 'title', tipText);
+patchClasses(ctxCachePillEl, {
+'is-warm': ev.state === 'warm',
+'is-expiring': ev.state === 'expiring',
+'is-expired': ev.state === 'expired',
+});
+const shouldTick = !props.preview && (ev.state === 'warm' || ev.state === 'expiring');
+if (shouldTick && !cacheTickTimer) {
+cacheTickTimer = setInterval(() => {
+if (!latestData) {
+stopCacheTicker();
+return;
+}
+const curScope = resolveScopedConversation(latestData, 'all', getCtxAgentId());
+const curMain = !curScope.ctxAgent || Boolean(curScope.ctxAgent.isMain);
+syncPromptCachePill(latestData, { isMainScope: curMain });
+}, 1000);
+} else if (!shouldTick) {
+stopCacheTicker();
+}
+return true;
+}
 function clearCtxExpandAnim() {
 if (ctxCollapseTimer) {
 clearTimeout(ctxCollapseTimer);
@@ -19089,13 +21124,13 @@ latestData = data || null;
 const curLocale = getEffectiveLocale();
 patchText(titleTextEl, t('module.context'));
 if (!data) {
+stopCacheTicker();
+patchAttr(ctxCachePillEl, 'hidden', true);
+hoverPopover?.hide();
 if (curLocale !== lastLocale) {
 lastLocale = curLocale;
 for (const entry of ctxChannels) {
 patchText(entry.labelEl, entry.ch.label);
-if (interactiveInspector) {
-patchAttr(entry.itemEl, 'title', entry.ch.title);
-}
 }
 }
 return;
@@ -19136,6 +21171,29 @@ patchText(ctxAgentBadge, badgeFullText);
 if (interactiveInspector) {
 patchAttr(ctxAgentBadge, 'title', badgeFullText);
 }
+}
+const isMainScope = !ctxAgent || Boolean(ctxAgent.isMain);
+syncPromptCachePill(data, { isMainScope });
+const mismatchSource = ctxAgent || active;
+const hasRouteMismatch = Boolean(mismatchSource?.activeRouteMismatch);
+patchAttr(ctxRouteMismatchEl, 'hidden', !hasRouteMismatch);
+if (hasRouteMismatch) {
+const det = mismatchSource?.activeRouteMismatchDetail || {};
+patchAttr(
+ctxRouteMismatchEl,
+'title',
+t('step.routeMismatchTooltip', {
+selected:
+det.selectedModel ||
+mismatchSource?.activeBaseModelShort ||
+mismatchSource?.activeModelShort ||
+t('fmt.unknownModel'),
+routed:
+det.routedModel || mismatchSource?.activeModelUpstream || t('fmt.unknownModel'),
+})
+);
+} else {
+patchAttr(ctxRouteMismatchEl, 'title', null);
 }
 if (interactiveInspector) {
 patchAttr(ctxInspectorBar, 'hidden', !hasSubagents);
@@ -19358,6 +21416,8 @@ const limitTokens = Number(ctx.compactionLimitTokens || ctx.limitTokens || 25600
 const totalTokens = Number(ctx.totalTokens || 0);
 const usedPct =
 limitTokens > 0 ? Math.min(100, +((totalTokens / limitTokens) * 100).toFixed(1)) : 0;
+latestCtxSnapshot = ctx;
+latestLimitTokens = limitTokens;
 const ctxToneCls =
 usedPct >= 88 ? 'tone-danger' : usedPct >= 70 ? 'tone-warn' : '';
 patchAttr(ctxSummaryText, 'class', ctxToneCls ? `text-mono ${ctxToneCls}` : 'text-mono');
@@ -19371,10 +21431,14 @@ const localeChanged = curLocale !== lastLocale;
 lastLocale = curLocale;
 const scored = ctxChannels.map((entry) => {
 const val = entry.ch.getValue(ctx);
+const hasDetails =
+val > 0 &&
+Array.isArray(ctx.channelDetails?.[entry.ch.key]) &&
+ctx.channelDetails[entry.ch.key].length > 0;
 if (localeChanged) {
 patchText(entry.labelEl, entry.ch.label);
-patchAttr(entry.itemEl, 'title', entry.ch.title);
 }
+patchClasses(entry.labelEl, { 'has-detail': hasDetails });
 patchText(entry.valEl, formatTokens(val));
 return { entry, val };
 });
@@ -19384,6 +21448,21 @@ if (nextLegendOrderSig !== lastLegendOrderSig) {
 lastLegendOrderSig = nextLegendOrderSig;
 for (const { entry } of scored) {
 ctxLegendGrid.appendChild(entry.itemEl);
+}
+}
+if (hoverPopover?.isOpen() && activePopoverKind === 'legend' && activeLegendEntry) {
+showLegendHover(activeLegendEntry);
+} else if (hoverPopover?.isOpen() && activePopoverKind === 'segment' && activePopoverKey) {
+const ch = channelDefByKey.get(activePopoverKey);
+const anchor = hoverPopover.getAnchorEl();
+if (ch && anchor) {
+const val = ch.getValue(ctx);
+const pct = limitTokens > 0 ? Math.min(100, (val / limitTokens) * 100) : 0;
+if (val > 0) {
+showSegmentHover({ key: ch.key, val, pct, isActive: true }, anchor);
+} else {
+hoverPopover.hide();
+}
 }
 }
 } else {
@@ -19420,23 +21499,132 @@ update({ data: latestData });
 ro.observe(ctxPanel);
 }
 onCleanup(() => {
+stopCacheTicker();
+cancelLegendOpenIntent();
 clearCtxExpandAnim();
 if (ro) ro.disconnect();
 ctxSegmentBar.destroy();
 });
 return {
 el: ctxPanel,
-refs: { update, ctxSegmentBar },
+refs: {
+update,
+ctxSegmentBar,
+ctxCachePillEl,
+ctxRouteMismatchEl,
+...(hoverPopover ? { hoverPopoverEl: hoverPopover.el } : {}),
+},
 };
 },
 });
 return { CTX_CHANNEL_DEFS, ContextWindowWidget };
 })();
-const { buildQuotaPoolItems, createPoolQuotaRow, formatQuotaSummaryFooter, syncPoolQuotaRow, quotaPoolRowSig, formatAccountTierBadge, maskAccountLabel, QuotaPoolsWidget } = (() => {
+const { QUOTA_5H_WINDOW_MS, QUOTA_WEEKLY_WINDOW_MS, QUOTA_PACE_WINDOW_TOLERANCE_MS, QUOTA_PACE_OVERPACE_THRESHOLD_PCT, computeQuotaPaceInfo, buildQuotaPoolItems, createPoolQuotaRow, formatQuotaSummaryFooter, syncPoolQuotaRow, quotaPoolRowSig, formatAccountTierBadge, maskAccountLabel, QuotaPoolsWidget } = (() => {
+const QUOTA_5H_WINDOW_MS = 5 * 3600_000;
+const QUOTA_WEEKLY_WINDOW_MS = 7 * 86400_000;
+const QUOTA_PACE_WINDOW_TOLERANCE_MS = 5 * 60_000;
+const QUOTA_PACE_OVERPACE_THRESHOLD_PCT = 105;
+function computeQuotaPaceInfo({
+hasData,
+resetTime,
+windowMs,
+isRemaining,
+remVal,
+usedVal,
+nowMs = Date.now(),
+}) {
+if (!hasData || !resetTime || !(windowMs > 0)) return null;
+const resetMs = Date.parse(resetTime);
+if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
+const rawRemainingMs = resetMs - nowMs;
+if (rawRemainingMs > windowMs + QUOTA_PACE_WINDOW_TOLERANCE_MS) return null;
+const remainingMs = Math.max(0, Math.min(windowMs, rawRemainingMs));
+const elapsedMs = windowMs - remainingMs;
+const elapsedRatio = elapsedMs / windowMs;
+const safeUsed = Number.isFinite(Number(usedVal)) ? Math.max(0, Math.min(100, Number(usedVal))) : 0;
+const safeRem = Number.isFinite(Number(remVal))
+? Math.max(0, Math.min(100, Number(remVal)))
+: Math.max(0, 100 - safeUsed);
+if (safeUsed < 0.05 && elapsedRatio < 0.02) return null;
+const evenRemPct = (remainingMs / windowMs) * 100;
+const evenUsedPct = 100 - evenRemPct;
+const markerPct = +Math.max(0, Math.min(100, isRemaining ? evenRemPct : evenUsedPct)).toFixed(2);
+const actualAxisPct = isRemaining ? safeRem : safeUsed;
+const canForecast =
+safeUsed < 99.95 &&
+((elapsedRatio >= 0.05 && safeUsed >= 1) || (elapsedMs >= 60_000 && safeUsed >= 15));
+let projectedEndUsedPct = null;
+let isOverPace = false;
+let msToDeplete = null;
+let earlyByMs = null;
+let tipText = '';
+const elapsedStr = formatPctNumber(evenUsedPct);
+const remTimeStr = formatPctNumber(evenRemPct);
+const actualStr = formatPctNumber(actualAxisPct);
+if (canForecast && elapsedMs > 0) {
+projectedEndUsedPct = safeUsed / elapsedRatio;
+const burnRatePerMs = safeUsed / elapsedMs;
+if (
+projectedEndUsedPct > QUOTA_PACE_OVERPACE_THRESHOLD_PCT &&
+safeRem > 0 &&
+burnRatePerMs > 0
+) {
+const estDepleteMs = safeRem / burnRatePerMs;
+const estEarlyMs = remainingMs - estDepleteMs;
+if (estEarlyMs >= 60_000) {
+isOverPace = true;
+msToDeplete = estDepleteMs;
+earlyByMs = estEarlyMs;
+tipText = t(isRemaining ? 'quota.paceTipOverPaceRemaining' : 'quota.paceTipOverPaceUsed', {
+elapsed: elapsedStr,
+remTime: remTimeStr,
+actual: actualStr,
+depleteIn: formatCompactDurationMs(estDepleteMs),
+earlyBy: formatCompactDurationMs(estEarlyMs),
+});
+}
+}
+if (!tipText) {
+const projEndUsed = Math.min(100, projectedEndUsedPct);
+const projAxis = isRemaining ? Math.max(0, 100 - projEndUsed) : projEndUsed;
+tipText = t(isRemaining ? 'quota.paceTipSafeRemaining' : 'quota.paceTipSafeUsed', {
+elapsed: elapsedStr,
+remTime: remTimeStr,
+actual: actualStr,
+proj: formatPctNumber(projAxis),
+});
+}
+} else {
+tipText = t(isRemaining ? 'quota.paceTipEarlyRemaining' : 'quota.paceTipEarlyUsed', {
+elapsed: elapsedStr,
+remTime: remTimeStr,
+actual: actualStr,
+});
+}
+return {
+markerPct,
+evenUsedPct,
+evenRemPct,
+projectedEndUsedPct,
+isOverPace,
+msToDeplete,
+earlyByMs,
+showMarker: true,
+tipText,
+};
+}
 function buildQuotaPoolItems(
 quotas,
 minuteTick = 0,
-{ isPending = false, showReserved = false } = {}
+{
+isPending = false,
+showReserved = false,
+showExternal = false,
+quotaDisplayMode = 'remaining',
+quotaResetTimeFormat = 'relative',
+quotaPaceMarker = 'off',
+onToggleResetFormat = null,
+} = {}
 ) {
 const safeQuotas = quotas || {};
 const activePool = safeQuotas.activePool || {};
@@ -19448,6 +21636,9 @@ Array.isArray(safeQuotas.pools) && safeQuotas.pools.length > 0
 { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', family: 'Claude & GPT' },
 ];
 const weekly = safeQuotas.weekly || {};
+const effDisplayMode = quotaDisplayMode === 'used' ? 'used' : 'remaining';
+const effResetFormat = quotaResetTimeFormat === 'exact' ? 'exact' : 'relative';
+const effPaceMarker = normalizeQuotaPaceMarker(quotaPaceMarker);
 const poolItems = rawPools.map((p) => {
 const key = p.poolKey || p.family || p.poolLabel || 'Other';
 const poolLabel = p.poolLabel || p.family || key;
@@ -19465,6 +21656,11 @@ isActivePool,
 minuteTick,
 isPending,
 showReserved: Boolean(showReserved),
+showExternal: Boolean(showExternal),
+quotaDisplayMode: effDisplayMode,
+quotaResetTimeFormat: effResetFormat,
+quotaPaceMarker: effPaceMarker,
+onToggleResetFormat,
 };
 });
 if (
@@ -19476,56 +21672,88 @@ poolItems[0].isActivePool = true;
 }
 return poolItems;
 }
+function createQuotaWindowRow(titleText) {
+const titleEl = h('span', { className: 'quota-win-title', text: titleText });
+const usageEl = h('span', { className: 'quota-win-usage', hidden: true, text: '' });
+const pacePillEl = h('span', { className: 'quota-pace-pill', hidden: true, text: '' });
+const leftEl = h('span', { className: 'quota-win-left' }, [titleEl, usageEl, pacePillEl]);
+const metaEl = h('span', {
+className: 'panel-meta quota-win-meta text-mono',
+text: '--',
+onClick: (ev) => {
+const fn = metaEl.__onToggleResetFormat;
+if (typeof fn === 'function') {
+ev?.stopPropagation?.();
+fn();
+}
+},
+});
+const fillEl = h('div', { className: 'progress-fill' });
+const fillSafetyEl = h('div', { className: 'progress-fill-safety' });
+const fillExternalEl = h('div', { className: 'progress-fill-external' });
+const fillReservedEl = h('div', { className: 'progress-fill-reserved' });
+const paceEl = h('div', {
+className: 'progress-pace-marker',
+hidden: true,
+'aria-hidden': 'true',
+});
+const trackEl = h('div', { className: 'progress-track' }, [
+fillEl,
+fillSafetyEl,
+fillExternalEl,
+fillReservedEl,
+paceEl,
+]);
+const rowEl = h('div', { className: 'quota-window-row', style: 'display: flex; flex-direction: column; gap: 4px;' }, [
+h('div', { className: 'panel-header quota-win-head' }, [leftEl, metaEl]),
+trackEl,
+]);
+return {
+rowEl,
+leftEl,
+titleEl,
+usageEl,
+pacePillEl,
+metaEl,
+trackEl,
+fillEl,
+fillSafetyEl,
+fillExternalEl,
+fillReservedEl,
+paceEl,
+};
+}
 function createPoolQuotaRow() {
-const title5h = h('span', { className: 'quota-win-title', text: '5h' });
-const usage5h = h('span', { className: 'quota-win-usage', hidden: true, text: '' });
-const pace5h = h('span', { className: 'quota-pace-pill', hidden: true, text: '' });
-const left5h = h('span', { className: 'quota-win-left' }, [title5h, usage5h, pace5h]);
-const meta5h = h('span', { className: 'panel-meta quota-win-meta text-mono', text: '--' });
-const fill5h = h('div', { className: 'progress-fill' });
-const fillReserved5h = h('div', { className: 'progress-fill-reserved' });
-const track5h = h('div', { className: 'progress-track' }, [fill5h, fillReserved5h]);
-const row5h = h('div', { style: 'display: flex; flex-direction: column; gap: 4px;' }, [
-h('div', { className: 'panel-header quota-win-head' }, [left5h, meta5h]),
-track5h,
-]);
-const titleWk = h('span', { className: 'quota-win-title', text: t('quota.weeklyShort') });
-const usageWk = h('span', { className: 'quota-win-usage', hidden: true, text: '' });
-const paceWk = h('span', { className: 'quota-pace-pill', hidden: true, text: '' });
-const leftWk = h('span', { className: 'quota-win-left' }, [titleWk, usageWk, paceWk]);
-const metaWk = h('span', { className: 'panel-meta quota-win-meta text-mono', text: '--' });
-const fillWk = h('div', { className: 'progress-fill' });
-const fillReservedWk = h('div', { className: 'progress-fill-reserved' });
-const trackWk = h('div', { className: 'progress-track' }, [fillWk, fillReservedWk]);
-const rowWk = h('div', { style: 'display: flex; flex-direction: column; gap: 4px;' }, [
-h('div', { className: 'panel-header quota-win-head' }, [leftWk, metaWk]),
-trackWk,
-]);
-const el = h('div', { className: 'quota-pool-row' }, [
-row5h,
-rowWk,
-]);
+const win5h = createQuotaWindowRow('5h');
+const winWk = createQuotaWindowRow(t('quota.weeklyShort'));
+const el = h('div', { className: 'quota-pool-row' }, [win5h.rowEl, winWk.rowEl]);
 return {
 el,
 refs: {
-row5h,
-left5h,
-title5h,
-usage5h,
-pace5h,
-meta5h,
-track5h,
-fill5h,
-fillReserved5h,
-rowWk,
-leftWk,
-titleWk,
-usageWk,
-paceWk,
-metaWk,
-trackWk,
-fillWk,
-fillReservedWk,
+row5h: win5h.rowEl,
+left5h: win5h.leftEl,
+title5h: win5h.titleEl,
+usage5h: win5h.usageEl,
+pacePill5h: win5h.pacePillEl,
+meta5h: win5h.metaEl,
+track5h: win5h.trackEl,
+fill5h: win5h.fillEl,
+fillSafety5h: win5h.fillSafetyEl,
+fillExternal5h: win5h.fillExternalEl,
+fillReserved5h: win5h.fillReservedEl,
+pace5h: win5h.paceEl,
+rowWk: winWk.rowEl,
+leftWk: winWk.leftEl,
+titleWk: winWk.titleEl,
+usageWk: winWk.usageEl,
+pacePillWk: winWk.pacePillEl,
+metaWk: winWk.metaEl,
+trackWk: winWk.trackEl,
+fillWk: winWk.fillEl,
+fillSafetyWk: winWk.fillSafetyEl,
+fillExternalWk: winWk.fillExternalEl,
+fillReservedWk: winWk.fillReservedEl,
+paceWk: winWk.paceEl,
 },
 };
 }
@@ -19550,67 +21778,238 @@ function syncQuotaWindowMeter({
 hasData,
 usedVal,
 remainingVal,
+quotaDisplayMode = 'remaining',
+quotaResetTimeFormat = 'relative',
+paceInfo = null,
 resetTime,
 fallbackMetaText,
 showReserved,
 rawReservedPct,
 leaseCount,
+showExternal = false,
+rawExternalPct = 0,
+showSafetyReview = false,
+rawSafetyReviewPct = 0,
+onToggleResetFormat = null,
 metaEl,
 trackEl,
 fillEl,
+fillSafetyEl = null,
+fillExternalEl = null,
 fillReservedEl,
+paceEl = null,
 }) {
+const isRemaining = quotaDisplayMode !== 'used';
+const effResetFormat = quotaResetTimeFormat === 'exact' ? 'exact' : 'relative';
+const remVal = Number.isFinite(Number(remainingVal))
+? Math.max(0, Math.min(100, Number(remainingVal)))
+: Math.max(0, Math.min(100, 100 - usedVal));
 const numReserved = showReserved && hasData ? Number(rawReservedPct || 0) : 0;
 const rsvVal =
 Number.isFinite(numReserved) && numReserved >= 0.05 ? Math.min(usedVal, numReserved) : 0;
-const actualVal = Math.max(0, usedVal - rsvVal);
-const remVal = hasData ? Math.max(0, Math.min(100, Number(remainingVal))) : 0;
-const resetStr = hasData ? formatCountdown(resetTime) : '';
+const numSafety = showSafetyReview && hasData ? Number(rawSafetyReviewPct || 0) : 0;
+const safetyVal =
+Number.isFinite(numSafety) && numSafety >= 0.05
+? Math.min(Math.max(0, usedVal - rsvVal), numSafety)
+: 0;
+const numExternal = showExternal && hasData ? Number(rawExternalPct || 0) : 0;
+const extVal =
+Number.isFinite(numExternal) && numExternal >= 0.05
+? Math.min(Math.max(0, usedVal - rsvVal - safetyVal), numExternal)
+: 0;
+const selfUsedVal = Math.max(0, usedVal - rsvVal - safetyVal - extVal);
+const safetyStr = safetyVal > 0 ? formatPctNumber(safetyVal) : '';
+const safetySuffix =
+safetyVal > 0 ? t('quota.safetyReviewTipSuffix', { pct: safetyStr }) : '';
+const nowMs = Date.now();
+const resetStr = hasData ? formatCountdown(resetTime, nowMs, { format: effResetFormat }) : '';
+const altResetTip = hasData ? formatAlternateResetTime(resetTime, effResetFormat, nowMs) : '';
 const leftStr = formatPctNumber(remVal);
+const canToggleReset = Boolean(hasData && resetTime && typeof onToggleResetFormat === 'function');
+metaEl.__onToggleResetFormat = canToggleReset ? onToggleResetFormat : null;
+patchClasses(metaEl, { 'is-clickable': canToggleReset });
+patchClasses(trackEl, { 'is-remaining-mode': isRemaining });
 patchText(
 metaEl,
 hasData
-? t('quota.usedAndLeft', {
+? isRemaining
+? t('quota.remainingAndReset', {
 reset: resetStr,
-left: leftStr,
+remaining: leftStr,
+})
+: t('quota.usedAndReset', {
+reset: resetStr,
 used: formatPctNumber(usedVal),
 })
 : fallbackMetaText
 );
-if (hasData && rsvVal > 0) {
+let primaryFillPct = 0;
+if (hasData && (rsvVal > 0 || extVal > 0 || safetyVal > 0)) {
 const rsvStr = formatPctNumber(rsvVal);
-const actualStr = formatPctNumber(actualVal);
+const extStr = formatPctNumber(extVal);
+const selfStr = formatPctNumber(selfUsedVal);
 const leases = Math.max(1, Number(leaseCount) || 1);
-const tipText =
+let tipText = null;
+let includesSafety = false;
+if (extVal > 0 && rsvVal > 0) {
+tipText =
 leases >= 2
-? t('quota.reservedTipMulti', { rsv: rsvStr, leases, left: leftStr, actual: actualStr })
-: t('quota.reservedTip', { rsv: rsvStr, left: leftStr, actual: actualStr });
-patchAttr(metaEl, 'title', tipText);
-patchAttr(trackEl, 'title', tipText);
-const remWidth = +Math.min(100, remVal).toFixed(2);
-const rsvWidth = +Math.min(Math.max(0, 100 - remWidth), rsvVal).toFixed(2);
-patchStyleVar(fillEl, '--fill-w', `${remWidth}%`);
-patchStyleVar(fillReservedEl, '--reserved-w', `${rsvWidth}%`);
-patchClasses(fillReservedEl, { 'is-active': true, 'has-sep': remWidth > 0 });
+? t('quota.externalReservedTipMulti', {
+self: selfStr,
+ext: extStr,
+rsv: rsvStr,
+leases,
+})
+: t('quota.externalReservedTip', { self: selfStr, ext: extStr, rsv: rsvStr });
+} else if (extVal > 0) {
+tipText = t('quota.externalTip', { self: selfStr, ext: extStr });
+} else if (rsvVal > 0) {
+tipText =
+leases >= 2
+? t('quota.reservedTipMulti', { rsv: rsvStr, leases, left: leftStr, actual: selfStr })
+: t('quota.reservedTip', { rsv: rsvStr, left: leftStr, actual: selfStr });
 } else {
-patchAttr(metaEl, 'title', null);
-patchAttr(trackEl, 'title', null);
-patchStyleVar(fillEl, '--fill-w', `${hasData ? +Math.min(100, remVal).toFixed(2) : 0}%`);
+tipText = t('quota.safetyTip', { self: selfStr, safety: safetyStr });
+includesSafety = true;
+}
+const baseTrackTip = !includesSafety && safetySuffix ? `${tipText} · ${safetySuffix}` : tipText;
+const baseMetaTip = altResetTip ? `${baseTrackTip} · ${altResetTip}` : baseTrackTip;
+const trackTip = [baseTrackTip, paceInfo?.tipText].filter(Boolean).join('\n') || null;
+const metaTip = [baseMetaTip, paceInfo?.tipText].filter(Boolean).join('\n') || null;
+patchAttr(metaEl, 'title', metaTip);
+patchAttr(trackEl, 'title', trackTip);
+if (isRemaining) {
+const primaryWidth = +Math.min(100, remVal).toFixed(2);
+primaryFillPct = primaryWidth;
+const rsvWidth =
+rsvVal > 0 ? +Math.min(Math.max(0, 100 - primaryWidth), rsvVal).toFixed(2) : 0;
+const safetyWidth =
+safetyVal > 0
+? +Math.min(Math.max(0, 100 - primaryWidth - rsvWidth), safetyVal).toFixed(2)
+: 0;
+const extWidth =
+extVal > 0
+? +Math.min(Math.max(0, 100 - primaryWidth - rsvWidth - safetyWidth), extVal).toFixed(2)
+: 0;
+patchStyleVar(fillEl, '--fill-w', `${primaryWidth}%`);
+patchClasses(fillEl, { 'is-active': primaryWidth > 0 });
+patchStyleVar(fillReservedEl, '--reserved-w', `${rsvWidth}%`);
+patchClasses(fillReservedEl, {
+'is-active': rsvWidth > 0,
+'has-sep': rsvWidth > 0 && primaryWidth > 0,
+});
+if (fillSafetyEl) {
+patchStyleVar(fillSafetyEl, '--safety-w', `${safetyWidth}%`);
+patchClasses(fillSafetyEl, {
+'is-active': safetyWidth > 0,
+'has-sep':
+safetyWidth > 0 &&
+primaryWidth + rsvWidth > 0 &&
+primaryWidth + rsvWidth + safetyWidth + extWidth >= 99.95,
+});
+}
+if (fillExternalEl) {
+patchStyleVar(fillExternalEl, '--external-w', `${extWidth}%`);
+patchClasses(fillExternalEl, {
+'is-active': extWidth > 0,
+'has-sep':
+extWidth > 0 &&
+(safetyWidth > 0 ||
+(primaryWidth + rsvWidth > 0 && primaryWidth + rsvWidth + extWidth >= 99.95)),
+});
+}
+} else {
+const primaryWidth = +Math.min(100, selfUsedVal).toFixed(2);
+const safetyWidth =
+safetyVal > 0 ? +Math.min(Math.max(0, 100 - primaryWidth), safetyVal).toFixed(2) : 0;
+primaryFillPct = primaryWidth + safetyWidth;
+const extWidth =
+extVal > 0
+? +Math.min(Math.max(0, 100 - primaryWidth - safetyWidth), extVal).toFixed(2)
+: 0;
+const rsvWidth =
+rsvVal > 0
+? +Math.min(Math.max(0, 100 - primaryWidth - safetyWidth - extWidth), rsvVal).toFixed(2)
+: 0;
+patchStyleVar(fillEl, '--fill-w', `${primaryWidth}%`);
+patchClasses(fillEl, { 'is-active': primaryWidth > 0 });
+if (fillSafetyEl) {
+patchStyleVar(fillSafetyEl, '--safety-w', `${safetyWidth}%`);
+patchClasses(fillSafetyEl, {
+'is-active': safetyWidth > 0,
+'has-sep': safetyWidth > 0 && primaryWidth > 0,
+});
+}
+if (fillExternalEl) {
+patchStyleVar(fillExternalEl, '--external-w', `${extWidth}%`);
+patchClasses(fillExternalEl, {
+'is-active': extWidth > 0,
+'has-sep': extWidth > 0 && primaryWidth + safetyWidth > 0,
+});
+}
+patchStyleVar(fillReservedEl, '--reserved-w', `${rsvWidth}%`);
+patchClasses(fillReservedEl, {
+'is-active': rsvWidth > 0,
+'has-sep': rsvWidth > 0 && primaryWidth + safetyWidth + extWidth > 0,
+});
+}
+} else {
+const metaTip = [altResetTip, paceInfo?.tipText].filter(Boolean).join('\n') || null;
+const trackTip = paceInfo?.tipText || null;
+patchAttr(metaEl, 'title', metaTip);
+patchAttr(trackEl, 'title', trackTip);
+const barWidth = isRemaining
+? hasData
+? +Math.min(100, remVal).toFixed(2)
+: 0
+: +Math.min(100, usedVal).toFixed(2);
+primaryFillPct = barWidth;
+patchStyleVar(fillEl, '--fill-w', `${barWidth}%`);
+patchClasses(fillEl, { 'is-active': barWidth > 0 });
+if (fillSafetyEl) {
+patchStyleVar(fillSafetyEl, '--safety-w', '0%');
+patchClasses(fillSafetyEl, { 'is-active': false, 'has-sep': false });
+}
+if (fillExternalEl) {
+patchStyleVar(fillExternalEl, '--external-w', '0%');
+patchClasses(fillExternalEl, { 'is-active': false, 'has-sep': false });
+}
 patchStyleVar(fillReservedEl, '--reserved-w', '0%');
 patchClasses(fillReservedEl, { 'is-active': false, 'has-sep': false });
 }
-patchClasses(fillEl, {
-'tone-warn': hasData && remVal <= 30 && remVal > 15,
-'tone-danger': hasData && remVal <= 15,
+if (paceEl) {
+if (paceInfo && paceInfo.showMarker !== false) {
+const isOnFill =
+primaryFillPct >= 99.5 ||
+(primaryFillPct > 0 && paceInfo.markerPct <= primaryFillPct - 0.5);
+paceEl.hidden = false;
+patchAttr(paceEl, 'hidden', false);
+patchStyleVar(paceEl, '--pace-x', `${paceInfo.markerPct}%`);
+patchClasses(paceEl, {
+'is-on-fill': isOnFill,
+'is-over-pace': Boolean(paceInfo.isOverPace),
+});
+} else {
+paceEl.hidden = true;
+patchAttr(paceEl, 'hidden', true);
+patchClasses(paceEl, {
+'is-on-fill': false,
+'is-over-pace': false,
 });
 }
-function syncQuotaPacePill(paceEl, forecast, isPending, hasData) {
-if (!paceEl) return;
+}
+patchClasses(fillEl, {
+'tone-warn': hasData && usedVal >= 70 && usedVal < 85,
+'tone-danger': hasData && usedVal >= 85,
+});
+}
+function syncQuotaPacePill(pacePillEl, forecast, isPending, hasData) {
+if (!pacePillEl) return;
 if (isPending || !hasData || !forecast || !forecast.status || forecast.status === 'idle') {
-paceEl.hidden = true;
-patchText(paceEl, '');
-patchAttr(paceEl, 'title', null);
-patchClasses(paceEl, {
+pacePillEl.hidden = true;
+patchText(pacePillEl, '');
+patchAttr(pacePillEl, 'title', null);
+patchClasses(pacePillEl, {
 'tone-ok': false,
 'tone-tight': false,
 'tone-exhaust': false,
@@ -19635,17 +22034,29 @@ tip = t('quota.pace.exhaustTip', { eta: etaStr });
 const endPct = Math.round((Number(forecast.endRemaining) || 0) * 100);
 tip = t('quota.pace.endTip', { pct: endPct });
 }
-paceEl.hidden = false;
-patchText(paceEl, t(labelKey));
-patchAttr(paceEl, 'title', tip);
-patchClasses(paceEl, {
+pacePillEl.hidden = false;
+patchText(pacePillEl, t(labelKey));
+patchAttr(pacePillEl, 'title', tip);
+patchClasses(pacePillEl, {
 'tone-ok': status === 'ok',
 'tone-tight': status === 'tight',
 'tone-exhaust': status === 'exhaust',
 });
 }
 function syncPoolQuotaRow(refs, item, idx, rowEl) {
-const { poolData, poolLabel, fallbackWeekly, isActivePool, isPending, showReserved } = item;
+const {
+poolData,
+poolLabel,
+fallbackWeekly,
+isActivePool,
+isPending,
+showReserved,
+showExternal = false,
+quotaDisplayMode = 'remaining',
+quotaResetTimeFormat = 'relative',
+quotaPaceMarker = 'off',
+onToggleResetFormat = null,
+} = item;
 patchClasses(rowEl, { 'quota-pool-row': true, 'has-divider': idx > 0 });
 const has5h = poolData?.usedPct != null && poolData?.remainingPct != null;
 const used5hVal = has5h ? Number(poolData.usedPct) : 0;
@@ -19671,23 +22082,60 @@ refs.rowWk.hidden = hideWk;
 refs.rowWk.style.display = hideWk ? 'none' : 'flex';
 const fallbackMetaText = isPending ? t('quota.loading') : t('quota.failed');
 const allowReserved = Boolean(showReserved && !isPending);
+const allowExternal = Boolean(showExternal && !isPending);
+const paceMode = normalizeQuotaPaceMarker(quotaPaceMarker);
+const isRemainingMode = quotaDisplayMode !== 'used';
+const paceNowMs = Date.now();
+const rawPace5h =
+!isPending && (paceMode === 'all' || paceMode === 'overpace')
+? computeQuotaPaceInfo({
+hasData: has5h,
+resetTime: poolData?.resetTime,
+windowMs: QUOTA_5H_WINDOW_MS,
+isRemaining: isRemainingMode,
+remVal: rem5hVal,
+usedVal: used5hVal,
+nowMs: paceNowMs,
+})
+: null;
+const pace5h = rawPace5h
+? { ...rawPace5h, showMarker: paceMode === 'overpace' ? rawPace5h.isOverPace : true }
+: null;
+const rawPaceWk =
+!isPending && (paceMode === 'weekly' || paceMode === 'all' || paceMode === 'overpace')
+? computeQuotaPaceInfo({
+hasData: hasWk,
+resetTime: wkResetRaw,
+windowMs: QUOTA_WEEKLY_WINDOW_MS,
+isRemaining: isRemainingMode,
+remVal: remWkVal,
+usedVal: usedWkVal,
+nowMs: paceNowMs,
+})
+: null;
+const paceWk = rawPaceWk
+? { ...rawPaceWk, showMarker: paceMode === 'overpace' ? rawPaceWk.isOverPace : true }
+: null;
 patchText(refs.title5h, `5h (${poolLabel})`);
 const c5h = poolData?.cycle5h;
+const est = poolData?.rateEstimate;
 if (!isPending && has5h && c5h && (c5h.tokens != null || c5h.costUsd != null)) {
 const tok5h = formatTokens(c5h.tokens || 0);
 const cost5h = formatUsd(c5h.costUsd || 0);
 const calls5h = Number(c5h.calls || 0);
+const full5hRef = formatPoolFullCapRef(est?.eqFull5hUsd, est?.eqFull5hTokens);
+const baseTip5h = t('quota.cycle5hTitle', {
+pool: poolLabel,
+tok: tok5h,
+cost: cost5h,
+calls: calls5h,
+});
 refs.usage5h.hidden = false;
 patchText(refs.usage5h, `· ${tok5h} (${cost5h})`);
 patchAttr(
 refs.left5h,
 'title',
-t('quota.cycle5hTitle', {
-pool: poolLabel,
-tok: tok5h,
-cost: cost5h,
-calls: calls5h,
-})
+full5hRef ? `${baseTip5h} · ${t('quota.cycleFullSuffix', { full: full5hRef })}` : baseTip5h
 );
 } else {
 refs.usage5h.hidden = true;
@@ -19698,17 +22146,28 @@ syncQuotaWindowMeter({
 hasData: has5h,
 usedVal: used5hVal,
 remainingVal: rem5hVal,
+quotaDisplayMode,
+quotaResetTimeFormat,
+paceInfo: pace5h,
 resetTime: poolData?.resetTime,
 fallbackMetaText,
 showReserved: allowReserved,
 rawReservedPct: poolData?.reservedPct,
 leaseCount: poolData?.reservedLeaseCount,
+showExternal: allowExternal,
+rawExternalPct: poolData?.externalUsedPct,
+showSafetyReview: !isPending,
+rawSafetyReviewPct: poolData?.safetyReviewUsedPct,
+onToggleResetFormat,
 metaEl: refs.meta5h,
 trackEl: refs.track5h,
 fillEl: refs.fill5h,
+fillSafetyEl: refs.fillSafety5h,
+fillExternalEl: refs.fillExternal5h,
 fillReservedEl: refs.fillReserved5h,
+paceEl: refs.pace5h,
 });
-syncQuotaPacePill(refs.pace5h, poolData?.forecast5h, isPending, has5h);
+syncQuotaPacePill(refs.pacePill5h, poolData?.forecast5h, isPending, has5h);
 const customTitle =
 useCustomWeekly && fallbackWeekly?.title
 ? fallbackWeekly.title
@@ -19721,19 +22180,23 @@ if (!isPending && hasWk && cWk && (cWk.tokens != null || cWk.costUsd != null)) {
 const tokWk = formatTokens(cWk.tokens || 0);
 const costWk = formatUsd(cWk.costUsd || 0);
 const callsWk = Number(cWk.calls || 0);
-refs.usageWk.hidden = false;
-patchText(refs.usageWk, `· ${tokWk} (${costWk})`);
-patchAttr(
-refs.leftWk,
-'title',
-useCustomWeekly
+const fullWkRef = !useCustomWeekly
+? formatPoolFullCapRef(est?.eqFullWeeklyUsd, est?.eqFullWeeklyTokens)
+: '';
+const baseTipWk = useCustomWeekly
 ? t('quota.cycleWkCustomTitle', { tok: tokWk, cost: costWk, calls: callsWk })
 : t('quota.cycleWkPoolTitle', {
 pool: poolLabel,
 tok: tokWk,
 cost: costWk,
 calls: callsWk,
-})
+});
+refs.usageWk.hidden = false;
+patchText(refs.usageWk, `· ${tokWk} (${costWk})`);
+patchAttr(
+refs.leftWk,
+'title',
+fullWkRef ? `${baseTipWk} · ${t('quota.cycleFullSuffix', { full: fullWkRef })}` : baseTipWk
 );
 } else {
 refs.usageWk.hidden = true;
@@ -19744,18 +22207,29 @@ syncQuotaWindowMeter({
 hasData: hasWk,
 usedVal: usedWkVal,
 remainingVal: remWkVal,
+quotaDisplayMode,
+quotaResetTimeFormat,
+paceInfo: paceWk,
 resetTime: wkResetRaw,
 fallbackMetaText,
 showReserved: allowReserved && !useCustomWeekly,
 rawReservedPct: poolData?.weeklyReservedPct,
 leaseCount: poolData?.weeklyReservedLeaseCount,
+showExternal: allowExternal && !useCustomWeekly,
+rawExternalPct: poolData?.weeklyExternalUsedPct,
+showSafetyReview: !isPending && !useCustomWeekly,
+rawSafetyReviewPct: poolData?.weeklySafetyReviewUsedPct,
+onToggleResetFormat,
 metaEl: refs.metaWk,
 trackEl: refs.trackWk,
 fillEl: refs.fillWk,
+fillSafetyEl: refs.fillSafetyWk,
+fillExternalEl: refs.fillExternalWk,
 fillReservedEl: refs.fillReservedWk,
+paceEl: refs.paceWk,
 });
 syncQuotaPacePill(
-refs.paceWk,
+refs.pacePillWk,
 useCustomWeekly ? null : poolData?.forecastWeekly,
 isPending,
 hasWk && !useCustomWeekly
@@ -19764,10 +22238,11 @@ hasWk && !useCustomWeekly
 function quotaPoolRowSig(item, idx) {
 const c5h = item.poolData?.cycle5h;
 const cWk = item.poolData?.cycleWeekly;
+const est = item.poolData?.rateEstimate;
 const fw = item.fallbackWeekly;
 const f5 = item.poolData?.forecast5h?.status || '';
 const fwk = item.poolData?.forecastWeekly?.status || '';
-return `${getEffectiveLocale()}:${idx}:${item.poolLabel}:${item.isActivePool}:${Boolean(item.isPending)}:${Boolean(item.showReserved)}:${item.minuteTick}:${item.poolData?.usedPct}:${item.poolData?.remainingPct}:${item.poolData?.reservedPct}:${item.poolData?.reservedLeaseCount}:${item.poolData?.resetTime}:${item.poolData?.weeklyUsedPct}:${item.poolData?.weeklyRemainingPct}:${item.poolData?.weeklyReservedPct}:${item.poolData?.weeklyReservedLeaseCount}:${item.poolData?.weeklyResetTime}:${f5}:${fwk}:${c5h?.tokens}:${c5h?.costUsd}:${c5h?.calls}:${cWk?.tokens}:${cWk?.costUsd}:${cWk?.calls}:${fw?.isOfficial}:${fw?.usedPct}:${fw?.remainingPct}:${fw?.resetTime}:${fw?.title}:${fw?.tokens}:${fw?.costUsd}:${fw?.calls}`;
+return `${getEffectiveLocale()}:${idx}:${item.poolLabel}:${item.isActivePool}:${Boolean(item.isPending)}:${Boolean(item.showReserved)}:${Boolean(item.showExternal)}:${item.quotaDisplayMode || 'remaining'}:${item.quotaResetTimeFormat || 'relative'}:${item.quotaPaceMarker || 'off'}:${item.minuteTick}:${item.poolData?.usedPct}:${item.poolData?.remainingPct}:${item.poolData?.reservedPct}:${item.poolData?.reservedLeaseCount}:${item.poolData?.externalUsedPct}:${item.poolData?.safetyReviewUsedPct}:${item.poolData?.resetTime}:${item.poolData?.weeklyUsedPct}:${item.poolData?.weeklyRemainingPct}:${item.poolData?.weeklyReservedPct}:${item.poolData?.weeklyReservedLeaseCount}:${item.poolData?.weeklyExternalUsedPct}:${item.poolData?.weeklySafetyReviewUsedPct}:${item.poolData?.weeklyResetTime}:${f5}:${fwk}:${c5h?.tokens}:${c5h?.costUsd}:${c5h?.calls}:${cWk?.tokens}:${cWk?.costUsd}:${cWk?.calls}:${est?.eqFull5hUsd}:${est?.eqFull5hTokens}:${est?.eqFullWeeklyUsd}:${est?.eqFullWeeklyTokens}:${fw?.isOfficial}:${fw?.usedPct}:${fw?.remainingPct}:${fw?.resetTime}:${fw?.title}:${fw?.tokens}:${fw?.costUsd}:${fw?.calls}`;
 }
 function formatAccountTierBadge(account) {
 const tierName = String(account?.tierName || '').trim() || 'Google AI';
@@ -19824,6 +22299,16 @@ if (!Number.isFinite(num) || num <= 0) return '--';
 if (num >= 10) return `$${Math.round(num)}`;
 return `$${Number(num.toFixed(1))}`;
 }
+function formatPoolFullCapRef(eqUsd, eqTok) {
+const usdNum = Number(eqUsd);
+if (!Number.isFinite(usdNum) || usdNum <= 0) return '';
+const usdStr = formatRateEqUsd(usdNum);
+const tokNum = Number(eqTok);
+if (Number.isFinite(tokNum) && tokNum > 0) {
+return `${usdStr} (${formatTokens(tokNum)})`;
+}
+return usdStr;
+}
 function formatRatePerUsdValue(rate) {
 const num = Number(rate);
 if (!Number.isFinite(num) || num <= 0) return '--';
@@ -19843,7 +22328,11 @@ rate5hPctPerUsd = null,
 rateWeeklyPctPerUsd = null,
 eqFull5hUsd = null,
 eqFullWeeklyUsd = null,
+eqFull5hTokens = null,
+eqFullWeeklyTokens = null,
 samples = 0,
+source = null,
+isPreliminary = false,
 }) {
 const leftNodes = [
 h('span', {
@@ -19871,31 +22360,49 @@ rate: formatRatePerUsdValue(primaryRate),
 })
 );
 }
-if (Number(samples) > 0) {
+if (isPreliminary) {
+subParts.push(
+source === 'anchor_slope' ? t('quota.ratePopPrelimSlope') : t('quota.ratePopPrelimCycle')
+);
+} else if (Number(samples) > 0) {
 subParts.push(t('quota.ratePopSamples', { n: Number(samples) }));
 }
 const eqCells = [];
 if (eqFull5hUsd != null) {
-eqCells.push(
-h('div', { className: 'quota-rate-eq-cell' }, [
+const cell5hChildren = [
 h('span', { className: 'quota-rate-eq-k', text: t('quota.ratePopEq5hLabel') }),
 h('span', {
 className: 'quota-rate-eq-v text-mono',
 text: `≈ ${formatRateEqUsd(eqFull5hUsd)}`,
 }),
-])
+];
+if (Number.isFinite(Number(eqFull5hTokens)) && Number(eqFull5hTokens) > 0) {
+cell5hChildren.push(
+h('span', {
+className: 'quota-rate-eq-tok text-mono',
+text: `· ${formatTokens(Number(eqFull5hTokens))}`,
+})
 );
 }
+eqCells.push(h('div', { className: 'quota-rate-eq-cell' }, cell5hChildren));
+}
 if (eqFullWeeklyUsd != null) {
-eqCells.push(
-h('div', { className: 'quota-rate-eq-cell' }, [
+const cellWkChildren = [
 h('span', { className: 'quota-rate-eq-k', text: t('quota.ratePopEqWkLabel') }),
 h('span', {
 className: 'quota-rate-eq-v text-mono',
 text: `≈ ${formatRateEqUsd(eqFullWeeklyUsd)}`,
 }),
-])
+];
+if (Number.isFinite(Number(eqFullWeeklyTokens)) && Number(eqFullWeeklyTokens) > 0) {
+cellWkChildren.push(
+h('span', {
+className: 'quota-rate-eq-tok text-mono',
+text: `· ${formatTokens(Number(eqFullWeeklyTokens))}`,
+})
 );
+}
+eqCells.push(h('div', { className: 'quota-rate-eq-cell' }, cellWkChildren));
 }
 const cardChildren = [
 h('div', { className: 'quota-rate-row-top' }, [
@@ -19919,11 +22426,12 @@ return h('div', { className: `quota-rate-model-row${isFallback ? ' is-fallback' 
 function buildRatePopoverSig(data) {
 const locale = getEffectiveLocale();
 const acct = String(data?.account?.email || data?.account?.name || '').trim();
+const allowExternal = data?.settings?.detectExternalQuotaUsage === true;
 const pools = Array.isArray(data?.quotas?.pools) ? data.quotas.pools : [];
 const poolSig = pools
 .map((p) => `${p.poolKey || ''}:${p.poolLabel || ''}:${JSON.stringify(p.rateEstimate || null)}`)
 .join('|');
-return `${locale}|${acct}|${poolSig}`;
+return `${locale}|${acct}|${allowExternal ? 1 : 0}|${poolSig}`;
 }
 const QuotaPoolsWidget = defineComponent({
 name: 'QuotaPoolsWidget',
@@ -19940,10 +22448,6 @@ className: 'quota-rate-pop-account',
 text: t('quota.ratePopAccountCurrent'),
 });
 const ratePopBodyEl = h('div', { className: 'quota-rate-pop-body' });
-const ratePopNoteEl = h('div', {
-className: 'quota-rate-pop-note',
-text: t('quota.ratePopNote'),
-});
 const ratePopoverEl = h(
 'div',
 {
@@ -19954,13 +22458,14 @@ hidden: true,
 [
 h('div', { className: 'quota-rate-pop-head' }, [ratePopTitleEl, ratePopAccountEl]),
 ratePopBodyEl,
-ratePopNoteEl,
 ]
 );
 ratePopoverEl.hidden = true;
 let ratePopOpen = false;
 let ratePopCloseTimer = null;
 let lastRatePopSig = '';
+let latestUpdateData = null;
+let latestUpdateTick = 0;
 const cancelRatePopClose = () => {
 if (ratePopCloseTimer) {
 clearTimeout(ratePopCloseTimer);
@@ -20023,7 +22528,6 @@ const sig = buildRatePopoverSig(data);
 if (sig === lastRatePopSig) return;
 lastRatePopSig = sig;
 patchText(ratePopTitleEl, t('quota.ratePopTitle'));
-patchText(ratePopNoteEl, t('quota.ratePopNote'));
 patchAttr(rateHelpBtn, 'aria-label', t('quota.rateHelpAria'));
 const acctMasked = maskAccountLabel(data?.account?.email || data?.account?.name || '');
 patchText(
@@ -20037,6 +22541,7 @@ while (ratePopBodyEl.firstChild) {
 ratePopBodyEl.removeChild(ratePopBodyEl.firstChild);
 }
 const rawPools = Array.isArray(data?.quotas?.pools) ? data.quotas.pools : [];
+const allowExternal = data?.settings?.detectExternalQuotaUsage === true;
 const populatedGroups = [];
 for (const p of rawPools) {
 const est = p?.rateEstimate;
@@ -20045,11 +22550,23 @@ const models = Array.isArray(est.models) ? est.models : [];
 const hasPoolFallback =
 models.length === 0 &&
 (Number.isFinite(est.rate5hPctPerUsd) || Number.isFinite(est.rateWeeklyPctPerUsd));
-if (models.length === 0 && !hasPoolFallback) continue;
+const ext =
+allowExternal && est.externalUsage && est.externalUsage.detected
+? est.externalUsage
+: null;
+if (models.length === 0 && !hasPoolFallback && !ext) continue;
 const poolLabel = p.poolLabel || p.family || p.poolKey || 'Pool';
+const fallbackPrimaryIs5h = est.rate5hPctPerUsd != null;
+const anyModelHasWeekly = models.some((m) => m?.eqFullWeeklyUsd != null);
+const needsWeeklyFallbackRow =
+models.length > 0 &&
+!anyModelHasWeekly &&
+Number.isFinite(est.rateWeeklyPctPerUsd) &&
+est.eqFullWeeklyUsd != null;
 const rows =
 models.length > 0
-? models.map((item) =>
+? [
+...models.map((item) =>
 createRateModelCard({
 name: item.model,
 multiplier: item.multiplier,
@@ -20057,10 +22574,29 @@ rate5hPctPerUsd: item.rate5hPctPerUsd,
 rateWeeklyPctPerUsd: item.rateWeeklyPctPerUsd,
 eqFull5hUsd: item.eqFull5hUsd,
 eqFullWeeklyUsd: item.eqFullWeeklyUsd,
+eqFull5hTokens: item.eqFull5hTokens,
+eqFullWeeklyTokens: item.eqFullWeeklyTokens,
 samples: item.samples,
 })
-)
-: [
+),
+...(needsWeeklyFallbackRow
+? [
+createRateModelCard({
+name: t('quota.ratePopPoolFallback'),
+isMutedName: true,
+isFallback: true,
+rateWeeklyPctPerUsd: est.rateWeeklyPctPerUsd,
+eqFullWeeklyUsd: est.eqFullWeeklyUsd,
+eqFullWeeklyTokens: est.eqFullWeeklyTokens,
+samples: Number(est.samplesWeekly) || 0,
+source: est.sourceWeekly || null,
+isPreliminary: Boolean(est.isPreliminaryWeekly),
+}),
+]
+: []),
+]
+: hasPoolFallback
+? [
 createRateModelCard({
 name: t('quota.ratePopPoolFallback'),
 isMutedName: true,
@@ -20069,15 +22605,48 @@ rate5hPctPerUsd: est.rate5hPctPerUsd,
 rateWeeklyPctPerUsd: est.rateWeeklyPctPerUsd,
 eqFull5hUsd: est.eqFull5hUsd,
 eqFullWeeklyUsd: est.eqFullWeeklyUsd,
+eqFull5hTokens: est.eqFull5hTokens,
+eqFullWeeklyTokens: est.eqFullWeeklyTokens,
 samples: Math.max(Number(est.samples5h) || 0, Number(est.samplesWeekly) || 0),
+source: fallbackPrimaryIs5h ? est.source5h || null : est.sourceWeekly || null,
+isPreliminary: fallbackPrimaryIs5h
+? Boolean(est.isPreliminary5h)
+: Boolean(est.isPreliminaryWeekly),
 }),
-];
-populatedGroups.push(
-h('div', { className: 'quota-rate-pool-group' }, [
-h('div', { className: 'quota-rate-pool-label', text: poolLabel }),
-h('div', { className: 'quota-rate-model-list' }, rows),
-])
+]
+: [];
+const headChildren = [h('div', { className: 'quota-rate-pool-label', text: poolLabel })];
+if (ext?.activeRecently) {
+headChildren.push(
+h('span', {
+className: 'quota-rate-shared-badge',
+text: t('quota.ratePopSharedBadge'),
+title: t('quota.ratePopSharedBadgeTip'),
+})
 );
+}
+const groupChildren = [h('div', { className: 'quota-rate-pool-head' }, headChildren)];
+if (rows.length > 0) {
+groupChildren.push(h('div', { className: 'quota-rate-model-list' }, rows));
+} else {
+groupChildren.push(
+h('div', { className: 'quota-rate-pop-empty', text: t('quota.ratePopEmpty') })
+);
+}
+if (ext) {
+const hasExtAmount =
+Number(ext.used5hPct) >= 0.1 || Number(ext.usedWeeklyPct) >= 0.1;
+const extText = hasExtAmount
+? t('quota.ratePopExternalDetail')
+: t('quota.ratePopExternalBaseline');
+groupChildren.push(
+h('div', {
+className: `quota-rate-ext-banner${ext.activeRecently ? ' is-active' : ''}`,
+text: extText,
+})
+);
+}
+populatedGroups.push(h('div', { className: 'quota-rate-pool-group' }, groupChildren));
 }
 if (populatedGroups.length === 0) {
 ratePopBodyEl.appendChild(
@@ -20103,20 +22672,47 @@ createRow: createPoolQuotaRow,
 updateRow: syncPoolQuotaRow,
 });
 }
-const legendActualTextEl = h('span', { text: t('quota.legendActual') });
+const legendActualTextEl = h('span', { text: t('quota.legendRemaining') });
+const legendSafetyTextEl = h('span', { text: t('quota.legendSafety') });
+const legendExternalTextEl = h('span', { text: t('quota.legendExternal') });
 const legendReservedTextEl = h('span', { text: t('quota.legendReserved') });
+const legendSafetyItemEl = h(
+'span',
+{ className: 'quota-legend-item is-safety-item', hidden: true },
+[
+h('span', { className: 'quota-legend-line is-safety', 'aria-hidden': 'true' }),
+legendSafetyTextEl,
+]
+);
+legendSafetyItemEl.hidden = true;
+const legendExternalItemEl = h(
+'span',
+{ className: 'quota-legend-item is-external-item', hidden: true },
+[
+h('span', { className: 'quota-legend-line is-external', 'aria-hidden': 'true' }),
+legendExternalTextEl,
+]
+);
+legendExternalItemEl.hidden = true;
+const legendReservedItemEl = h(
+'span',
+{ className: 'quota-legend-item is-reserved-item' },
+[
+h('span', { className: 'quota-legend-line is-reserved', 'aria-hidden': 'true' }),
+legendReservedTextEl,
+]
+);
 const reserveLegendEl = h(
 'div',
 { className: 'quota-reserve-legend', hidden: true },
 [
-h('span', { className: 'quota-legend-item' }, [
+h('span', { className: 'quota-legend-item is-actual-item' }, [
 h('span', { className: 'quota-legend-line is-actual', 'aria-hidden': 'true' }),
 legendActualTextEl,
 ]),
-h('span', { className: 'quota-legend-item' }, [
-h('span', { className: 'quota-legend-line is-reserved', 'aria-hidden': 'true' }),
-legendReservedTextEl,
-]),
+legendSafetyItemEl,
+legendExternalItemEl,
+legendReservedItemEl,
 ]
 );
 const quotaPanel = h('section', { className: 'panel quota-panel' }, [
@@ -20133,13 +22729,51 @@ reserveLegendEl,
 ratePopoverEl,
 ]);
 syncRatePopoverContent(null);
+const handleToggleResetFormat = () => {
+if (!latestUpdateData) return;
+const curFormat =
+latestUpdateData.settings?.quotaResetTimeFormat === 'exact' ? 'exact' : 'relative';
+const nextFormat = curFormat === 'exact' ? 'relative' : 'exact';
+const nextData = {
+...latestUpdateData,
+settings: {
+...(latestUpdateData.settings || {}),
+quotaResetTimeFormat: nextFormat,
+},
+};
+update({ data: nextData, minuteTick: latestUpdateTick });
+if (typeof props.onToggleResetFormat === 'function') {
+props.onToggleResetFormat(nextFormat);
+} else {
+void Promise.resolve(saveSettingsPatch({ quotaResetTimeFormat: nextFormat })).catch(
+() => {}
+);
+}
+};
 function update({ data, minuteTick } = {}) {
+latestUpdateData = data || null;
+latestUpdateTick = Number.isFinite(minuteTick) ? minuteTick : Math.floor(Date.now() / 30000);
+const quotaDisplayMode =
+data?.settings?.quotaDisplayMode === 'used' ? 'used' : 'remaining';
+const quotaResetTimeFormat =
+data?.settings?.quotaResetTimeFormat === 'exact' ? 'exact' : 'relative';
+const quotaPaceMarker = normalizeQuotaPaceMarker(data?.settings?.quotaPaceMarker);
 patchText(titleTextEl, t('module.quotas'));
-patchText(legendActualTextEl, t('quota.legendActual'));
+patchText(
+legendActualTextEl,
+quotaDisplayMode === 'remaining' ? t('quota.legendRemaining') : t('quota.legendActual')
+);
+patchText(legendSafetyTextEl, t('quota.legendSafety'));
+patchText(legendExternalTextEl, t('quota.legendExternal'));
 patchText(legendReservedTextEl, t('quota.legendReserved'));
 syncRatePopoverContent(data);
 if (!data) {
 reserveLegendEl.hidden = true;
+patchAttr(reserveLegendEl, 'hidden', true);
+legendSafetyItemEl.hidden = true;
+patchAttr(legendSafetyItemEl, 'hidden', true);
+legendExternalItemEl.hidden = true;
+patchAttr(legendExternalItemEl, 'hidden', true);
 if (compactHover) {
 patchKeyedList(poolsListEl, buildQuotaPoolItems(null, 0, { isPending: true }), {
 keyFn: (item) => item.key,
@@ -20152,10 +22786,51 @@ return;
 }
 const quotas = data.quotas || {};
 const showReserved = data.settings?.experimentalQuotaReservation !== false;
-reserveLegendEl.hidden = !showReserved;
-const effTick = Number.isFinite(minuteTick) ? minuteTick : Math.floor(Date.now() / 30000);
+const showExternal = data.settings?.detectExternalQuotaUsage === true;
+const effTick = latestUpdateTick;
+const poolItems = buildQuotaPoolItems(quotas, effTick, {
+showReserved,
+showExternal,
+quotaDisplayMode,
+quotaResetTimeFormat,
+quotaPaceMarker,
+onToggleResetFormat: handleToggleResetFormat,
+});
+const hasSafety = poolItems.some((item) => {
+if (item.isPending) return false;
+const pd = item.poolData;
+const has5hSafety = pd?.usedPct != null && Number(pd?.safetyReviewUsedPct || 0) >= 0.05;
+const useCustomWk = Boolean(item.isActivePool && item.fallbackWeekly?.isOfficial === false);
+const hasWkSafety =
+!useCustomWk &&
+pd?.weeklyUsedPct != null &&
+Number(pd?.weeklySafetyReviewUsedPct || 0) >= 0.05;
+return has5hSafety || hasWkSafety;
+});
+const hasExternal =
+showExternal &&
+poolItems.some((item) => {
+if (item.isPending) return false;
+const pd = item.poolData;
+const has5hExt = pd?.usedPct != null && Number(pd?.externalUsedPct || 0) >= 0.05;
+const useCustomWk = Boolean(item.isActivePool && item.fallbackWeekly?.isOfficial === false);
+const hasWkExt =
+!useCustomWk &&
+pd?.weeklyUsedPct != null &&
+Number(pd?.weeklyExternalUsedPct || 0) >= 0.05;
+return has5hExt || hasWkExt;
+});
+const showLegend = showReserved || hasExternal || hasSafety;
+reserveLegendEl.hidden = !showLegend;
+patchAttr(reserveLegendEl, 'hidden', !showLegend);
+legendSafetyItemEl.hidden = !hasSafety;
+patchAttr(legendSafetyItemEl, 'hidden', !hasSafety);
+legendExternalItemEl.hidden = !hasExternal;
+patchAttr(legendExternalItemEl, 'hidden', !hasExternal);
+legendReservedItemEl.hidden = !showReserved;
+patchAttr(legendReservedItemEl, 'hidden', !showReserved);
 patchText(tierBadge, formatAccountTierBadge(data.account));
-patchKeyedList(poolsListEl, buildQuotaPoolItems(quotas, effTick, { showReserved }), {
+patchKeyedList(poolsListEl, poolItems, {
 keyFn: (item) => item.key,
 sigFn: quotaPoolRowSig,
 createRow: createPoolQuotaRow,
@@ -20168,7 +22843,7 @@ refs: { update, poolsListEl, rateHelpBtn, ratePopoverEl },
 };
 },
 });
-return { buildQuotaPoolItems, createPoolQuotaRow, formatQuotaSummaryFooter, syncPoolQuotaRow, quotaPoolRowSig, formatAccountTierBadge, maskAccountLabel, QuotaPoolsWidget };
+return { QUOTA_5H_WINDOW_MS, QUOTA_WEEKLY_WINDOW_MS, QUOTA_PACE_WINDOW_TOLERANCE_MS, QUOTA_PACE_OVERPACE_THRESHOLD_PCT, computeQuotaPaceInfo, buildQuotaPoolItems, createPoolQuotaRow, formatQuotaSummaryFooter, syncPoolQuotaRow, quotaPoolRowSig, formatAccountTierBadge, maskAccountLabel, QuotaPoolsWidget };
 })();
 const { buildFallbackRunningConversations, LiveActivityWidget } = (() => {
 function buildFallbackRunningConversations(
@@ -21836,7 +24511,7 @@ optLabel: () => t('stepCol.model.opt'),
 defaultSortDir: 'asc',
 sigPart: (st, ctx) => {
 const disp = resolveModelDisplayInfo(st, ctx.displaySettings, { fallback: '—' });
-return `${disp.baseText}:${disp.title}`;
+return `${disp.baseText}:${disp.title}:${st?.routeMismatch ? 1 : 0}:${st?.routedModel || ''}`;
 },
 sortValue: (st, ctx) => {
 const disp = resolveModelDisplayInfo(st, ctx?.displaySettings, { fallback: '' });
@@ -21844,14 +24519,31 @@ return String(disp.baseText || '').toLowerCase() || null;
 },
 createCell: () => {
 const nameEl = h('span', { className: 'step-model-name' });
-const wrapEl = h('span', { className: 'step-model-cell' }, [nameEl]);
+const mismatchEl = h('span', {
+className: 'step-route-mismatch-badge',
+hidden: true,
+text: '⚡',
+});
+const wrapEl = h('span', { className: 'step-model-cell' }, [nameEl, mismatchEl]);
 const td = h('td', {}, [wrapEl]);
-return { td, refs: { td, wrapEl, nameEl } };
+return { td, refs: { td, wrapEl, nameEl, mismatchEl } };
 },
 updateCell: (refs, st, ctx) => {
 const modelDisplay = resolveModelDisplayInfo(st, ctx.displaySettings, { fallback: '—' });
+const isMismatch = Boolean(st?.routeMismatch);
 patchText(refs.nameEl, modelDisplay.baseText);
+patchAttr(refs.mismatchEl, 'hidden', !isMismatch);
+if (isMismatch) {
+const tip = t('step.routeMismatchTooltip', {
+selected: st.selectedModel || modelDisplay.baseText,
+routed: st.routedModel || st.responseModel || modelDisplay.baseText,
+});
+patchAttr(refs.mismatchEl, 'title', tip);
+patchAttr(refs.td, 'title', modelDisplay.title ? `${modelDisplay.title}\n${tip}` : tip);
+} else {
+patchAttr(refs.mismatchEl, 'title', null);
 patchAttr(refs.td, 'title', modelDisplay.title);
+}
 },
 },
 tps: {
@@ -21897,6 +24589,49 @@ if (refs.speedReason) {
 patchText(refs.speedReason, reason);
 patchAttr(refs.speedReason, 'hidden', !reason);
 }
+},
+},
+stream_tps: {
+key: 'stream_tps',
+thLabel: () => t('stepCol.stream_tps.th'),
+optLabel: () => t('stepCol.stream_tps.opt'),
+sigPart: (st, ctx) =>
+`${st.streamTokPerSec}:${st.streamSpeedReason || ''}:${st.streamBufferedHint ? 1 : 0}:${st.nativeStreamSec ?? ''}:${st.outputTokens ?? ''}:${st.thinkingTokens ?? ''}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
+sortValue: (st) => finiteSortNum(st?.streamTokPerSec, { allowZero: false }),
+createCell: () => {
+const speedMain = h('strong', {
+className: 'cell-value tone-muted',
+style: 'font-size: var(--fs-base-sm);',
+});
+const wrapEl = h(
+'span',
+{ style: 'display: inline-block; vertical-align: middle;' },
+[speedMain]
+);
+const td = h('td', {}, [wrapEl]);
+return { td, refs: { td, wrapEl, speedMain } };
+},
+updateCell: (refs, st, ctx) => {
+patchText(refs.speedMain, formatSpeedMetric(st.streamTokPerSec, ' tok/s'));
+const hasValidSpeed =
+st.streamTokPerSec != null &&
+Number.isFinite(Number(st.streamTokPerSec)) &&
+Number(st.streamTokPerSec) > 0;
+const toneCls =
+ctx?.showStepSpeedColor === true
+? getSpeedToneClass(st.streamTokPerSec)
+: hasValidSpeed
+? ''
+: 'tone-muted';
+patchAttr(refs.speedMain, 'class', toneCls ? `cell-value ${toneCls}` : 'cell-value');
+const tip = formatStreamSpeedHoverTip({
+outputTokens: st.outputTokens,
+thinkingTokens: st.thinkingTokens,
+streamSec: st.nativeStreamSec,
+bufferedHint: Boolean(st.streamBufferedHint),
+reason: hasValidSpeed ? null : st.streamSpeedReason,
+});
+patchAttr(refs.td, 'title', tip || null);
 },
 },
 ttft: {
@@ -22338,6 +25073,11 @@ usedPct,
 dashOffset,
 isRunning,
 tps: scopedConv?.latestTokPerSec ?? aggregated?.latestTokPerSec ?? activeConv.latestTokPerSec ?? null,
+streamTps:
+scopedConv?.latestStreamTokPerSec ??
+aggregated?.latestStreamTokPerSec ??
+activeConv.latestStreamTokPerSec ??
+null,
 avgTps: scopedConv?.avgTokPerSec ?? aggregated?.avgTokPerSec ?? activeConv.avgTokPerSec ?? null,
 ttft: scopedConv?.latestTtftSec ?? aggregated?.latestTtftSec ?? activeConv.latestTtftSec ?? null,
 stepCost:
@@ -22353,6 +25093,8 @@ Number(capActive.stepCount || 0) > 0
 : null,
 latestPromptTokens: capActive.latestPromptTokens ?? null,
 sessionTokens,
+promptCache: activeConv.promptCache || null,
+settings: data.settings || null,
 quotas: data.quotas,
 };
 }
@@ -23166,10 +25908,12 @@ hideAnomalyTip();
 return;
 }
 hideTurnTip();
+const rows = Array.isArray(diag.rows) ? diag.rows : [];
 patchClasses(anomalyTipEl, {
 'is-danger': diag.severity === 'danger',
 'is-compaction': diag.severity === 'compaction',
 'is-timing': diag.severity === 'timing',
+'is-rich': Boolean(diag.rich || rows.some((r) => r?.expanded)),
 });
 patchText(anomalyTipTitleEl, diag.title);
 patchAttr(anomalyTipSubEl, 'hidden', !diag.sub);
@@ -23177,7 +25921,6 @@ if (diag.sub) patchText(anomalyTipSubEl, diag.sub);
 while (anomalyTipListEl.firstChild) {
 anomalyTipListEl.removeChild(anomalyTipListEl.firstChild);
 }
-const rows = Array.isArray(diag.rows) ? diag.rows : [];
 for (const row of rows) {
 const hasKvValue = row.value !== undefined && row.value !== null && row.value !== '';
 const lineEl = hasKvValue
@@ -23198,12 +25941,16 @@ text: row.text,
 });
 const itemChildren = [lineEl];
 if (row.detail) {
+const detailCls = [
+'step-anomaly-tip-detail',
+row.mono === false ? '' : 'text-mono',
+row.expanded ? 'is-expanded' : '',
+]
+.filter(Boolean)
+.join(' ');
 itemChildren.push(
 h('div', {
-className:
-row.mono === false
-? 'step-anomaly-tip-detail'
-: 'step-anomaly-tip-detail text-mono',
+className: detailCls,
 text: row.detail,
 })
 );
@@ -23341,21 +26088,42 @@ function moveInStepCell(event) {
 const { badge } = hoverRows.get(this);
 if (event?.target === badge) hideTurnTip();
 }
-function buildStepRowDiagnostic(st, displaySettings, hasStepAnomaly, isCompactionRow) {
+function buildStepRowDiagnostic(
+st,
+displaySettings,
+hasStepAnomaly,
+isCompactionRow,
+hasSafetyReview
+) {
+const appendSafetyRow = (diag) => {
+if (!diag || !hasSafetyReview) return diag;
+const safetyRow = buildStepSafetyReviewInlineRow(st);
+if (!safetyRow) return diag;
+return {
+...diag,
+rows: [...(Array.isArray(diag.rows) ? diag.rows : []), safetyRow],
+};
+};
 if (hasStepAnomaly) {
 const diag = buildStepAnomalyDiagnostic(st);
-if (diag && isCompactionRow) {
-return {
+if (diag) {
+const merged = isCompactionRow
+? {
 ...diag,
 hint: diag.hint
 ? `${diag.hint} · ${t('steps.compactionAnomalyHint')}`
 : t('steps.compactionAnomalyHint'),
-};
+}
+: diag;
+return appendSafetyRow(merged);
 }
 return diag;
 }
 if (isCompactionRow) {
-return buildStepCompactionDiagnostic(st, displaySettings);
+return appendSafetyRow(buildStepCompactionDiagnostic(st, displaySettings));
+}
+if (hasSafetyReview) {
+return buildStepSafetyReviewDiagnostic(st);
 }
 return null;
 }
@@ -23686,8 +26454,12 @@ const badgeSig = showAgentBadge
 : '';
 const stripeSig = isVirtualized ? (item.isStripeEven ? 'E' : 'O') : 'N';
 const anomalySig = st.anomalySig || '';
+const safetySig = hasStepSafetyReview(st, cellCtx.showStepSafetyReview === true)
+? st.safetyReviewSig ||
+`${st.safetyReview.tier}:${st.safetyReview.heavyCalls || 0}:${st.safetyReview.lightCalls || 0}:${st.safetyReview.blockedMs || 0}`
+: '';
 const compactSig = isCompactionStepItem(st) ? 'C' : '';
-return `${locale}:${colOrderSig}:${stripeSig}:${badgeSig}:${anomalySig}:${compactSig}:${railActive}:${item.hasTurn}:${item.hasUp}:${item.hasDown}:${item.isStart}:${item.isLatest}:${item.prompt}:${parts}`;
+return `${locale}:${colOrderSig}:${stripeSig}:${badgeSig}:${anomalySig}:${safetySig}:${compactSig}:${railActive}:${item.hasTurn}:${item.hasUp}:${item.hasDown}:${item.isStart}:${item.isLatest}:${item.prompt}:${parts}`;
 },
 createRow: (item) => {
 if (item.isSizer) {
@@ -23929,14 +26701,29 @@ const hasStepAnomaly = Boolean(st?.anomaly && Number(st.anomaly.count) > 0);
 const isAnomalyDanger = Boolean(hasStepAnomaly && st.anomaly.severity === 'danger');
 const isAnomalyWarn = Boolean(hasStepAnomaly && !isAnomalyDanger);
 const isCompactionRow = isCompactionStepItem(st);
-const hasRowTip = hasStepAnomaly || isCompactionRow;
+const hasSafetyReview = hasStepSafetyReview(st, cellCtx.showStepSafetyReview === true);
+const isSafetyHeavy = Boolean(
+hasSafetyReview &&
+(st.safetyReview?.tier === 'heavy' || Number(st.safetyReview?.heavyCalls) > 0)
+);
+const isSafetyLight = Boolean(hasSafetyReview && !isSafetyHeavy);
+const hasRowTip = hasStepAnomaly || isCompactionRow || hasSafetyReview;
 const rowDiagGetter = hasRowTip
-? () => buildStepRowDiagnostic(st, cellCtx.displaySettings, hasStepAnomaly, isCompactionRow)
+? () =>
+buildStepRowDiagnostic(
+st,
+cellCtx.displaySettings,
+hasStepAnomaly,
+isCompactionRow,
+hasSafetyReview
+)
 : null;
 patchClasses(tr, {
 'is-compaction': isCompactionRow,
 'is-anomaly-warn': isAnomalyWarn,
 'is-anomaly-danger': isAnomalyDanger,
+'is-safety-light': isSafetyLight,
+'is-safety-heavy': isSafetyHeavy,
 });
 if (hasRowTip) {
 const anchorEl = firstTd || tr;
@@ -24026,6 +26813,8 @@ patchClasses(tr, {
 'is-compaction': false,
 'is-anomaly-warn': false,
 'is-anomaly-danger': false,
+'is-safety-light': false,
+'is-safety-heavy': false,
 });
 tr.onmouseenter = null;
 tr.onmouseleave = null;
@@ -24092,6 +26881,7 @@ isMergedMultiAgents = false,
 showStepTurnRail = false,
 showStepAgentBadge = true,
 showStepSpeedColor = false,
+showStepSafetyReview = false,
 stepTokenComboFormat = undefined,
 displaySettings = {},
 allConversationSteps = null,
@@ -24165,7 +26955,7 @@ const isCustomSorted = Boolean(normSortKey && normSortDir);
 const effectiveTurnRail = Boolean(showStepTurnRail && !isCustomSorted);
 const renderOptions = JSON.stringify([
 cascadeId, locale, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
-effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, normTokenFmt,
+effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, showStepSafetyReview, normTokenFmt,
 displaySettings.modelDisplayMode, displaySettings.showUpstreamModel,
 displaySettings.orchestratorIdMode, normSortKey, normSortDir,
 ]);
@@ -24193,6 +26983,7 @@ const cellCtx = {
 hasSubagents,
 showAgentBadge,
 showStepSpeedColor,
+showStepSafetyReview: showStepSafetyReview === true,
 stepTokenComboFormat: normTokenFmt,
 effectiveScopes,
 scopeSigKey: effectiveScopes.join(','),
@@ -24310,6 +27101,519 @@ setBoundsElGetter,
 });
 return { formatTurnPromptText, StepTableWidget };
 })();
+const { resolveSafetyMonitorAlert, SafetyMonitorCard } = (() => {
+const FLASH_LITE_5H_CAP_REF = 4400;
+const DEFAULT_RETENTION_DAYS = 7;
+const RANGE_KEY_TO_I18N = Object.freeze({
+cycle: 'cons.rangeCycle',
+today: 'cons.rangeToday',
+'24h': 'cons.range24h',
+'7d': 'cons.range7d',
+'14d': 'cons.range14d',
+'30d': 'cons.range30d',
+all: 'cons.rangeAll',
+custom: 'cons.rangeCustom',
+});
+function resolveSafetyMonitorAlert(alerts) {
+if (!alerts || typeof alerts !== 'object') return '';
+if (alerts.has429Fallback) return 'fallback429';
+if (alerts.hasHeavyBurst) return 'heavyBurst';
+if (alerts.nearFlashLiteLimit) return 'nearLimit';
+return '';
+}
+function formatSafetyBlockedDuration(rawMs) {
+const ms = Math.max(0, Number(rawMs) || 0);
+if (ms === 0) return '0s';
+if (ms < 1000) return `${Math.round(ms)}ms`;
+const totalSec = ms / 1000;
+if (totalSec < 60) return `${Number(totalSec.toFixed(1))}s`;
+const mins = Math.floor(totalSec / 60);
+const remSec = Math.round(totalSec % 60);
+return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
+}
+function getSafetyWindowCalls(win) {
+if (!win || typeof win !== 'object') return 0;
+return Math.max(0, Number(win.flashLiteCalls) || 0) + Math.max(0, Number(win.heavyCalls) || 0);
+}
+function resolveActiveSafetyWindow({ safetyMonitor, safetyRange, rangeKey }) {
+if (safetyRange && typeof safetyRange === 'object') {
+return { win: safetyRange, fallbackWinKey: '' };
+}
+if (!safetyMonitor || typeof safetyMonitor !== 'object') {
+return { win: {}, fallbackWinKey: '' };
+}
+if (rangeKey === '24h' && safetyMonitor.window24h) {
+return { win: safetyMonitor.window24h, fallbackWinKey: '24h' };
+}
+if (
+(rangeKey === '7d' || rangeKey === '14d' || rangeKey === '30d' || rangeKey === 'all') &&
+safetyMonitor.window7d
+) {
+return { win: safetyMonitor.window7d, fallbackWinKey: '7d' };
+}
+const c5h = getSafetyWindowCalls(safetyMonitor.window5h);
+const c24h = getSafetyWindowCalls(safetyMonitor.window24h);
+if (c5h === 0 && c24h > 0) {
+return { win: safetyMonitor.window24h || {}, fallbackWinKey: '24h' };
+}
+return { win: safetyMonitor.window5h || {}, fallbackWinKey: '5h' };
+}
+function resolveScopeBadgeText({
+rangeKey,
+rangeLabel,
+dateSpan,
+fallbackWinKey,
+isRetentionCapped,
+retentionDays,
+}) {
+let base = '';
+if (rangeKey === 'custom' && dateSpan) {
+base = dateSpan;
+} else if (rangeKey && RANGE_KEY_TO_I18N[rangeKey]) {
+base = t(RANGE_KEY_TO_I18N[rangeKey]);
+} else if (rangeLabel) {
+base = String(rangeLabel);
+} else if (dateSpan) {
+base = String(dateSpan);
+} else if (fallbackWinKey) {
+base = fallbackWinKey;
+}
+if (isRetentionCapped) {
+const capText = t('safety.scopeRetentionCap', { days: retentionDays });
+return base ? `${base} · ${capText}` : capText;
+}
+return base;
+}
+function buildSafetyCardSignature({
+enabled,
+safetyMonitor,
+safetyRange,
+rangeKey,
+rangeLabel,
+dateSpan,
+}) {
+const locale = getEffectiveLocale();
+if (!enabled) return `${locale}|off`;
+const { win, fallbackWinKey } = resolveActiveSafetyWindow({
+safetyMonitor,
+safetyRange,
+rangeKey,
+});
+const w5 = safetyMonitor?.window5h || {};
+const al = safetyMonitor?.alerts || {};
+return [
+locale,
+'on',
+rangeKey || '',
+rangeLabel || '',
+dateSpan || '',
+fallbackWinKey,
+win.rangeKey || '',
+win.isRetentionCapped ? 1 : 0,
+win.retentionDays || safetyMonitor?.retentionDays || DEFAULT_RETENTION_DAYS,
+win.totalStreamGen || 0,
+win.hiddenStreamGen || 0,
+win.flashLiteCalls || 0,
+win.heavyCalls || 0,
+win.blockedMs || 0,
+win.rateLimit429Count || 0,
+win.fallbackCount || 0,
+win.estInputTokensLower || 0,
+win.estInputTokensUpper || 0,
+w5.flashLiteCalls || 0,
+w5.rateLimit429Count || 0,
+w5.fallbackCount || 0,
+al.has429Fallback ? 1 : 0,
+al.hasHeavyBurst ? 1 : 0,
+al.nearFlashLiteLimit ? 1 : 0,
+].join('|');
+}
+const SafetyMonitorCard = defineComponent({
+name: 'SafetyMonitorCard',
+setup({ onCleanup }) {
+let latestState = {
+enabled: false,
+safetyMonitor: null,
+safetyRange: null,
+rangeKey: '',
+rangeLabel: '',
+dateSpan: '',
+};
+let lastSig = '';
+const titleEl = h('span', { text: t('safety.cardTitle') });
+const helpPopMainEl = h('p', { className: 'safety-help-pop-text' });
+const helpPopCapEl = h('p', { className: 'safety-help-pop-meta text-mono' });
+const helpPopStatusEl = h('p', { className: 'safety-help-pop-meta text-mono' });
+const helpPopRetentionEl = h('p', { className: 'safety-help-pop-meta', hidden: true });
+helpPopRetentionEl.hidden = true;
+const helpPopoverEl = h(
+'div',
+{
+className: 'safety-help-popover',
+role: 'tooltip',
+hidden: true,
+},
+[helpPopMainEl, helpPopCapEl, helpPopStatusEl, helpPopRetentionEl]
+);
+helpPopoverEl.hidden = true;
+let helpPopOpen = false;
+let helpPopCloseTimer = null;
+const cancelHelpPopClose = () => {
+if (helpPopCloseTimer) {
+clearTimeout(helpPopCloseTimer);
+helpPopCloseTimer = null;
+}
+};
+const setHelpPopOpen = (open) => {
+const next = Boolean(open);
+helpPopOpen = next;
+helpPopoverEl.hidden = !next;
+patchAttr(helpPopoverEl, 'hidden', !next);
+patchAttr(helpBtnEl, 'aria-expanded', next ? 'true' : 'false');
+patchClasses(helpBtnEl, { 'is-open': next });
+};
+const openHelpPop = () => {
+cancelHelpPopClose();
+if (!helpPopOpen) setHelpPopOpen(true);
+};
+const scheduleHelpPopClose = () => {
+cancelHelpPopClose();
+helpPopCloseTimer = setTimeout(() => {
+helpPopCloseTimer = null;
+setHelpPopOpen(false);
+}, 130);
+};
+const helpBtnEl = h(
+'button',
+{
+type: 'button',
+className: 'safety-help-btn',
+'aria-label': t('safety.disclaimer'),
+'aria-haspopup': 'true',
+'aria-expanded': 'false',
+onMouseenter: openHelpPop,
+onMouseleave: scheduleHelpPopClose,
+onFocus: openHelpPop,
+onBlur: scheduleHelpPopClose,
+onClick: (ev) => {
+ev?.stopPropagation?.();
+cancelHelpPopClose();
+setHelpPopOpen(!helpPopOpen);
+},
+onKeydown: (ev) => {
+if (ev?.key === 'Escape' && helpPopOpen) {
+ev.stopPropagation?.();
+cancelHelpPopClose();
+setHelpPopOpen(false);
+}
+},
+},
+[createSvgIcon('help-circle', { size: 13 })]
+);
+helpPopoverEl.addEventListener?.('mouseenter', openHelpPop);
+helpPopoverEl.addEventListener?.('mouseleave', scheduleHelpPopClose);
+const handleDocPointerDown = (ev) => {
+if (!helpPopOpen) return;
+const target = ev?.target;
+if (target && (helpBtnEl.contains?.(target) || helpPopoverEl.contains?.(target))) {
+return;
+}
+cancelHelpPopClose();
+setHelpPopOpen(false);
+};
+const handleDocKeydown = (ev) => {
+if (ev?.key === 'Escape' && helpPopOpen) {
+cancelHelpPopClose();
+setHelpPopOpen(false);
+}
+};
+if (typeof document !== 'undefined') {
+document.addEventListener?.('pointerdown', handleDocPointerDown, true);
+document.addEventListener?.('keydown', handleDocKeydown);
+}
+onCleanup?.(() => {
+cancelHelpPopClose();
+helpPopoverEl.removeEventListener?.('mouseenter', openHelpPop);
+helpPopoverEl.removeEventListener?.('mouseleave', scheduleHelpPopClose);
+if (typeof document !== 'undefined') {
+document.removeEventListener?.('pointerdown', handleDocPointerDown, true);
+document.removeEventListener?.('keydown', handleDocKeydown);
+}
+});
+const alertTagEl = h('span', { className: 'status-tag', hidden: true });
+alertTagEl.hidden = true;
+const scopeBadgeEl = h('span', { className: 'safety-scope-badge text-mono' });
+const shareLabelEl = h('span', { className: 'text-muted cons-matrix-text' });
+const sharePctEl = h('strong', { className: 'cons-hero-num text-mono', text: '0%' });
+const shareCallsEl = h('span', { className: 'text-muted text-mono cons-matrix-text' });
+const estLabelEl = h('span', { className: 'text-muted cons-matrix-text' });
+const estValEl = h('strong', { className: 'cons-hero-num text-mono', text: '--' });
+const blockedLabelEl = h('span', { className: 'text-muted cons-matrix-text' });
+const blockedValEl = h('strong', { className: 'cons-hero-num text-mono', text: '0s' });
+const normalLabelEl = h('span');
+const normalValEl = h('strong', { className: 'cons-hero-num text-mono', text: '0' });
+const normalPctEl = h('span', { className: 'text-muted text-mono cons-matrix-text' });
+const flashLabelEl = h('span');
+const flashValEl = h('strong', { className: 'cons-hero-num text-mono', text: '0' });
+const flashPctEl = h('span', { className: 'text-muted text-mono cons-matrix-text' });
+const heavyLabelEl = h('span');
+const heavyValEl = h('strong', { className: 'cons-hero-num text-mono', text: '0' });
+const heavyPctEl = h('span', { className: 'text-muted text-mono cons-matrix-text' });
+const matrixEl = h('div', { className: 'cons-box cons-unified-matrix' }, [
+h('div', { className: 'cons-split-3' }, [
+h('div', { className: 'cons-col' }, [
+shareLabelEl,
+h('div', { className: 'cons-baseline' }, [sharePctEl, shareCallsEl]),
+]),
+h('div', { className: 'cons-col is-bordered-col' }, [
+estLabelEl,
+h('div', { className: 'cons-baseline' }, [estValEl]),
+]),
+h('div', { className: 'cons-col is-bordered-col' }, [
+blockedLabelEl,
+h('div', { className: 'cons-baseline' }, [blockedValEl]),
+]),
+]),
+h('div', { className: 'cons-split-3 cons-matrix-bottom' }, [
+h('div', { className: 'cons-col' }, [
+h('span', { className: 'legend-left text-muted cons-matrix-text' }, [
+h('span', { className: 'dot-swatch safety-dot-normal' }),
+normalLabelEl,
+]),
+h('div', { className: 'cons-baseline' }, [normalValEl, normalPctEl]),
+]),
+h('div', { className: 'cons-col is-bordered-col' }, [
+h('span', { className: 'legend-left text-muted cons-matrix-text' }, [
+h('span', { className: 'dot-swatch safety-dot-precheck' }),
+flashLabelEl,
+]),
+h('div', { className: 'cons-baseline' }, [flashValEl, flashPctEl]),
+]),
+h('div', { className: 'cons-col is-bordered-col' }, [
+h('span', { className: 'legend-left text-muted cons-matrix-text' }, [
+h('span', { className: 'dot-swatch safety-dot-heavy' }),
+heavyLabelEl,
+]),
+h('div', { className: 'cons-baseline' }, [heavyValEl, heavyPctEl]),
+]),
+]),
+]);
+const segVisibleEl = h('div', { className: 'progress-seg safety-seg-normal' });
+const segFlashEl = h('div', { className: 'progress-seg safety-seg-precheck' });
+const segHeavyEl = h('div', { className: 'progress-seg safety-seg-heavy' });
+const shareBarEl = h(
+'div',
+{ className: 'progress-track cons-seg-bar', hidden: true },
+[segVisibleEl, segFlashEl, segHeavyEl]
+);
+shareBarEl.hidden = true;
+const emptyEl = h('div', { className: 'safety-empty-state', hidden: true });
+emptyEl.hidden = true;
+const rootEl = h('section', { className: 'panel safety-monitor-panel', hidden: true }, [
+h('div', { className: 'panel-header safety-monitor-head' }, [
+h('span', { className: 'panel-title safety-monitor-title' }, [
+titleEl,
+helpBtnEl,
+alertTagEl,
+]),
+scopeBadgeEl,
+]),
+helpPopoverEl,
+matrixEl,
+shareBarEl,
+emptyEl,
+]);
+rootEl.hidden = true;
+function render() {
+const { enabled, safetyMonitor, safetyRange, rangeKey, rangeLabel, dateSpan } = latestState;
+const sig = buildSafetyCardSignature({
+enabled,
+safetyMonitor,
+safetyRange,
+rangeKey,
+rangeLabel,
+dateSpan,
+});
+if (sig === lastSig) return;
+lastSig = sig;
+const shouldShow = enabled === true;
+rootEl.hidden = !shouldShow;
+patchAttr(rootEl, 'hidden', !shouldShow);
+if (!shouldShow) {
+if (helpPopOpen) setHelpPopOpen(false);
+return;
+}
+const { win: activeWin, fallbackWinKey } = resolveActiveSafetyWindow({
+safetyMonitor,
+safetyRange,
+rangeKey,
+});
+const alertKind = resolveSafetyMonitorAlert(safetyMonitor?.alerts);
+const retentionDays = Math.max(
+1,
+Number(activeWin.retentionDays || safetyMonitor?.retentionDays) || DEFAULT_RETENTION_DAYS
+);
+const isRetentionCapped = Boolean(activeWin.isRetentionCapped);
+patchText(titleEl, t('safety.cardTitle'));
+const disclaimerText = t('safety.disclaimer');
+patchAttr(helpBtnEl, 'aria-label', disclaimerText);
+patchText(helpPopMainEl, disclaimerText);
+const scopeText = resolveScopeBadgeText({
+rangeKey: rangeKey || activeWin.rangeKey || '',
+rangeLabel,
+dateSpan,
+fallbackWinKey,
+isRetentionCapped,
+retentionDays,
+});
+patchText(scopeBadgeEl, scopeText);
+const flCalls = Math.max(0, Number(activeWin.flashLiteCalls) || 0);
+const heavyCalls = Math.max(0, Number(activeWin.heavyCalls) || 0);
+const totalStream = Math.max(0, Number(activeWin.totalStreamGen) || 0);
+const hiddenStream = Math.max(0, Number(activeWin.hiddenStreamGen) || 0);
+const totalMonitorCalls = flCalls + heavyCalls;
+const effHidden = hiddenStream > 0 ? hiddenStream : totalMonitorCalls;
+const effTotal = Math.max(totalStream, effHidden, totalMonitorCalls);
+const normalCalls = Math.max(0, effTotal - totalMonitorCalls);
+const hiddenPctNum = effTotal > 0 ? (effHidden / effTotal) * 100 : 0;
+const lowTok = Math.max(0, Number(activeWin.estInputTokensLower) || 0);
+const highTok = Math.max(0, Number(activeWin.estInputTokensUpper) || 0);
+const r429 = Math.max(0, Number(activeWin.rateLimit429Count) || 0);
+const fb = Math.max(0, Number(activeWin.fallbackCount) || 0);
+const blockedStr = formatSafetyBlockedDuration(activeWin.blockedMs);
+const fl5h = Math.max(0, Number(safetyMonitor?.window5h?.flashLiteCalls) || 0);
+const hasLive429 =
+r429 > 0 || Math.max(0, Number(safetyMonitor?.window5h?.rateLimit429Count) || 0) > 0;
+patchText(
+helpPopCapEl,
+t('safety.legendPrecheckTip', {
+used: fl5h || flCalls,
+cap: FLASH_LITE_5H_CAP_REF.toLocaleString('en-US'),
+})
+);
+patchText(helpPopStatusEl, t('safety.helpStatusMeta', { r429, fb }));
+helpPopRetentionEl.hidden = !isRetentionCapped;
+patchAttr(helpPopRetentionEl, 'hidden', !isRetentionCapped);
+if (isRetentionCapped) {
+patchText(helpPopRetentionEl, t('safety.scopeRetentionCapTip', { days: retentionDays }));
+}
+const isTrue429Alert = alertKind === 'fallback429' && hasLive429;
+const badgeText = isTrue429Alert
+? t('safety.alert429Badge')
+: alertKind === 'heavyBurst'
+? t('safety.alertBurstBadge')
+: alertKind === 'nearLimit'
+? t('safety.alertLimitBadge')
+: '';
+alertTagEl.hidden = !badgeText;
+patchAttr(alertTagEl, 'hidden', !badgeText);
+patchText(alertTagEl, badgeText);
+patchClasses(alertTagEl, {
+'state-danger': isTrue429Alert,
+'state-warn': alertKind === 'heavyBurst' || alertKind === 'nearLimit',
+});
+const hasAnyActivity = totalMonitorCalls > 0 || r429 > 0 || fb > 0;
+patchClasses(rootEl, { 'is-empty': !hasAnyActivity });
+matrixEl.hidden = !hasAnyActivity;
+patchAttr(matrixEl, 'hidden', !hasAnyActivity);
+emptyEl.hidden = hasAnyActivity;
+patchAttr(emptyEl, 'hidden', hasAnyActivity);
+if (!hasAnyActivity) {
+shareBarEl.hidden = true;
+patchAttr(shareBarEl, 'hidden', true);
+patchText(
+emptyEl,
+isRetentionCapped
+? t('safety.emptyWindowCapped', { days: retentionDays })
+: t('safety.emptyWindow')
+);
+return;
+}
+patchText(shareLabelEl, t('safety.metricShareTitle'));
+patchText(
+sharePctEl,
+totalStream > 0 ? `${formatPctNumber(hiddenPctNum)}%` : `${effHidden}`
+);
+patchText(shareCallsEl, totalStream > 0 ? t('cons.callsCount', { calls: effHidden }) : '');
+patchText(estLabelEl, t('safety.metricEstTokens'));
+patchText(
+estValEl,
+highTok > 0 ? `~${formatTokens(lowTok)}–${formatTokens(highTok)}` : '--'
+);
+patchText(blockedLabelEl, t('safety.metricBlocked'));
+patchText(blockedValEl, blockedStr);
+let normalPct = 0;
+let flashPct = 0;
+let heavyPct = 0;
+if (effTotal > 0) {
+const scaled = scaleBucketsExact(
+{ normal: normalCalls, flash: flCalls, heavy: heavyCalls },
+['normal', 'flash', 'heavy'],
+1000
+);
+normalPct = +(scaled.normal / 10).toFixed(1);
+flashPct = +(scaled.flash / 10).toFixed(1);
+heavyPct = +(scaled.heavy / 10).toFixed(1);
+}
+patchText(normalLabelEl, t('safety.legendNormal'));
+patchText(normalValEl, String(normalCalls));
+patchText(normalPctEl, effTotal > 0 ? `${normalPct}%` : '');
+patchText(flashLabelEl, t('safety.legendPrecheck'));
+patchText(flashValEl, String(flCalls));
+patchText(flashPctEl, effTotal > 0 ? `${flashPct}%` : '');
+patchText(heavyLabelEl, t('safety.legendHeavy'));
+patchText(heavyValEl, String(heavyCalls));
+patchText(heavyPctEl, effTotal > 0 ? `${heavyPct}%` : '');
+const hasBar = effTotal > 0 && totalMonitorCalls > 0;
+shareBarEl.hidden = !hasBar;
+patchAttr(shareBarEl, 'hidden', !hasBar);
+if (hasBar) {
+const visW = Math.max(0, (normalCalls / effTotal) * 100);
+const flW = Math.max(0, (flCalls / effTotal) * 100);
+const hvW = Math.max(0, 100 - visW - flW);
+patchStyleVar(segVisibleEl, '--seg-w', `${+visW.toFixed(2)}%`);
+patchStyleVar(segFlashEl, '--seg-w', `${+flW.toFixed(2)}%`);
+patchStyleVar(segHeavyEl, '--seg-w', `${+hvW.toFixed(2)}%`);
+}
+}
+function update({
+enabled = true,
+safetyMonitor = null,
+safetyRange = null,
+rangeKey = '',
+rangeLabel = '',
+dateSpan = '',
+} = {}) {
+latestState = {
+enabled: enabled !== false,
+safetyMonitor: safetyMonitor || null,
+safetyRange: safetyRange || null,
+rangeKey: String(rangeKey || ''),
+rangeLabel: String(rangeLabel || ''),
+dateSpan: String(dateSpan || ''),
+};
+render();
+}
+function refreshLabels() {
+lastSig = '';
+render();
+}
+return {
+el: rootEl,
+refs: {
+update,
+refreshLabels,
+alertTagEl,
+scopeBadgeEl,
+helpBtnEl,
+helpPopoverEl,
+shareBarEl,
+},
+};
+},
+});
+return { resolveSafetyMonitorAlert, SafetyMonitorCard };
+})();
 const { buildStructurePreviewTelemetry } = (() => {
 function buildStructurePreviewTelemetry(
 baseSettings = {},
@@ -24379,6 +27683,7 @@ rawModel: 'MODEL_PLACEHOLDER_M37',
 modelUpstream: 'gemini-4-carbon-high',
 upstreamModel: 'gemini-4-carbon-high',
 tokPerSec: 68.4,
+streamTokPerSec: 124.0,
 ttftSec: 1.15,
 totalDurationSec: 12.6,
 streamDurationSec: 11.45,
@@ -24402,6 +27707,35 @@ isLatestTurn: true,
 isRootLatestTurn: true,
 turnPrompt: promptLatest,
 rootTurnPrompt: promptLatest,
+hasToolCalls: true,
+safetyReview: {
+tier: 'light',
+lightCalls: 1,
+heavyCalls: 0,
+blockedMs: 1850,
+heavyTrajChars: 0,
+estInputTokensLower: 0,
+estInputTokensUpper: 0,
+triggeredCount: 0,
+rateLimit429Count: 0,
+fallbackCount: 0,
+failedCount: 0,
+maxSeverity: 0,
+maxConfidence: 10,
+triggerRules: ['edit_file'],
+riskSignals: [],
+reasons: [
+{
+tier: 'light',
+kind: 'cleared',
+severity: 0,
+confidence: 10,
+text: 'Routine edit to a local workspace file to update formatting rules; no risk signals present.',
+},
+],
+ambiguous: false,
+},
+safetyReviewSig: 'L:0:1:1850:0:0:0:0:0:edit_file:0:0::L:cleared:0:91:Routine edit to a local ',
 },
 {
 stepIndex: 8,
@@ -24418,6 +27752,7 @@ rawModel: 'MODEL_PLACEHOLDER_M42',
 modelUpstream: 'gemini-3.8-flash-n',
 upstreamModel: 'gemini-3.8-flash-n',
 tokPerSec: 96.2,
+streamTokPerSec: 149.2,
 ttftSec: 0.68,
 totalDurationSec: 5.4,
 streamDurationSec: 4.72,
@@ -24457,6 +27792,7 @@ rawModel: 'MODEL_PLACEHOLDER_M37',
 modelUpstream: 'gemini-4-carbon-high·Compact',
 upstreamModel: 'gemini-4-carbon-high',
 tokPerSec: 46.5,
+streamTokPerSec: 88.7,
 ttftSec: 3.4,
 totalDurationSec: 15.8,
 streamDurationSec: 12.4,
@@ -24496,6 +27832,7 @@ rawModel: 'MODEL_PLACEHOLDER_M667',
 modelUpstream: 'gemini-pro-orchestrator',
 upstreamModel: 'gemini-pro-orchestrator',
 tokPerSec: 17.8,
+streamTokPerSec: 67.8,
 ttftSec: 19.4,
 totalDurationSec: 31.2,
 streamDurationSec: 11.8,
@@ -24519,6 +27856,35 @@ isLatestTurn: false,
 isRootLatestTurn: false,
 turnPrompt: promptPrev,
 rootTurnPrompt: promptPrev,
+hasToolCalls: true,
+safetyReview: {
+tier: 'heavy',
+lightCalls: 1,
+heavyCalls: 1,
+blockedMs: 7400,
+heavyTrajChars: 301600,
+estInputTokensLower: 75400,
+estInputTokensUpper: 100533,
+triggeredCount: 0,
+rateLimit429Count: 0,
+fallbackCount: 0,
+failedCount: 0,
+maxSeverity: 6,
+maxConfidence: 9,
+triggerRules: ['unquoted_shell_operators'],
+riskSignals: ['Signal B'],
+reasons: [
+{
+tier: 'light',
+kind: 'escalated',
+severity: 6,
+confidence: 9,
+text: 'Command uses shell piping with BypassSandbox enabled, triggering Risk Signal B for oversight review.',
+},
+],
+ambiguous: false,
+},
+safetyReviewSig: 'H:1:1:7400:301600:0:0:0:0:unquoted_shell_operators:0:6:Signal B:L:escalated:6:100:Command uses shell pipin',
 },
 ];
 const mainAgent = {
@@ -24533,6 +27899,10 @@ stepCount: 16,
 speedSampleCount: 15,
 speedSummary: { sampleCount: 15, excludedCount: 1 },
 latestTokPerSec: 68.4,
+latestStreamTokPerSec: 124.0,
+latestStreamSec: 11.45,
+latestOutputTokens: 1420,
+latestThinkingTokens: 860,
 avgTokPerSec: 54.8,
 latestTtftSec: 1.15,
 avgTtftSec: 1.62,
@@ -24589,6 +27959,10 @@ stepCount: 8,
 speedSampleCount: 8,
 speedSummary: { sampleCount: 8, excludedCount: 0 },
 latestTokPerSec: 96.2,
+latestStreamTokPerSec: 149.2,
+latestStreamSec: 4.72,
+latestOutputTokens: 704,
+latestThinkingTokens: 240,
 avgTokPerSec: 88.5,
 latestTtftSec: 0.68,
 avgTtftSec: 0.82,
@@ -24786,6 +28160,22 @@ activeConversation: {
 cascadeId: 'mock-preview-conv',
 title: sessionTitle,
 hasSubagents: true,
+promptCache: {
+cascadeId: 'mock-preview-conv',
+title: sessionTitle,
+isMainRunning: false,
+hasRunningSubagents: false,
+waitingApproval: false,
+lastTouchMs: Date.now() - 80_000,
+lastStepIsCompaction: false,
+contextTokens: mainContext.totalTokens,
+contextLimitTokens: mainContext.limitTokens,
+contextPct: mainContext.usedPct,
+modelKey: 'MODEL_PLACEHOLDER_M429',
+modelGroupId: 'model:gemini-4-carbon',
+modelFamily: 'Gemini',
+modelLabel: 'Gemini 4 Carbon',
+},
 agents: [mainAgent, subAgent1],
 aggregated,
 recentSteps: mockSteps,
@@ -25590,6 +28980,483 @@ dismissBtnEl,
 },
 });
 return { BridgeStatusNotice };
+})();
+const { PromptCacheAlertConfig } = (() => {
+function inferModelGroupFamily(model) {
+const combined = `${model?.id || ''} ${model?.label || ''}`.toLowerCase();
+if (/claude|anthropic|opus|sonnet|haiku|fable/.test(combined)) return 'Claude';
+if (/gpt|openai|\bo[134](?:[-_\s]|$)/.test(combined)) return 'GPT';
+if (/gemini|carbon|argon|neon|hydrogen|helix|flash|orchestrator/.test(combined)) return 'Gemini';
+return normalizePromptCacheFamilyName(model?.family);
+}
+function formatTtlDurationLabel(sec) {
+const n = Number(sec || 0);
+if (n <= 0) return t('settings.oth.promptCacheTtlOff');
+if (n % 60 === 0) {
+return t('settings.oth.promptCacheTtlMinutes', { count: Math.round(n / 60) });
+}
+return t('settings.oth.promptCacheTtlSeconds', { count: Math.round(n) });
+}
+function getFamilyDisplayLabel(family) {
+if (family === 'Other') return t('settings.oth.promptCacheFamilyOther');
+return t('settings.oth.promptCacheFamilyDefault', { family });
+}
+const PromptCacheAlertConfig = defineComponent({
+name: 'PromptCacheAlertConfig',
+setup({ getProps, onCleanup }) {
+let disposed = false;
+let latestSettings = null;
+let availableModels = [];
+let draftEnabled = false;
+let draftMinContextPct = DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+let draftWarnBeforeSec = 60;
+let draftOverlayAlert = true;
+let draftDesktopNotify = false;
+let draftFamilyTtlSec = { ...DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC };
+let draftModelTtlSec = {};
+let selectedTargetKey = 'family:Claude';
+let isExpanded = false;
+const savePatch = async (patch) => {
+const fn = getProps?.()?.onSavePatch;
+if (typeof fn === 'function') {
+await fn(patch);
+}
+};
+const toggleLabelEl = h('span', {
+className: 'settings-action-title',
+text: t('settings.oth.promptCacheAlertLabel'),
+});
+const toggleDescEl = h('span', {
+className: 'settings-action-desc',
+text: t('settings.oth.promptCacheAlertDesc'),
+});
+const expandBtnTextEl = h('span', { text: t('settings.oth.promptCacheExpandBtn') });
+const expandChevronEl = createSvgIcon('chevron-down', { size: 11 });
+const expandBtn = h(
+'button',
+{
+type: 'button',
+className: 'btn-secondary prompt-cache-expand-btn',
+'aria-expanded': 'false',
+hidden: true,
+onClick: (e) => {
+e?.stopPropagation?.();
+if (!draftEnabled) return;
+isExpanded = !isExpanded;
+renderControls();
+getProps?.()?.onLayoutChange?.();
+},
+},
+[expandBtnTextEl, expandChevronEl]
+);
+const enableToggle = ToggleSwitch({
+modelValue: 'off',
+ariaLabelKey: 'settings.oth.promptCacheAlertLabel',
+preset: 'enable',
+onUpdateModelValue: async (val) => {
+const nextEnabled = val === 'on';
+draftEnabled = nextEnabled;
+if (!nextEnabled) {
+isExpanded = false;
+}
+renderControls();
+getProps?.()?.onLayoutChange?.();
+await savePatch({ promptCacheAlertEnabled: nextEnabled });
+},
+});
+const masterActionsEl = h('div', { className: 'prompt-cache-master-actions' }, [
+expandBtn,
+enableToggle.el,
+]);
+const masterRowEl = h('div', { className: 'settings-action-block' }, [
+h('div', { className: 'settings-action-info' }, [toggleLabelEl, toggleDescEl]),
+masterActionsEl,
+]);
+const minCtxLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.oth.promptCacheMinCtxLabel'),
+});
+const minCtxSelect = CustomSelect({
+ariaLabel: t('settings.oth.promptCacheMinCtxLabel'),
+modelValue: String(DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT),
+options: [],
+onUpdateModelValue: async (val) => {
+const nextVal = normalizePromptCacheMinContextPct(Number(val));
+draftMinContextPct = nextVal;
+renderControls();
+await savePatch({ promptCacheMinContextPct: nextVal });
+},
+});
+const minCtxRowEl = h('div', { className: 'form-row' }, [minCtxLabelEl, minCtxSelect.el]);
+const warnBeforeLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.oth.promptCacheWarnBeforeLabel'),
+});
+const warnBeforeSelect = CustomSelect({
+ariaLabel: t('settings.oth.promptCacheWarnBeforeLabel'),
+modelValue: '60',
+options: [],
+onUpdateModelValue: async (val) => {
+const nextVal = normalizePromptCacheWarnBeforeSec(Number(val));
+draftWarnBeforeSec = nextVal;
+renderControls();
+await savePatch({ promptCacheWarnBeforeSec: nextVal });
+},
+});
+const warnBeforeRowEl = h('div', { className: 'form-row' }, [
+warnBeforeLabelEl,
+warnBeforeSelect.el,
+]);
+const overlayAlertLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.oth.promptCacheOverlayAlertLabel'),
+});
+const overlayAlertDescEl = h('span', {
+className: 'settings-action-desc',
+text: t('settings.oth.promptCacheOverlayAlertDesc'),
+});
+const overlayAlertToggle = ToggleSwitch({
+modelValue: 'on',
+ariaLabelKey: 'settings.oth.promptCacheOverlayAlertLabel',
+preset: 'enable',
+onUpdateModelValue: async (val) => {
+const nextVal = val === 'on';
+draftOverlayAlert = nextVal;
+renderControls();
+await savePatch({ promptCacheOverlayAlert: nextVal });
+},
+});
+const overlayAlertRowEl = h('div', { className: 'settings-action-block prompt-cache-subrow' }, [
+h('div', { className: 'settings-action-info' }, [overlayAlertLabelEl, overlayAlertDescEl]),
+overlayAlertToggle.el,
+]);
+const desktopNotifyLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.oth.promptCacheDesktopNotifyLabel'),
+});
+const desktopNotifyDescEl = h('span', {
+className: 'settings-action-desc',
+text: t('settings.oth.promptCacheDesktopNotifyDesc'),
+});
+const desktopNotifyToggle = ToggleSwitch({
+modelValue: 'off',
+ariaLabelKey: 'settings.oth.promptCacheDesktopNotifyLabel',
+preset: 'enable',
+onUpdateModelValue: async (val) => {
+const nextVal = val === 'on';
+draftDesktopNotify = nextVal;
+renderControls();
+await savePatch({ promptCacheDesktopNotify: nextVal });
+},
+});
+const desktopNotifyRowEl = h('div', { className: 'settings-action-block prompt-cache-subrow' }, [
+h('div', { className: 'settings-action-info' }, [desktopNotifyLabelEl, desktopNotifyDescEl]),
+desktopNotifyToggle.el,
+]);
+const targetLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.oth.promptCacheModelTargetLabel'),
+});
+const targetSelect = CustomSelect({
+className: 'prompt-cache-target-select',
+ariaLabel: t('settings.oth.promptCacheModelTargetLabel'),
+searchable: true,
+searchThreshold: 6,
+modelValue: selectedTargetKey,
+options: [],
+onUpdateModelValue: (val) => {
+if (!val) return;
+selectedTargetKey = String(val);
+renderControls();
+},
+});
+const targetRowEl = h('div', { className: 'form-row' }, [targetLabelEl, targetSelect.el]);
+const ttlLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.oth.promptCacheTtlLabel'),
+});
+const ttlSelect = CustomSelect({
+ariaLabel: t('settings.oth.promptCacheTtlLabel'),
+modelValue: '300',
+options: [],
+onUpdateModelValue: async (val) => {
+const raw = String(val || '');
+if (selectedTargetKey.startsWith('family:')) {
+const family = selectedTargetKey.slice('family:'.length);
+const nextFamily = {
+...draftFamilyTtlSec,
+[family]: Number(raw) === 0 ? 0 : Math.max(60, Math.round(Number(raw) || 300)),
+};
+draftFamilyTtlSec = normalizePromptCacheFamilyTtlSec(nextFamily);
+renderControls();
+await savePatch({ promptCacheFamilyTtlSec: draftFamilyTtlSec });
+return;
+}
+const modelId = selectedTargetKey;
+const nextModels = { ...draftModelTtlSec };
+if (raw === 'inherit') {
+delete nextModels[modelId];
+} else {
+nextModels[modelId] = Number(raw) === 0 ? 0 : Math.max(60, Math.round(Number(raw) || 300));
+}
+draftModelTtlSec = normalizePromptCacheModelTtlSec(nextModels);
+renderControls();
+await savePatch({ promptCacheModelTtlSec: draftModelTtlSec });
+},
+});
+const ttlRowEl = h('div', { className: 'form-row' }, [ttlLabelEl, ttlSelect.el]);
+const estimateHintEl = h('span', {
+className: 'settings-hint-text prompt-cache-estimate-hint',
+text: t('settings.oth.promptCacheEstimateHint'),
+});
+const configBoxEl = h('div', { className: 'prompt-cache-config-box', hidden: true }, [
+minCtxRowEl,
+warnBeforeRowEl,
+overlayAlertRowEl,
+desktopNotifyRowEl,
+targetRowEl,
+ttlRowEl,
+estimateHintEl,
+]);
+const rootEl = h('div', { className: 'prompt-cache-settings-group' }, [
+masterRowEl,
+configBoxEl,
+]);
+function collectTargetEntries() {
+const entries = PROMPT_CACHE_FAMILIES.map((family) => ({
+key: `family:${family}`,
+kind: 'family',
+family,
+label: getFamilyDisplayLabel(family),
+}));
+const seenModelIds = new Set();
+for (const m of Array.isArray(availableModels) ? availableModels : []) {
+const id = String(m?.id || '').trim();
+if (!id || seenModelIds.has(id)) continue;
+seenModelIds.add(id);
+entries.push({
+key: id,
+kind: 'model',
+family: inferModelGroupFamily(m),
+label: String(m.label || id.replace(/^model:/, '')),
+});
+}
+for (const savedId of Object.keys(draftModelTtlSec || {})) {
+if (seenModelIds.has(savedId)) continue;
+seenModelIds.add(savedId);
+entries.push({
+key: savedId,
+kind: 'model',
+family: inferModelGroupFamily({ id: savedId }),
+label: savedId.replace(/^model:/, ''),
+});
+}
+return entries;
+}
+function buildCompactSummaryText() {
+const pctText =
+draftMinContextPct <= 0
+? t('settings.oth.promptCacheMinCtxAny')
+: t('settings.oth.promptCacheMinCtxPct', { pct: draftMinContextPct });
+const warnText = t('settings.oth.promptCacheTtlSeconds', { count: draftWarnBeforeSec });
+return t('settings.oth.promptCacheCollapsedSummary', {
+pct: pctText,
+warn: warnText,
+});
+}
+function renderControls() {
+if (disposed) return;
+enableToggle.setProps({ modelValue: draftEnabled ? 'on' : 'off' });
+if (!draftEnabled) {
+isExpanded = false;
+}
+const showBox = draftEnabled && isExpanded;
+patchAttr(expandBtn, 'hidden', !draftEnabled);
+patchAttr(expandBtn, 'aria-expanded', showBox ? 'true' : 'false');
+patchText(
+expandBtnTextEl,
+showBox
+? t('settings.oth.promptCacheCollapseBtn')
+: t('settings.oth.promptCacheExpandBtn')
+);
+patchSvgIcon(expandChevronEl, showBox ? 'chevron-up' : 'chevron-down');
+patchText(
+toggleDescEl,
+draftEnabled && !showBox
+? buildCompactSummaryText()
+: t('settings.oth.promptCacheAlertDesc')
+);
+const wasHidden = configBoxEl.hasAttribute('hidden');
+patchAttr(configBoxEl, 'hidden', !showBox);
+if (!showBox) {
+minCtxSelect.close();
+warnBeforeSelect.close();
+targetSelect.close();
+ttlSelect.close();
+if (!wasHidden) getProps?.()?.onLayoutChange?.();
+return;
+}
+const minCtxValues = PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS.includes(draftMinContextPct)
+? [...PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS]
+: [...PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS, draftMinContextPct].sort((a, b) => a - b);
+minCtxSelect.setProps({
+ariaLabel: t('settings.oth.promptCacheMinCtxLabel'),
+modelValue: String(draftMinContextPct),
+options: minCtxValues.map((val) => ({
+value: String(val),
+label:
+val <= 0
+? t('settings.oth.promptCacheMinCtxAny')
+: t('settings.oth.promptCacheMinCtxPct', { pct: val }),
+})),
+});
+const warnValues = PROMPT_CACHE_WARN_BEFORE_PRESETS.includes(draftWarnBeforeSec)
+? [...PROMPT_CACHE_WARN_BEFORE_PRESETS]
+: [...PROMPT_CACHE_WARN_BEFORE_PRESETS, draftWarnBeforeSec].sort((a, b) => a - b);
+warnBeforeSelect.setProps({
+ariaLabel: t('settings.oth.promptCacheWarnBeforeLabel'),
+modelValue: String(draftWarnBeforeSec),
+options: warnValues.map((sec) => ({
+value: String(sec),
+label: t('settings.oth.promptCacheTtlSeconds', { count: sec }),
+})),
+});
+overlayAlertToggle.setProps({ modelValue: draftOverlayAlert ? 'on' : 'off' });
+desktopNotifyToggle.setProps({ modelValue: draftDesktopNotify ? 'on' : 'off' });
+const targets = collectTargetEntries();
+if (!targets.some((item) => item.key === selectedTargetKey)) {
+selectedTargetKey = 'family:Claude';
+}
+const activeTarget = targets.find((item) => item.key === selectedTargetKey) || targets[0];
+targetSelect.setProps({
+ariaLabel: t('settings.oth.promptCacheModelTargetLabel'),
+modelValue: activeTarget.key,
+options: targets.map((item) => {
+if (item.kind === 'family') {
+const sec = Number(draftFamilyTtlSec[item.family] ?? 0);
+return {
+value: item.key,
+label: item.label,
+meta: formatTtlDurationLabel(sec),
+};
+}
+const hasOverride = Object.prototype.hasOwnProperty.call(draftModelTtlSec, item.key);
+const famSec = Number(draftFamilyTtlSec[item.family] ?? 0);
+const meta = hasOverride
+? Number(draftModelTtlSec[item.key]) <= 0
+? t('settings.oth.promptCacheTtlOff')
+: t('settings.oth.promptCacheTtlCustomMeta', {
+duration: formatTtlDurationLabel(draftModelTtlSec[item.key]),
+})
+: t('settings.oth.promptCacheTtlInheritMeta', {
+duration: formatTtlDurationLabel(famSec),
+});
+return {
+value: item.key,
+label: item.label,
+meta,
+};
+}),
+});
+const isFamily = activeTarget.kind === 'family';
+const famSec = Number(draftFamilyTtlSec[activeTarget.family] ?? 0);
+const hasOverride =
+!isFamily && Object.prototype.hasOwnProperty.call(draftModelTtlSec, activeTarget.key);
+const activeTtlVal = isFamily
+? String(famSec)
+: hasOverride
+? String(draftModelTtlSec[activeTarget.key])
+: 'inherit';
+const numericVal = activeTtlVal !== 'inherit' ? Number(activeTtlVal) : null;
+const presetSeconds =
+numericVal !== null &&
+Number.isFinite(numericVal) &&
+!PROMPT_CACHE_TTL_PRESET_SECONDS.includes(numericVal)
+? [...PROMPT_CACHE_TTL_PRESET_SECONDS, numericVal].sort((a, b) => a - b)
+: [...PROMPT_CACHE_TTL_PRESET_SECONDS];
+const ttlOptions = [];
+if (!isFamily) {
+ttlOptions.push({
+value: 'inherit',
+label: t('settings.oth.promptCacheTtlInheritOption', {
+duration: formatTtlDurationLabel(famSec),
+}),
+});
+}
+for (const sec of presetSeconds) {
+ttlOptions.push({
+value: String(sec),
+label: formatTtlDurationLabel(sec),
+});
+}
+ttlSelect.setProps({
+ariaLabel: t('settings.oth.promptCacheTtlLabel'),
+modelValue: activeTtlVal,
+options: ttlOptions,
+});
+if (wasHidden) getProps?.()?.onLayoutChange?.();
+}
+function update({ settings, models } = {}) {
+if (Array.isArray(models)) {
+availableModels = models;
+}
+if (settings && typeof settings === 'object') {
+latestSettings = settings;
+draftEnabled = normalizePromptCacheAlertEnabled(settings.promptCacheAlertEnabled);
+draftMinContextPct = normalizePromptCacheMinContextPct(
+settings.promptCacheMinContextPct
+);
+draftWarnBeforeSec = normalizePromptCacheWarnBeforeSec(settings.promptCacheWarnBeforeSec);
+draftOverlayAlert = normalizePromptCacheOverlayAlert(settings.promptCacheOverlayAlert);
+draftDesktopNotify = normalizePromptCacheDesktopNotify(settings.promptCacheDesktopNotify);
+draftFamilyTtlSec = normalizePromptCacheFamilyTtlSec(settings.promptCacheFamilyTtlSec);
+draftModelTtlSec = normalizePromptCacheModelTtlSec(settings.promptCacheModelTtlSec);
+}
+renderControls();
+}
+function refreshLabels() {
+patchText(toggleLabelEl, t('settings.oth.promptCacheAlertLabel'));
+patchText(toggleDescEl, t('settings.oth.promptCacheAlertDesc'));
+patchText(minCtxLabelEl, t('settings.oth.promptCacheMinCtxLabel'));
+patchText(warnBeforeLabelEl, t('settings.oth.promptCacheWarnBeforeLabel'));
+patchText(overlayAlertLabelEl, t('settings.oth.promptCacheOverlayAlertLabel'));
+patchText(overlayAlertDescEl, t('settings.oth.promptCacheOverlayAlertDesc'));
+patchText(desktopNotifyLabelEl, t('settings.oth.promptCacheDesktopNotifyLabel'));
+patchText(desktopNotifyDescEl, t('settings.oth.promptCacheDesktopNotifyDesc'));
+patchText(targetLabelEl, t('settings.oth.promptCacheModelTargetLabel'));
+patchText(ttlLabelEl, t('settings.oth.promptCacheTtlLabel'));
+patchText(estimateHintEl, t('settings.oth.promptCacheEstimateHint'));
+if (latestSettings) renderControls();
+}
+onCleanup(() => {
+disposed = true;
+enableToggle.destroy();
+minCtxSelect.destroy();
+warnBeforeSelect.destroy();
+overlayAlertToggle.destroy();
+desktopNotifyToggle.destroy();
+targetSelect.destroy();
+ttlSelect.destroy();
+});
+return {
+el: rootEl,
+refs: {
+enableToggle,
+expandBtn,
+configBoxEl,
+minCtxSelect,
+warnBeforeSelect,
+overlayAlertToggle,
+desktopNotifyToggle,
+targetSelect,
+ttlSelect,
+update,
+refreshLabels,
+},
+};
+},
+});
+return { PromptCacheAlertConfig };
 })();
 const { SessionMigrationCard } = (() => {
 const SMIG_OUTSIDE_PROJECT_ID = 'outside-of-project';
@@ -26497,6 +30364,8 @@ let draftPrismCodeFont = 'default';
 let draftPrismLigatures = false;
 let draftPrismHomeRipple = true;
 let draftPrismSmoothCaret = true;
+let draftPrismComposerDrafts = 'off';
+let draftPrismHostPerf = 'off';
 let draftPrismEffortSlider = 'auto';
 let draftPrismWorkbench = 'on';
 let draftPrismHomeStudio = 'on';
@@ -26710,6 +30579,14 @@ const smoothCaretSwitch = mkOptSwitch('settings.prism.smoothCaret', (on) => {
 draftPrismSmoothCaret = on;
 void savePrismPatch({ prismSmoothCaret: on });
 });
+const composerDraftsSwitch = mkOptSwitch('settings.prism.composerDrafts', (on) => {
+draftPrismComposerDrafts = on ? 'on' : 'off';
+void savePrismPatch({ prismComposerDrafts: draftPrismComposerDrafts });
+});
+const hostPerfSwitch = mkOptSwitch('settings.prism.hostPerf', (on) => {
+draftPrismHostPerf = on ? 'on' : 'off';
+void savePrismPatch({ prismHostPerf: draftPrismHostPerf });
+});
 const effortSliderSwitch = mkOptSwitch('settings.prism.effortSlider', (on) => {
 draftPrismEffortSlider = on ? 'auto' : 'off';
 void savePrismPatch({ prismEffortSlider: draftPrismEffortSlider });
@@ -26827,6 +30704,14 @@ homeRippleSwitch.el,
 h('div', { className: 'form-row' }, [
 h('span', { className: 'form-label', text: t('settings.prism.smoothCaret') }),
 smoothCaretSwitch.el,
+]),
+h('div', { className: 'form-row' }, [
+h('span', { className: 'form-label', text: t('settings.prism.composerDrafts') }),
+composerDraftsSwitch.el,
+]),
+h('div', { className: 'form-row' }, [
+h('span', { className: 'form-label', text: t('settings.prism.hostPerf') }),
+hostPerfSwitch.el,
 ]),
 h('div', { className: 'form-row' }, [
 h('span', { className: 'form-label', text: t('settings.prism.effortSlider') }),
@@ -27023,6 +30908,8 @@ draftPrismCodeFont = settings.prismCodeFont || 'default';
 draftPrismLigatures = settings.prismCodeLigatures === true;
 draftPrismHomeRipple = settings.prismHomeRipple !== false;
 draftPrismSmoothCaret = settings.prismSmoothCaret !== false;
+draftPrismComposerDrafts = settings.prismComposerDrafts === 'on' ? 'on' : 'off';
+draftPrismHostPerf = settings.prismHostPerf === 'on' ? 'on' : 'off';
 draftPrismEffortSlider = settings.prismEffortSlider || 'auto';
 draftPrismWorkbench = settings.prismWorkbenchEnhancer === 'off' ? 'off' : 'on';
 draftPrismHomeStudio = settings.prismHomeStudio === 'off' ? 'off' : 'on';
@@ -27058,6 +30945,8 @@ prismMascotSelect.setValue(
 ligaturesSwitch.setValue(draftPrismLigatures ? 'on' : 'off');
 homeRippleSwitch.setValue(draftPrismHomeRipple ? 'on' : 'off');
 smoothCaretSwitch.setValue(draftPrismSmoothCaret ? 'on' : 'off');
+composerDraftsSwitch.setValue(draftPrismComposerDrafts);
+hostPerfSwitch.setValue(draftPrismHostPerf);
 effortSliderSwitch.setValue(draftPrismEffortSlider === 'off' ? 'off' : 'on');
 workbenchSwitch.setValue(draftPrismWorkbench);
 homeStudioSwitch.setValue(draftPrismHomeStudio);
@@ -27180,6 +31069,8 @@ prismMascotSelect.destroy();
 ligaturesSwitch.destroy();
 homeRippleSwitch.destroy();
 smoothCaretSwitch.destroy();
+composerDraftsSwitch.destroy();
+hostPerfSwitch.destroy();
 effortSliderSwitch.destroy();
 workbenchSwitch.destroy();
 homeStudioSwitch.destroy();
@@ -27235,6 +31126,20 @@ return [
 { value: 'auto', label: t('settings.str.contextAgentAuto') },
 ];
 }
+function getQuotaResetTimeFormatOptions() {
+return [
+{ value: 'relative', label: t('settings.str.quotaResetTimeRelative') },
+{ value: 'exact', label: t('settings.str.quotaResetTimeExact') },
+];
+}
+function getQuotaPaceMarkerOptions() {
+return [
+{ value: 'off', label: t('settings.str.quotaPaceOff') },
+{ value: 'overpace', label: t('settings.str.quotaPaceOverpace') },
+{ value: 'weekly', label: t('settings.str.quotaPaceWeekly') },
+{ value: 'all', label: t('settings.str.quotaPaceAll') },
+];
+}
 function isSameList(a, b) {
 if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
 for (let i = 0; i < a.length; i += 1) {
@@ -27253,6 +31158,12 @@ switch (slotKey) {
 case 'tps': {
 const val = Number.isFinite(Number(safeCtx.tps)) ? Number(safeCtx.tps).toFixed(1) : '68.4';
 return { prefix: '', text: `${val} t/s`, tone: 'good', pillPct: null };
+}
+case 'stream_tps': {
+const val = Number.isFinite(Number(safeCtx.streamTps))
+? Number(safeCtx.streamTps).toFixed(1)
+: '124.0';
+return { prefix: '', text: t('fmt.cliStream', { val }), tone: 'good', pillPct: null };
 }
 case 'avg_tps': {
 const val = Number.isFinite(Number(safeCtx.avgTps)) ? Number(safeCtx.avgTps).toFixed(1) : '59.6';
@@ -27282,6 +31193,14 @@ const pct = Number.isFinite(Number(safeCtx.cacheHitPct))
 return {
 prefix: '',
 text: `cache ${pct}%`,
+tone: 'good',
+pillPct: null,
+};
+}
+case 'cache_ttl': {
+return {
+prefix: t('fmt.capsuleCacheTtlPrefix'),
+text: '3m40s',
 tone: 'good',
 pillPct: null,
 };
@@ -27376,10 +31295,13 @@ let draftTopbarSlots = [...DEFAULT_CLIENT_TOPBAR_SLOTS];
 let draftHoverModules = [...DEFAULT_CLIENT_HOVER_MODULES];
 let draftOverviewModules = [...DEFAULT_CLIENT_OVERVIEW_MODULES];
 let draftOverviewMetrics = [...DEFAULT_CLIENT_OVERVIEW_METRICS];
+let draftQuotaResetTimeFormat = DEFAULT_QUOTA_RESET_TIME_FORMAT;
+let draftQuotaPaceMarker = DEFAULT_QUOTA_PACE_MARKER;
 let draftShowStepTurnRail = false;
 let draftShowStepAgentBadge = true;
 let draftShowStepSpeedColor = false;
 let draftShowStepFilterToolbar = false;
+let draftShowStepSafetyReview = false;
 let draftStepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
 let rawStepTokenComboText = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
 let draftStepColumns = [...DEFAULT_CLIENT_STEP_COLUMNS];
@@ -27419,10 +31341,13 @@ topbarCapsuleSlots: draftTopbarSlots,
 hoverModules: draftHoverModules,
 overviewModules: draftOverviewModules,
 overviewMetrics: draftOverviewMetrics,
+quotaResetTimeFormat: draftQuotaResetTimeFormat,
+quotaPaceMarker: draftQuotaPaceMarker,
 showStepTurnRail: draftShowStepTurnRail,
 showStepAgentBadge: draftShowStepAgentBadge,
 showStepSpeedColor: draftShowStepSpeedColor,
 showStepFilterToolbar: draftShowStepFilterToolbar,
+showStepSafetyReview: draftShowStepSafetyReview,
 stepTokenComboFormat: draftStepTokenComboFormat,
 stepTableColumns: draftStepColumns,
 },
@@ -27963,6 +31888,8 @@ items: draftTopbarSlots,
 options: getCapsuleMetricOptions({
 quotas: latestQuotas,
 selectedSlots: draftTopbarSlots,
+settings: latestSettings,
+includeCacheTtl: true,
 }),
 addBtnTextFn: (count, max) => t('settings.str.addCapsuleSlot', { count, max }),
 });
@@ -28103,6 +32030,46 @@ className: 'settings-hint-text',
 hidden: true,
 text: t('settings.str.overviewMetricsInactiveHint'),
 });
+const quotaResetTimeFormatLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.str.quotaResetTimeFormatLabel'),
+});
+const quotaPaceMarkerLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.str.quotaPaceMarkerLabel'),
+});
+const quotaResetTimeFormatToggle = SegmentedControl({
+ariaLabel: t('settings.str.quotaResetTimeFormatLabel'),
+modelValue: draftQuotaResetTimeFormat,
+options: getQuotaResetTimeFormatOptions(),
+onUpdateModelValue: (val) => {
+const nextFmt = normalizeQuotaResetTimeFormat(val);
+if (nextFmt === draftQuotaResetTimeFormat) return;
+draftQuotaResetTimeFormat = nextFmt;
+syncOverviewSectionMeta();
+refreshHoverPreview();
+props.onLayoutChange?.();
+void persistStructurePatch(overviewSection, {
+quotaResetTimeFormat: draftQuotaResetTimeFormat,
+});
+},
+});
+const quotaPaceMarkerToggle = SegmentedControl({
+ariaLabel: t('settings.str.quotaPaceMarkerLabel'),
+modelValue: draftQuotaPaceMarker,
+options: getQuotaPaceMarkerOptions(),
+onUpdateModelValue: (val) => {
+const nextPace = normalizeQuotaPaceMarker(val);
+if (nextPace === draftQuotaPaceMarker) return;
+draftQuotaPaceMarker = nextPace;
+syncOverviewSectionMeta();
+refreshHoverPreview();
+props.onLayoutChange?.();
+void persistStructurePatch(overviewSection, {
+quotaPaceMarker: draftQuotaPaceMarker,
+});
+},
+});
 const overviewModulesList = EditableSlotList({
 items: draftOverviewModules,
 options: getOverviewModuleOptions(),
@@ -28153,13 +32120,18 @@ metCount: draftOverviewMetrics.length,
 onReset: () => {
 draftOverviewModules = [...DEFAULT_CLIENT_OVERVIEW_MODULES];
 draftOverviewMetrics = [...DEFAULT_CLIENT_OVERVIEW_METRICS];
+draftQuotaResetTimeFormat = DEFAULT_QUOTA_RESET_TIME_FORMAT;
+draftQuotaPaceMarker = DEFAULT_QUOTA_PACE_MARKER;
 syncOverviewSectionMeta();
+refreshHoverPreview();
 props.onLayoutChange?.();
 void persistStructurePatch(
 overviewSection,
 {
 overviewModules: [...DEFAULT_CLIENT_OVERVIEW_MODULES],
 overviewMetrics: [...DEFAULT_CLIENT_OVERVIEW_METRICS],
+quotaResetTimeFormat: DEFAULT_QUOTA_RESET_TIME_FORMAT,
+quotaPaceMarker: DEFAULT_QUOTA_PACE_MARKER,
 },
 'settings.resetDone'
 );
@@ -28168,6 +32140,15 @@ children: [
 overviewPreviewCanvas,
 h('div', { className: 'settings-divider' }),
 h('div', { className: 'form-row' }, [overviewModulesLabelEl, overviewModulesList.el]),
+h('div', { className: 'settings-divider' }),
+h('div', { className: 'settings-inline-row' }, [
+quotaResetTimeFormatLabelEl,
+quotaResetTimeFormatToggle.el,
+]),
+h('div', { className: 'settings-inline-row' }, [
+quotaPaceMarkerLabelEl,
+quotaPaceMarkerToggle.el,
+]),
 h('div', { className: 'settings-divider' }),
 h('div', { className: 'form-row' }, [
 overviewMetricsLabelEl,
@@ -28194,6 +32175,16 @@ items: draftOverviewMetrics,
 options: getOverviewMetricOptions(),
 addBtnTextFn: (count, max) => t('settings.str.addOverviewMetric', { count, max }),
 });
+quotaResetTimeFormatToggle.setProps({
+modelValue: draftQuotaResetTimeFormat,
+options: getQuotaResetTimeFormatOptions(),
+ariaLabel: t('settings.str.quotaResetTimeFormatLabel'),
+});
+quotaPaceMarkerToggle.setProps({
+modelValue: draftQuotaPaceMarker,
+options: getQuotaPaceMarkerOptions(),
+ariaLabel: t('settings.str.quotaPaceMarkerLabel'),
+});
 const metricsModuleActive = draftOverviewModules.includes('metrics');
 patchAttr(overviewMetricsHintEl, 'hidden', metricsModuleActive);
 overviewSection.refs.setBadge(
@@ -28204,7 +32195,9 @@ metCount: draftOverviewMetrics.length,
 );
 const isDefault =
 isSameList(draftOverviewModules, DEFAULT_CLIENT_OVERVIEW_MODULES) &&
-isSameList(draftOverviewMetrics, DEFAULT_CLIENT_OVERVIEW_METRICS);
+isSameList(draftOverviewMetrics, DEFAULT_CLIENT_OVERVIEW_METRICS) &&
+draftQuotaResetTimeFormat === DEFAULT_QUOTA_RESET_TIME_FORMAT &&
+draftQuotaPaceMarker === DEFAULT_QUOTA_PACE_MARKER;
 overviewSection.refs.setResetDisabled(isDefault);
 refreshOverviewPreview();
 }
@@ -28230,6 +32223,14 @@ text: t('settings.str.stepSpeedColorToggle'),
 const stepFilterToolbarLabelEl = h('span', {
 className: 'form-label',
 text: t('settings.str.stepFilterToolbarToggle'),
+});
+const stepSafetyReviewLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.str.stepSafetyReviewToggle'),
+});
+const stepSafetyReviewHintEl = h('span', {
+className: 'settings-hint-text',
+text: t('settings.str.stepSafetyReviewHint'),
 });
 const stepTokenComboLabelEl = h('span', {
 className: 'form-label',
@@ -28288,6 +32289,18 @@ draftShowStepFilterToolbar = val !== 'off';
 syncStepsSectionMeta();
 void persistStructurePatch(stepsSection, {
 showStepFilterToolbar: draftShowStepFilterToolbar,
+});
+},
+});
+const stepSafetyReviewToggle = ToggleSwitch({
+ariaLabelKey: 'settings.str.stepSafetyReviewToggle',
+preset: 'enable',
+modelValue: 'off',
+onUpdateModelValue: (val) => {
+draftShowStepSafetyReview = val !== 'off';
+syncStepsSectionMeta();
+void persistStructurePatch(stepsSection, {
+showStepSafetyReview: draftShowStepSafetyReview,
 });
 },
 });
@@ -28372,6 +32385,7 @@ draftShowStepTurnRail = false;
 draftShowStepAgentBadge = true;
 draftShowStepSpeedColor = false;
 draftShowStepFilterToolbar = false;
+draftShowStepSafetyReview = false;
 draftStepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
 rawStepTokenComboText = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
 stepTokenComboInput.value = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
@@ -28385,6 +32399,7 @@ showStepTurnRail: false,
 showStepAgentBadge: true,
 showStepSpeedColor: false,
 showStepFilterToolbar: false,
+showStepSafetyReview: false,
 stepTokenComboFormat: DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT,
 stepTableColumns: [...DEFAULT_CLIENT_STEP_COLUMNS],
 },
@@ -28410,6 +32425,11 @@ h('div', { className: 'settings-inline-row' }, [
 stepFilterToolbarLabelEl,
 stepFilterToolbarToggle.el,
 ]),
+h('div', { className: 'settings-inline-row' }, [
+stepSafetyReviewLabelEl,
+stepSafetyReviewToggle.el,
+]),
+stepSafetyReviewHintEl,
 h('div', { className: 'settings-divider' }),
 h('div', { className: 'form-row' }, [
 stepTokenComboLabelEl,
@@ -28447,6 +32467,7 @@ isMergedMultiAgents: true,
 showStepTurnRail: draftShowStepTurnRail,
 showStepAgentBadge: draftShowStepAgentBadge,
 showStepSpeedColor: draftShowStepSpeedColor,
+showStepSafetyReview: draftShowStepSafetyReview,
 stepTokenComboFormat: draftStepTokenComboFormat,
 displaySettings: mockData.settings,
 }
@@ -28465,6 +32486,9 @@ modelValue: draftShowStepSpeedColor ? 'on' : 'off',
 stepFilterToolbarToggle.setProps({
 modelValue: draftShowStepFilterToolbar ? 'on' : 'off',
 });
+stepSafetyReviewToggle.setProps({
+modelValue: draftShowStepSafetyReview ? 'on' : 'off',
+});
 if (document?.activeElement !== stepTokenComboInput) {
 stepTokenComboInput.value = rawStepTokenComboText;
 }
@@ -28479,6 +32503,7 @@ draftShowStepTurnRail === false &&
 draftShowStepAgentBadge === true &&
 draftShowStepSpeedColor === false &&
 draftShowStepFilterToolbar === false &&
+draftShowStepSafetyReview === false &&
 draftStepTokenComboFormat === DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT &&
 isSameList(draftStepColumns, DEFAULT_CLIENT_STEP_COLUMNS);
 stepsSection.refs.setResetDisabled(isDefault);
@@ -28562,10 +32587,13 @@ draftTopbarSlots = normalizeClientTopbarSlots(settings.topbarCapsuleSlots);
 draftHoverModules = normalizeClientHoverModules(settings.hoverModules);
 draftOverviewModules = normalizeClientOverviewModules(settings.overviewModules);
 draftOverviewMetrics = normalizeClientOverviewMetrics(settings.overviewMetrics);
+draftQuotaResetTimeFormat = normalizeQuotaResetTimeFormat(settings.quotaResetTimeFormat);
+draftQuotaPaceMarker = normalizeQuotaPaceMarker(settings.quotaPaceMarker);
 draftShowStepTurnRail = settings.showStepTurnRail === true;
 draftShowStepAgentBadge = settings.showStepAgentBadge !== false;
 draftShowStepSpeedColor = settings.showStepSpeedColor === true;
 draftShowStepFilterToolbar = settings.showStepFilterToolbar === true;
+draftShowStepSafetyReview = settings.showStepSafetyReview === true;
 draftStepTokenComboFormat = normalizeClientStepTokenComboFormat(
 settings.stepTokenComboFormat
 );
@@ -28600,6 +32628,8 @@ overviewSection.refs.setResetLabel(t('settings.resetBtn'));
 patchText(overviewModulesLabelEl, t('settings.str.overviewModulesLabel'));
 patchText(overviewMetricsLabelEl, t('settings.str.overviewMetricsLabel'));
 patchText(overviewMetricsHintEl, t('settings.str.overviewMetricsInactiveHint'));
+patchText(quotaResetTimeFormatLabelEl, t('settings.str.quotaResetTimeFormatLabel'));
+patchText(quotaPaceMarkerLabelEl, t('settings.str.quotaPaceMarkerLabel'));
 stepsSection.refs.setTitle(t('settings.str.stepsSection'));
 stepsSection.refs.setResetLabel(t('settings.resetBtn'));
 patchText(stepTurnRailLabelEl, t('settings.str.stepTurnRailToggle'));
@@ -28607,6 +32637,9 @@ patchText(stepAgentBadgeLabelEl, t('settings.str.stepAgentBadgeToggle'));
 patchText(stepSpeedColorLabelEl, t('settings.str.stepSpeedColorToggle'));
 patchText(stepFilterToolbarLabelEl, t('settings.str.stepFilterToolbarToggle'));
 stepFilterToolbarToggle.setProps({ ariaLabel: t('settings.str.stepFilterToolbarToggle') });
+patchText(stepSafetyReviewLabelEl, t('settings.str.stepSafetyReviewToggle'));
+patchText(stepSafetyReviewHintEl, t('settings.str.stepSafetyReviewHint'));
+stepSafetyReviewToggle.setProps({ ariaLabel: t('settings.str.stepSafetyReviewToggle') });
 patchText(stepTokenComboLabelEl, t('settings.str.stepTokenComboLabel'));
 patchText(stepTokenComboHintEl, t('settings.str.stepTokenComboHint'));
 patchAttr(stepTokenComboInput, 'placeholder', t('settings.str.stepTokenComboPlaceholder'));
@@ -28662,10 +32695,13 @@ topbarSlotsList.destroy();
 hoverModulesList.destroy();
 overviewModulesList.destroy();
 overviewMetricsList.destroy();
+quotaResetTimeFormatToggle.destroy();
+quotaPaceMarkerToggle.destroy();
 stepTurnRailToggle.destroy();
 stepAgentBadgeToggle.destroy();
 stepSpeedColorToggle.destroy();
 stepFilterToolbarToggle.destroy();
+stepSafetyReviewToggle.destroy();
 stepColumnsList.destroy();
 mountSection.destroy();
 hoverSection.destroy();
@@ -28696,10 +32732,13 @@ topbarSlotsList,
 hoverModulesList,
 overviewModulesList,
 overviewMetricsList,
+quotaResetTimeFormatToggle,
+quotaPaceMarkerToggle,
 stepTurnRailToggle,
 stepAgentBadgeToggle,
 stepSpeedColorToggle,
 stepFilterToolbarToggle,
+stepSafetyReviewToggle,
 stepColumnsList,
 mountSection,
 hoverSection,
@@ -28747,6 +32786,7 @@ name: 'SettingsOtherTab',
 setup({ onCleanup, getProps }) {
 let draftModelDisplayMode = 'short';
 let draftOrchestratorIdMode = 'compact';
+let draftDetectExternalQuotaUsage = false;
 let draftExperimentalQuotaReservation = true;
 let draftContextRiskAccepted = false;
 let acceptingContextRisk = false;
@@ -28762,6 +32802,7 @@ let contextModelId = '';
 let savingContextWindow = false;
 let contextFeedback = '';
 let modelTimer = null;
+let runtimeTimer = null;
 let expTimer = null;
 let maintTimer = null;
 let resetConfirmTimer = null;
@@ -28769,6 +32810,11 @@ let resetConfirmArmed = false;
 let isRebuilding = false;
 let isResetting = false;
 const modelStatusText = h('span', {
+className: 'text-muted',
+style: 'font-size: var(--fs-md);',
+text: '',
+});
+const runtimeStatusText = h('span', {
 className: 'text-muted',
 style: 'font-size: var(--fs-md);',
 text: '',
@@ -28783,6 +32829,19 @@ className: 'text-muted',
 style: 'font-size: var(--fs-md);',
 text: '',
 });
+function showRuntimeFeedback(text, autoClearMs = 1500) {
+if (runtimeTimer) {
+clearTimeout(runtimeTimer);
+runtimeTimer = null;
+}
+patchText(runtimeStatusText, text);
+if (text && autoClearMs > 0) {
+runtimeTimer = setTimeout(() => {
+runtimeTimer = null;
+patchText(runtimeStatusText, '');
+}, autoClearMs);
+}
+}
 function showExpFeedback(text, autoClearMs = 1500) {
 if (expTimer) {
 clearTimeout(expTimer);
@@ -28880,6 +32939,63 @@ modelStatusText,
 ]),
 h('div', { className: 'form-row' }, [modelFormatLabelEl, stepModelSelect.el]),
 h('div', { className: 'form-row' }, [orchFormatLabelEl, orchestratorIdSelect.el]),
+]);
+const runtimeTitleEl = h('span', { text: t('settings.oth.hostTitle') });
+const detectExternalQuotaLabelEl = h('span', {
+className: 'settings-action-title',
+text: t('settings.oth.detectExternalQuotaLabel'),
+});
+const detectExternalQuotaDescEl = h('span', {
+className: 'settings-action-desc',
+text: t('settings.oth.detectExternalQuotaDesc'),
+});
+const detectExternalQuotaToggle = ToggleSwitch({
+modelValue: 'off',
+ariaLabelKey: 'settings.oth.detectExternalQuotaLabel',
+preset: 'enable',
+onUpdateModelValue: async (val) => {
+const nextEnabled = val === 'on';
+draftDetectExternalQuotaUsage = nextEnabled;
+detectExternalQuotaToggle.setProps({ modelValue: nextEnabled ? 'on' : 'off' });
+showRuntimeFeedback(t('settings.saving'), 0);
+try {
+await saveSettingsPatch({ detectExternalQuotaUsage: nextEnabled });
+showRuntimeFeedback(t('settings.saved'), 1500);
+} catch {
+if (latestSettings) renderSettings(latestSettings);
+showRuntimeFeedback(t('settings.saveFailed'), 2500);
+}
+},
+});
+const promptCacheConfig = PromptCacheAlertConfig({
+onLayoutChange: () => getProps()?.onLayoutChange?.(),
+onSavePatch: async (patch) => {
+showRuntimeFeedback(t('settings.saving'), 0);
+try {
+await saveSettingsPatch(patch);
+showRuntimeFeedback(t('settings.saved'), 1500);
+} catch {
+if (latestSettings) renderSettings(latestSettings);
+showRuntimeFeedback(t('settings.saveFailed'), 2500);
+}
+},
+});
+const runtimePanel = h('section', { className: 'panel' }, [
+h('div', { className: 'panel-header' }, [
+h('span', { className: 'panel-title' }, [
+createSvgIcon('bolt', { size: 13 }),
+runtimeTitleEl,
+]),
+runtimeStatusText,
+]),
+h('div', { className: 'settings-action-block' }, [
+h('div', { className: 'settings-action-info' }, [
+detectExternalQuotaLabelEl,
+detectExternalQuotaDescEl,
+]),
+detectExternalQuotaToggle.el,
+]),
+promptCacheConfig.el,
 ]);
 const expTitleEl = h('span', { text: t('settings.oth.expTitle') });
 const quotaReserveLabelEl = h('span', {
@@ -29497,6 +33613,7 @@ getProps()?.onLayoutChange?.();
 });
 const rootEl = h('div', { className: 'settings-tab-stack' }, [
 modelPanel,
+runtimePanel,
 experimentalPanel,
 baselinePanel,
 maintPanel,
@@ -29520,6 +33637,7 @@ settings.modelDisplayMode,
 settings.showUpstreamModel
 );
 draftOrchestratorIdMode = normalizeClientOrchestratorIdMode(settings.orchestratorIdMode);
+draftDetectExternalQuotaUsage = settings.detectExternalQuotaUsage === true;
 draftExperimentalQuotaReservation = normalizeClientExperimentalQuotaReservation(
 settings.experimentalQuotaReservation
 );
@@ -29538,6 +33656,10 @@ orchestratorIdSelect.setProps({
 modelValue: draftOrchestratorIdMode,
 options: getOrchestratorIdDisplayOptions(),
 });
+detectExternalQuotaToggle.setProps({
+modelValue: draftDetectExternalQuotaUsage ? 'on' : 'off',
+});
+promptCacheConfig.refs.update({ settings, models: contextWindowModels });
 quotaReserveToggle.setProps({
 modelValue: draftExperimentalQuotaReservation ? 'on' : 'off',
 });
@@ -29548,6 +33670,13 @@ function refreshLabels() {
 patchText(modelCardTitleEl, t('settings.oth.modelTitle'));
 patchText(modelFormatLabelEl, t('settings.oth.modelFormat'));
 patchText(orchFormatLabelEl, t('settings.oth.orchFormat'));
+patchText(runtimeTitleEl, t('settings.oth.hostTitle'));
+patchText(detectExternalQuotaLabelEl, t('settings.oth.detectExternalQuotaLabel'));
+patchText(detectExternalQuotaDescEl, t('settings.oth.detectExternalQuotaDesc'));
+detectExternalQuotaToggle.setProps({
+modelValue: draftDetectExternalQuotaUsage ? 'on' : 'off',
+});
+promptCacheConfig.refs.refreshLabels();
 patchText(expTitleEl, t('settings.oth.expTitle'));
 patchText(quotaReserveLabelEl, t('settings.oth.quotaReserveLabel'));
 patchText(quotaReserveBadgeEl, t('settings.oth.expBadge'));
@@ -29590,11 +33719,14 @@ sessionMigrationCard.refs.refreshLabels();
 }
 onCleanup(() => {
 if (modelTimer) clearTimeout(modelTimer);
+if (runtimeTimer) clearTimeout(runtimeTimer);
 if (expTimer) clearTimeout(expTimer);
 if (maintTimer) clearTimeout(maintTimer);
 if (resetConfirmTimer) clearTimeout(resetConfirmTimer);
 stepModelSelect.destroy();
 orchestratorIdSelect.destroy();
+detectExternalQuotaToggle.destroy();
+promptCacheConfig.destroy();
 quotaReserveToggle.destroy();
 ctxBridgeNotice.destroy();
 ctxMainToggle.destroy();
@@ -29608,6 +33740,8 @@ el: rootEl,
 refs: {
 stepModelSelect,
 orchestratorIdSelect,
+detectExternalQuotaToggle,
+promptCacheConfig,
 quotaReserveToggle,
 exportReserveLogBtn,
 ctxBridgeNotice,
@@ -30978,6 +35112,7 @@ h(
 monthlyCols.map((c) => c.el)
 ),
 ]);
+const safetyMonitorCard = SafetyMonitorCard();
 const scrollInner = h(
 'div',
 {
@@ -30989,6 +35124,7 @@ trendPanel,
 rankingPanel,
 sourcesPanel,
 monthlyPanel,
+safetyMonitorCard.el,
 ]
 );
 const viewScrollbar = CustomScrollbar({
@@ -31198,10 +35334,36 @@ focusRightEl,
 },
 };
 }
+function formatSafetyAvgDuration(rawMs) {
+const ms = Math.max(0, Number(rawMs) || 0);
+if (ms <= 0) return '';
+if (ms < 1000) return `${Math.round(ms)}ms`;
+return `${Number((ms / 1000).toFixed(1))}s`;
+}
 function updateBreakdownItemRow(refs, item, totalsCtx, sortMode = 'tokens') {
 const displayLabel = item.label || item.name || item.shortName || '—';
+const isEst = Boolean(item.isSafetyMonitor || item.isEstimated);
+const estLowIn = Math.max(0, Number(item.estInputTokensLower) || 0);
+const estHighIn = Math.max(0, Number(item.estInputTokensUpper) || 0);
+const estRangeText =
+isEst && estHighIn > 0
+? t('cons.safetyModelInRange', {
+low: formatTokensPrecise(estLowIn),
+high: formatTokensPrecise(estHighIn),
+})
+: '';
+const safetyAvgDur = isEst ? formatSafetyAvgDuration(item.safetyAvgMs) : '';
+const rowTitle = isEst
+? [
+item.title || displayLabel,
+estRangeText,
+safetyAvgDur ? t('cons.safetyModelAvgDur', { dur: safetyAvgDur }) : '',
+]
+.filter(Boolean)
+.join(' · ')
+: item.title || displayLabel;
 patchText(refs.nameTextEl, displayLabel);
-patchAttr(refs.nameEl, 'title', item.title || displayLabel);
+patchAttr(refs.nameEl, 'title', rowTitle);
 const total = Number(item.totalTokens || 0);
 const costVal = Number(item.costUsd || 0);
 const callsCount = Number(item.calls || 0);
@@ -31210,6 +35372,7 @@ callsCount > 0 && Number(item.unpricedCalls || 0) >= callsCount && !(costVal > 0
 const costText = formatUsd(isAllUnpriced ? null : costVal, {
 precise: costVal > 0 && costVal < 0.1,
 });
+const fmtTok = (n) => (isEst ? `~${formatTokensPrecise(n)}` : formatTokensPrecise(n));
 const avgTps =
 item.avgTokPerSec != null &&
 Number.isFinite(Number(item.avgTokPerSec)) &&
@@ -31263,11 +35426,13 @@ effCostPer1M !== null
 cost: formatUsd(effCostPer1M, { precise: effCostPer1M < 0.1 }),
 })
 : '';
-const cachePart = t('cons.topConvCacheMeta', { pct: cachePctStr });
+const cachePart = isEst
+? t('cons.safetyModelCacheUnknown')
+: t('cons.topConvCacheMeta', { pct: cachePctStr });
 patchText(refs.focusLeftEl, unitPart ? `${unitPart} · ${cachePart}` : cachePart);
 patchText(
 refs.focusRightEl,
-`${formatTokensPrecise(total)} · ${t('cons.callsCount', { calls: callsCount })}`
+`${fmtTok(total)} · ${t('cons.callsCount', { calls: callsCount })}`
 );
 return;
 }
@@ -31280,7 +35445,11 @@ patchAttr(refs.pctBadge, 'title', avgTps !== null ? t('cons.speedRelTip') : null
 patchText(refs.pctBadge, avgTps !== null ? `${Math.round(speedPct)}%` : '');
 patchText(
 refs.totalTokEl,
-avgTtft !== null ? t('cons.focusTtft', { ttft: formatMetric(avgTtft, 's') }) : ''
+avgTtft !== null
+? t('cons.focusTtft', { ttft: formatMetric(avgTtft, 's') })
+: safetyAvgDur
+? t('cons.safetyModelAvgDur', { dur: safetyAvgDur })
+: ''
 );
 patchText(refs.costEl, formatSpeedMetric(avgTps, ' tok/s'));
 patchAttr(refs.segBar.el, 'hidden', true);
@@ -31296,7 +35465,11 @@ patchAttr(refs.perfFootEl, 'hidden', true);
 patchAttr(refs.focusFootEl, 'hidden', false);
 patchText(
 refs.focusLeftEl,
-t('cons.focusSpeedMeta', {
+isEst
+? safetyAvgDur
+? t('cons.safetyModelAvgDur', { dur: safetyAvgDur })
+: t('cons.safetyModelCacheUnknown')
+: t('cons.focusSpeedMeta', {
 ttft: formatMetric(avgTtft, 's'),
 cache: cachePctStr,
 out: formatTokensPrecise(outTok),
@@ -31313,7 +35486,7 @@ callsBase > 0 && callsCount > 0 ? Math.min(100, Math.max(1, (callsCount / callsB
 patchAttr(refs.pctBadge, 'hidden', false);
 patchAttr(refs.pctBadge, 'title', null);
 patchText(refs.pctBadge, formatPctNumber(callsShare, { withSymbol: true }));
-patchText(refs.totalTokEl, formatTokensPrecise(total));
+patchText(refs.totalTokEl, fmtTok(total));
 patchText(refs.costEl, t('cons.callsCount', { calls: callsCount }));
 patchAttr(refs.segBar.el, 'hidden', true);
 patchAttr(refs.metricBarEl, 'hidden', false);
@@ -31330,11 +35503,18 @@ const avgPerCall = callsCount > 0 ? total / callsCount : 0;
 patchText(
 refs.focusLeftEl,
 t('cons.focusCallsMeta', {
-avgTok: formatTokensPrecise(avgPerCall),
+avgTok: fmtTok(avgPerCall),
 cost: costText,
 })
 );
-patchText(refs.focusRightEl, t('cons.topConvCacheMeta', { pct: cachePctStr }));
+patchText(
+refs.focusRightEl,
+isEst
+? safetyAvgDur
+? t('cons.safetyModelAvgDur', { dur: safetyAvgDur })
+: t('cons.safetyModelCacheUnknown')
+: t('cons.topConvCacheMeta', { pct: cachePctStr })
+);
 return;
 }
 patchText(refs.inLbl, t('cons.footInput'));
@@ -31349,7 +35529,7 @@ grandTotalTokens > 0 && total > 0 ? Math.min(1, Math.max(0.008, total / grandTot
 patchAttr(refs.pctBadge, 'hidden', false);
 patchAttr(refs.pctBadge, 'title', null);
 patchText(refs.pctBadge, formatPctNumber(share, { withSymbol: true }));
-patchText(refs.totalTokEl, formatTokensPrecise(total));
+patchText(refs.totalTokEl, fmtTok(total));
 patchText(refs.costEl, costText);
 const responseTok =
 item.responseTokens != null
@@ -31367,11 +35547,32 @@ scaleRatio,
 });
 patchAttr(refs.tokenFootEl, 'hidden', false);
 patchAttr(refs.focusFootEl, 'hidden', true);
-patchText(refs.inVal, formatTokensPrecise(item.inputTokens || 0));
-patchText(refs.cacheVal, formatTokensPrecise(item.cacheReadTokens || 0));
-patchText(refs.outVal, formatTokensPrecise(responseTok));
-patchText(refs.thinkVal, formatTokensPrecise(thinkingTok));
+patchText(refs.inVal, fmtTok(item.inputTokens || 0));
+patchText(refs.cacheVal, isEst ? '—' : formatTokensPrecise(item.cacheReadTokens || 0));
+patchText(refs.outVal, fmtTok(responseTok));
+patchText(refs.thinkVal, isEst ? '—' : formatTokensPrecise(thinkingTok));
 patchText(refs.callsVal, String(callsCount));
+if (isEst) {
+const estParts = [];
+if (safetyAvgDur) estParts.push(t('cons.safetyModelAvgDur', { dur: safetyAvgDur }));
+if (
+Number(item.estInputTokensLower || 0) > 0 &&
+Number(item.estInputTokensUpper || 0) > Number(item.estInputTokensLower || 0)
+) {
+estParts.push(
+t('cons.safetyModelInRange', {
+low: formatTokensPrecise(item.estInputTokensLower),
+high: formatTokensPrecise(item.estInputTokensUpper),
+})
+);
+}
+patchAttr(refs.perfFootEl, 'hidden', estParts.length === 0);
+if (estParts.length > 0) {
+patchText(refs.perfMainEl, estParts.join(' · '));
+patchAttr(refs.perfUnitCostEl, 'hidden', true);
+patchText(refs.perfUnitCostEl, '');
+}
+} else {
 const hasPerfMeta = avgTps !== null || avgTtft !== null || effCostPer1M !== null;
 patchAttr(refs.perfFootEl, 'hidden', !hasPerfMeta);
 if (hasPerfMeta) {
@@ -31396,6 +35597,7 @@ cost: formatUsd(effCostPer1M, { precise: effCostPer1M < 0.1 }),
 })
 : ''
 );
+}
 }
 }
 function createSourceModelSegment() {
@@ -31911,6 +36113,13 @@ function renderConsumptionData(slice) {
 if (!slice) return;
 const cons = slice.consumption || {};
 const rangeInfo = cons.selectedRange || {};
+if (slice.isRemote === true) {
+safetyMonitorCard.refs.update({
+enabled: false,
+safetyMonitor: null,
+safetyRange: null,
+});
+}
 timeFilterSwitch.setValue(slice.range);
 patchAttr(customRangeBar, 'hidden', slice.range !== 'custom');
 if (!hasUncommittedCustomDraft) {
@@ -31922,12 +36131,22 @@ endPicker.setValue(draftEndMs);
 if (rangeInfo.key && slice.range && rangeInfo.key !== slice.range) {
 return;
 }
+const dateSpan = formatDateSpanBadge(rangeInfo.startMs, rangeInfo.endMs);
+if (slice.isRemote !== true) {
+safetyMonitorCard.refs.update({
+enabled: true,
+safetyMonitor: slice.safetyMonitor || null,
+safetyRange: cons.safetyRange || null,
+rangeKey: rangeInfo.key || slice.range || '',
+rangeLabel: rangeInfo.label || '',
+dateSpan,
+});
+}
 const preset =
 slice.range !== 'custom' && cons.presets?.[slice.range]
 ? cons.presets[slice.range]
 : null;
 const acct = cons.account || preset?.account || {};
-const dateSpan = formatDateSpanBadge(rangeInfo.startMs, rangeInfo.endMs);
 const now = new Date();
 const currentMonthIdx = now.getMonth();
 const monthlyYear = cons.monthlyYear || now.getFullYear();
@@ -32583,6 +36802,8 @@ showUpstreamModel: Boolean(st.telemetry?.settings?.showUpstreamModel),
 orchestratorIdMode: normalizeOrchestratorIdDisplayMode(
 st.telemetry?.settings?.orchestratorIdMode
 ),
+isRemote: Boolean(st.telemetry?.endpoint?.isRemote),
+safetyMonitor: st.telemetry?.safetyMonitor || null,
 }),
 (slice) => {
 latestSlice = slice;
@@ -32722,6 +36943,7 @@ patchText(monthlyHoverHint, t('cons.hoverModelsHint'));
 for (let i = 0; i < 12; i++) {
 patchText(monthlyCols[i].monthLabel, t('cons.monthLabel', { m: i + 1 }));
 }
+safetyMonitorCard.refs.refreshLabels();
 renderEfficiencyUi();
 }
 const unsubI18n = i18nStore.subscribe(
@@ -32755,6 +36977,7 @@ topConvsSortSwitch.destroy();
 timeFilterSwitch.destroy();
 startPicker.destroy();
 endPicker.destroy();
+safetyMonitorCard.destroy();
 viewScrollbar.destroy();
 });
 return {
@@ -32766,6 +36989,7 @@ endPicker,
 viewScrollbar,
 breakdownPopoverEl,
 consExportMenu,
+safetyMonitorCard,
 },
 };
 },
@@ -34533,6 +38757,7 @@ isMergedMultiAgents,
 showStepTurnRail: slice.showStepTurnRail === true,
 showStepAgentBadge: slice.showStepAgentBadge !== false,
 showStepSpeedColor: slice.showStepSpeedColor === true,
+showStepSafetyReview: slice.showStepSafetyReview === true,
 stepTokenComboFormat: slice.stepTokenComboFormat,
 displaySettings,
 allConversationSteps,
@@ -35085,6 +39310,7 @@ showStepTurnRail: st.telemetry?.settings?.showStepTurnRail === true,
 showStepAgentBadge: st.telemetry?.settings?.showStepAgentBadge !== false,
 showStepSpeedColor: st.telemetry?.settings?.showStepSpeedColor === true,
 showStepFilterToolbar: st.telemetry?.settings?.showStepFilterToolbar === true,
+showStepSafetyReview: st.telemetry?.settings?.showStepSafetyReview === true,
 stepTokenComboFormat: normalizeClientStepTokenComboFormat(
 st.telemetry?.settings?.stepTokenComboFormat
 ),
@@ -35671,11 +39897,82 @@ uiStore.setState({ ctxInspectorAgentId: nextMode });
 }
 }
 syncContextAgentModeFromSettings(telemetryStore.getState().telemetry?.settings);
+let standaloneCacheTickTimer = null;
+const notifiedStandaloneCacheCycles = new Set();
+function stopStandaloneCacheTicker() {
+if (standaloneCacheTickTimer) {
+clearInterval(standaloneCacheTickTimer);
+standaloneCacheTickTimer = null;
+}
+}
+function checkStandalonePromptCacheAlert() {
+if (isWindowOverlayMode()) {
+stopStandaloneCacheTicker();
+return;
+}
+const telemetry = telemetryStore.getState().telemetry;
+const settings = telemetry?.settings;
+const promptCache = telemetry?.activeConversation?.promptCache || null;
+const ev = evaluatePromptCacheStatus(promptCache, settings);
+const overlayAlertEnabled = normalizePromptCacheOverlayAlert(settings?.promptCacheOverlayAlert);
+if (!ev.enabled || !overlayAlertEnabled || !ev.cycleKey) {
+stopStandaloneCacheTicker();
+return;
+}
+if (ev.shouldAlert && !notifiedStandaloneCacheCycles.has(ev.cycleKey)) {
+notifiedStandaloneCacheCycles.add(ev.cycleKey);
+while (notifiedStandaloneCacheCycles.size > 32) {
+const oldest = notifiedStandaloneCacheCycles.values().next().value;
+if (!oldest) break;
+notifiedStandaloneCacheCycles.delete(oldest);
+}
+showUiToast({
+message: t('promptCache.alertExpiringTitle', {
+time: formatPromptCacheCountdown(ev.remainingSec),
+}),
+detail: t('promptCache.alertMeta', {
+model: ev.modelLabel || ev.modelFamily || t('fmt.unknownModel'),
+ctx: formatPromptCacheContextSummary(ev.contextPct, ev.contextTokens),
+}),
+actionLabel: t('promptCache.copyCompactBtn'),
+onAction: () => {
+void copyPlainTextToClipboard('/compact').then((ok) => {
+if (ok) {
+showUiToast({
+message: t('promptCache.copiedCompactToast'),
+tone: 'ok',
+durationMs: 2200,
+});
+}
+});
+},
+tone: 'warn',
+durationMs: 12000,
+});
+}
+const shouldTick =
+(ev.state === 'warm' || ev.state === 'expiring') &&
+!notifiedStandaloneCacheCycles.has(ev.cycleKey);
+if (shouldTick && !standaloneCacheTickTimer) {
+standaloneCacheTickTimer = setInterval(() => {
+checkStandalonePromptCacheAlert();
+}, 1000);
+} else if (!shouldTick) {
+stopStandaloneCacheTicker();
+}
+}
 const unsubStepCount = telemetryStore.subscribe(
 (st) => ({
 stepCount: st.telemetry?.activeConversation?.stepCount ?? 0,
 totalStepsAllAgents: st.telemetry?.activeConversation?.totalStepsAllAgents ?? 0,
 subagentCount: st.telemetry?.activeConversation?.subagentCount ?? 0,
+promptCache: st.telemetry?.activeConversation?.promptCache ?? null,
+promptCacheAlertEnabled: st.telemetry?.settings?.promptCacheAlertEnabled,
+promptCacheOverlayAlert: st.telemetry?.settings?.promptCacheOverlayAlert,
+promptCacheMinContextPct: st.telemetry?.settings?.promptCacheMinContextPct,
+promptCacheWarnBeforeSec: st.telemetry?.settings?.promptCacheWarnBeforeSec,
+promptCacheFamilyTtlSec: st.telemetry?.settings?.promptCacheFamilyTtlSec,
+promptCacheModelTtlSec: st.telemetry?.settings?.promptCacheModelTtlSec,
 windowMountMode: st.telemetry?.settings?.windowMountMode,
 enableWindowOverlay: st.telemetry?.settings?.enableWindowOverlay,
 contextAgentMode: st.telemetry?.settings?.contextAgentMode,
@@ -35687,8 +39984,10 @@ hostPlatform: st.telemetry?.hostPlatform,
 syncContextAgentModeFromSettings(telemetryStore.getState().telemetry?.settings);
 syncStepsBadge();
 syncGlobalBridgeBanner();
+checkStandalonePromptCacheAlert();
 }
 );
+checkStandalonePromptCacheAlert();
 const unsubScopeBadge = uiStore.subscribe(
 (st) => st.selectedAgentScope,
 () => syncStepsBadge()
@@ -35709,6 +40008,7 @@ patchAttr(toastCloseBtn, 'title', t('export.closeToast'));
 }
 );
 onCleanup(() => {
+stopStandaloneCacheTicker();
 clearToastTimer();
 unsubUi();
 unsubStepCount();
@@ -35751,7 +40051,7 @@ return mountedViews.efficiency || null;
 });
 return { App };
 })();
-const { computeCapsuleLayoutMode, matchDomTurnsToSummaries, mountWindowOverlay } = (() => {
+const { computeCapsuleLayoutMode, matchDomTurnsToSummaries, resolveHostChatAlertGeometry, mountWindowOverlay } = (() => {
 const CAPSULE_HOST_ID = 'ag-usage-monitor-capsule';
 const PORTAL_HOST_ID = 'ag-usage-monitor-portal';
 const TURN_SUMMARY_HOST_CLASS = 'wm-turn-summary-host';
@@ -37532,6 +41832,157 @@ return Math.ceil(nr.right);
 }
 return 0;
 }
+const ALERT_RIGHT_SIDEBAR_SELECTORS = [
+'[data-testid="side-panel-sash"]',
+'[data-testid="aux-pane-sash"]',
+'.monaco-workbench .part.auxiliarybar',
+'.monaco-workbench .part.sidebar.right',
+'[data-testid="aux-pane"]',
+'[data-testid="aux-sidebar"]',
+'aside[data-side="right"]',
+'iframe[src*="usage-monitor"]',
+'webview[src*="usage-monitor"]',
+];
+function isNodeOrAncestorHiddenForAlert(el) {
+for (let node = el; node; node = node.parentElement) {
+if (isNodeHiddenByStyle(node)) return true;
+}
+return false;
+}
+function getRightSidebarLeftEdgeForAlert(vw) {
+if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+return 0;
+}
+const safeVw = Number(vw || 0);
+if (!(safeVw > 320)) return 0;
+const candidates = querySimpleSelectorList(document, ALERT_RIGHT_SIDEBAR_SELECTORS);
+let minLeftEdge = 0;
+for (const el of candidates) {
+if (!el || el.id === CAPSULE_HOST_ID || el.id === PORTAL_HOST_ID) continue;
+if (isNodeOrAncestorHiddenForAlert(el) || !el.getBoundingClientRect) continue;
+const r = el.getBoundingClientRect();
+const isSash = /^(?:side-panel|aux-pane)-sash$/.test(el.getAttribute?.('data-testid') || '');
+const hasUsableBox = isSash ? r.width > 0 || r.height > 0 : r.width >= 120 && r.height > 0;
+if (hasUsableBox && r.left > 24 && r.left < safeVw - 40 && (isSash || r.right >= safeVw - 24)) {
+const edge = Math.floor(r.left);
+if (minLeftEdge === 0 || edge < minLeftEdge) minLeftEdge = edge;
+}
+}
+if (minLeftEdge > 0) return minLeftEdge;
+const tbEl = findHostTitlebar();
+if (tbEl && !isNodeOrAncestorHiddenForAlert(tbEl) && tbEl.getBoundingClientRect) {
+const tr = tbEl.getBoundingClientRect();
+if (tr.width >= 300 && tr.height > 0 && tr.right > 300 && tr.right < safeVw - 160) {
+return Math.floor(tr.right);
+}
+}
+return 0;
+}
+function resolveHostChatAlertGeometry(capsuleNode = null, portalNode = null) {
+const vw = Number(typeof window !== 'undefined' ? window.innerWidth || 1280 : 1280);
+const vh = Number(typeof window !== 'undefined' ? window.innerHeight || 800 : 800);
+let paneLeft = 0;
+let paneRight = vw;
+let paneTop = 0;
+const paneBottom = vh;
+if (!isIdeExtensionChatFrame()) {
+const leftEdge = getLeftSidebarRightEdge(vw);
+const rightEdge = getRightSidebarLeftEdgeForAlert(vw);
+if (leftEdge > 0 && leftEdge < vw - 220) {
+paneLeft = leftEdge;
+}
+if (rightEdge > paneLeft + 220) {
+paneRight = Math.min(vw, rightEdge);
+}
+const tbEl = findHostTitlebar();
+if (tbEl && !isNodeOrAncestorHiddenForAlert(tbEl) && tbEl.getBoundingClientRect) {
+const tr = tbEl.getBoundingClientRect();
+if (tr.bottom > 0 && tr.bottom <= 72 && tr.width >= 200) {
+paneTop = Math.round(tr.bottom);
+}
+}
+}
+const paneRect = {
+left: Math.max(0, Math.round(paneLeft)),
+top: Math.max(0, Math.round(paneTop)),
+right: Math.min(vw, Math.round(paneRight)),
+bottom: Math.round(paneBottom),
+width: Math.max(200, Math.round(paneRight - paneLeft)),
+height: Math.max(160, Math.round(paneBottom - paneTop)),
+};
+let composerRect = null;
+if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+const capEl = capsuleNode || document.getElementById?.(CAPSULE_HOST_ID) || null;
+const porEl = portalNode || document.getElementById?.(PORTAL_HOST_ID) || null;
+const desc = findHostComposerAutoTarget(capEl, porEl);
+const cardRect = desc?.titlebar?.getBoundingClientRect?.();
+if (
+cardRect &&
+cardRect.width >= 180 &&
+cardRect.height >= 36 &&
+cardRect.height <= Math.min(440, paneRect.height * 0.72) &&
+cardRect.top >= paneRect.top + 32 &&
+cardRect.bottom <= vh + 8
+) {
+composerRect = {
+left: Math.round(cardRect.left),
+top: Math.round(cardRect.top),
+right: Math.round(cardRect.right),
+bottom: Math.round(cardRect.bottom),
+width: Math.round(cardRect.width),
+height: Math.round(cardRect.height),
+};
+} else {
+const rawEditors = querySimpleSelectorList(document, [
+'textarea',
+'[contenteditable="true"]',
+'[role="textbox"]',
+'[data-lexical-editor]',
+'.ProseMirror',
+]);
+let best = null;
+let bestScore = -Infinity;
+for (const ed of rawEditors) {
+if (!ed || capEl?.contains?.(ed) || porEl?.contains?.(ed)) continue;
+if (isNodeHiddenByStyle(ed) || hasExcludedComposerAncestor(ed)) continue;
+const er = resolveComposerEditorRect(ed);
+if (!er || er.width < 160 || er.height < 16 || er.height > 360) continue;
+if (er.top < paneRect.top + 40 || er.bottom > vh + 8) continue;
+const score = er.bottom + er.width * 0.25;
+if (score > bestScore) {
+bestScore = score;
+let boxRect = er;
+let p = ed.parentElement || ed.parentNode;
+for (let d = 0; d < 4 && p && p !== document.body; d += 1) {
+const pr = p.getBoundingClientRect?.();
+if (
+pr &&
+pr.width >= er.width &&
+pr.width <= paneRect.width - 8 &&
+pr.height >= er.height &&
+pr.height <= Math.min(340, paneRect.height * 0.65)
+) {
+boxRect = pr;
+}
+p = p.parentElement || p.parentNode;
+}
+best = boxRect;
+}
+}
+if (best) {
+composerRect = {
+left: Math.round(best.left),
+top: Math.round(best.top),
+right: Math.round(best.right),
+bottom: Math.round(best.bottom),
+width: Math.round(best.width),
+height: Math.round(best.height),
+};
+}
+}
+}
+return { paneRect, composerRect };
+}
 const CAPSULE_EXCLUDED_CSS_SECTIONS = new Set([
 'src/styles/views-overview.css',
 'src/styles/views-consumption.css',
@@ -38143,6 +42594,184 @@ const turnSummaryExpandedState = new Map();
 let turnSummaryExpandedVersion = 0;
 let isSyncingTurnSummaries = false;
 let lastPortalAppearanceSig = '';
+const cacheAlertTitleEl = h('div', { className: 'wm-cache-alert-title', text: '' });
+const cacheAlertMetaEl = h('div', { className: 'wm-cache-alert-meta text-mono', text: '' });
+const cacheAlertCopyTextEl = h('span', { text: t('promptCache.copyCompactBtn') });
+let activeCacheAlertCycleKey = '';
+let cacheAlertCopyTimer = null;
+let cacheTickTimer = null;
+const dismissedCacheAlertCycles = new Set();
+function rememberDismissedCacheCycle(cycleKey) {
+if (!cycleKey) return;
+if (dismissedCacheAlertCycles.has(cycleKey)) dismissedCacheAlertCycles.delete(cycleKey);
+dismissedCacheAlertCycles.add(cycleKey);
+while (dismissedCacheAlertCycles.size > 32) {
+const oldest = dismissedCacheAlertCycles.values().next().value;
+if (!oldest) break;
+dismissedCacheAlertCycles.delete(oldest);
+}
+}
+function stopCacheTickTimer() {
+if (cacheTickTimer) {
+clearInterval(cacheTickTimer);
+cacheTickTimer = null;
+}
+}
+function hideCacheAlertToast({ markDismissed = false } = {}) {
+if (markDismissed && activeCacheAlertCycleKey) {
+rememberDismissedCacheCycle(activeCacheAlertCycleKey);
+}
+activeCacheAlertCycleKey = '';
+if (cacheAlertCopyTimer) {
+clearTimeout(cacheAlertCopyTimer);
+cacheAlertCopyTimer = null;
+}
+patchText(cacheAlertCopyTextEl, t('promptCache.copyCompactBtn'));
+patchAttr(cacheAlertGlowEl, 'hidden', true);
+patchAttr(cacheAlertToastEl, 'hidden', true);
+}
+const cacheAlertCopyBtn = h(
+'button',
+{
+type: 'button',
+className: 'wm-cache-alert-copy-btn',
+onClick: async (e) => {
+e?.stopPropagation?.();
+const ok = await copyPlainTextToClipboard('/compact');
+if (disposed) return;
+if (ok) {
+patchText(cacheAlertCopyTextEl, t('promptCache.copiedCompactBtn'));
+if (cacheAlertCopyTimer) clearTimeout(cacheAlertCopyTimer);
+cacheAlertCopyTimer = setTimeout(() => {
+cacheAlertCopyTimer = null;
+if (!disposed) patchText(cacheAlertCopyTextEl, t('promptCache.copyCompactBtn'));
+}, 1800);
+}
+},
+},
+[createSvgIcon('copy', { size: 11 }), cacheAlertCopyTextEl]
+);
+const cacheAlertCloseBtn = h(
+'button',
+{
+type: 'button',
+className: 'wm-cache-alert-close-btn',
+'aria-label': t('promptCache.dismissAlert'),
+title: t('promptCache.dismissAlert'),
+onClick: (e) => {
+e?.stopPropagation?.();
+hideCacheAlertToast({ markDismissed: true });
+},
+},
+[createSvgIcon('close', { size: 11 })]
+);
+const cacheAlertGlowEl = h('div', {
+className: 'wm-cache-alert-glow',
+'aria-hidden': 'true',
+hidden: true,
+});
+const cacheAlertToastEl = h(
+'div',
+{
+className: 'wm-cache-alert-toast',
+role: 'status',
+'aria-live': 'polite',
+hidden: true,
+},
+[
+createSvgIcon('warning', { size: 14, className: 'wm-cache-alert-icon' }),
+h('div', { className: 'wm-cache-alert-body' }, [cacheAlertTitleEl, cacheAlertMetaEl]),
+h('div', { className: 'wm-cache-alert-actions' }, [cacheAlertCopyBtn, cacheAlertCloseBtn]),
+]
+);
+function positionCacheAlertElements() {
+if (disposed || cacheAlertToastEl.hasAttribute('hidden')) return;
+const vh = Number(typeof window !== 'undefined' ? window.innerHeight || 800 : 800);
+const { paneRect, composerRect } = resolveHostChatAlertGeometry(capsuleHost, portalHost);
+if (cacheAlertGlowEl.style) {
+cacheAlertGlowEl.style.left = `${paneRect.left}px`;
+cacheAlertGlowEl.style.top = `${paneRect.top}px`;
+cacheAlertGlowEl.style.width = `${paneRect.width}px`;
+cacheAlertGlowEl.style.height = `${paneRect.height}px`;
+}
+if (cacheAlertToastEl.style) {
+const availW = Math.max(240, paneRect.width - 24);
+const maxBarW = composerRect
+? Math.max(260, Math.min(composerRect.width, availW, 520))
+: Math.min(availW, 460);
+const rawCenterX = composerRect
+? composerRect.left + composerRect.width / 2
+: paneRect.left + paneRect.width / 2;
+const halfMin = Math.min(maxBarW / 2, availW / 2);
+const clampedCenterX = Math.max(
+paneRect.left + 12 + halfMin,
+Math.min(paneRect.right - 12 - halfMin, rawCenterX)
+);
+const bottomPx = composerRect
+? Math.max(18, Math.min(vh - paneRect.top - 72, Math.round(vh - composerRect.top + 10)))
+: 24;
+cacheAlertToastEl.style.left = `${Math.round(clampedCenterX)}px`;
+cacheAlertToastEl.style.bottom = `${bottomPx}px`;
+cacheAlertToastEl.style.maxWidth = `${Math.round(maxBarW)}px`;
+}
+}
+function syncOverlayPromptCacheAlert(telemetry) {
+const promptCache = telemetry?.activeConversation?.promptCache || null;
+const settings = telemetry?.settings || null;
+const ev = evaluatePromptCacheStatus(promptCache, settings);
+const overlayAlertEnabled = normalizePromptCacheOverlayAlert(settings?.promptCacheOverlayAlert);
+const needLiveTick =
+ev.enabled &&
+!document.hidden &&
+(ev.state === 'warm' || ev.state === 'expiring');
+if (needLiveTick && !cacheTickTimer) {
+cacheTickTimer = setInterval(() => {
+if (disposed || document.hidden) {
+stopCacheTickTimer();
+return;
+}
+renderCapsuleTelemetry();
+}, 1000);
+} else if (!needLiveTick) {
+stopCacheTickTimer();
+}
+if (!ev.enabled || !overlayAlertEnabled || !ev.cycleKey) {
+hideCacheAlertToast();
+return;
+}
+const canKeepVisibleExpired =
+ev.state === 'expired' &&
+activeCacheAlertCycleKey === ev.cycleKey &&
+!dismissedCacheAlertCycles.has(ev.cycleKey);
+const shouldShowExpiring =
+ev.shouldAlert && !dismissedCacheAlertCycles.has(ev.cycleKey);
+if (!shouldShowExpiring && !canKeepVisibleExpired) {
+hideCacheAlertToast();
+return;
+}
+activeCacheAlertCycleKey = ev.cycleKey;
+const titleText =
+ev.state === 'expired'
+? t('promptCache.alertExpiredTitle')
+: t('promptCache.alertExpiringTitle', {
+time: formatPromptCacheCountdown(ev.remainingSec),
+});
+const metaText = t('promptCache.alertMeta', {
+model: ev.modelLabel || ev.modelFamily || t('fmt.unknownModel'),
+ctx: formatPromptCacheContextSummary(ev.contextPct, ev.contextTokens),
+});
+patchText(cacheAlertTitleEl, titleText);
+patchText(cacheAlertMetaEl, metaText);
+patchClasses(cacheAlertGlowEl, {
+'is-expired': ev.state === 'expired',
+});
+patchClasses(cacheAlertToastEl, {
+'is-expired': ev.state === 'expired',
+});
+patchAttr(cacheAlertGlowEl, 'hidden', false);
+patchAttr(cacheAlertToastEl, 'hidden', false);
+positionCacheAlertElements();
+}
 function syncPortalAppearance(settings) {
 const colorScheme = detectHostColorScheme(portalHost);
 const scaleKey = normalizeClientFontScale(settings?.fontScale);
@@ -38161,7 +42790,7 @@ applyAppearanceToRoot(portalHost, settings, { includeFontScale: true, colorSchem
 for (const entry of turnSummaryHosts.values()) {
 applyAppearanceToRoot(entry.host, settings, { includeFontScale: true, colorScheme });
 }
-for (const el of [popoverEl, hoverTipEl, multiPanelEl]) {
+for (const el of [popoverEl, hoverTipEl, multiPanelEl, cacheAlertGlowEl, cacheAlertToastEl]) {
 if (el.getAttribute?.('data-font-scale') !== scaleKey) {
 el.setAttribute?.('data-font-scale', scaleKey);
 }
@@ -38177,9 +42806,11 @@ el.removeAttribute?.('data-modern-ui');
 }
 }
 }
+portalShadow.appendChild(cacheAlertGlowEl);
 portalShadow.appendChild(multiPanelEl);
 portalShadow.appendChild(hoverTipEl);
 portalShadow.appendChild(popoverEl);
+portalShadow.appendChild(cacheAlertToastEl);
 syncPortalAppearance(initialSettings);
 (document.body || document.documentElement).appendChild(portalHost);
 let patchedActionToolbar = null;
@@ -39435,6 +44066,7 @@ patchCapsuleOdometerText(multiLabel, t('capsule.multiZero'), { resetKey: 'multi'
 patchText(multiRunningMetaEl, t('multi.loading'));
 multiRunningWidget?.refs?.stopLiveTicker();
 applyCapsuleSlots(slotKeys, { hasTelemetry: false });
+syncOverlayPromptCacheAlert(null);
 return;
 }
 const overlayCtxAgentId = resolveOverlayCtxInspectorAgentId(
@@ -39482,6 +44114,7 @@ runningSwarmCount
 );
 patchClasses(capsuleBtn, { 'is-running': slotCtx.isRunning });
 applyCapsuleSlots(slotKeys, slotCtx);
+syncOverlayPromptCacheAlert(telemetry);
 const updateMode = normalizeClientUpdateMode(
 telemetry.settings?.pluginUpdateMode,
 telemetry.settings?.autoUpdatePlugin
@@ -39605,6 +44238,11 @@ patchAttr(swarmBtn, 'aria-label', t('capsule.ariaSwarm'));
 patchAttr(swarmBtn, 'title', t('capsule.ariaSwarm'));
 patchAttr(topbarUpdateBtn, 'aria-label', t('capsule.ariaUpdateTitle'));
 patchAttr(topbarUpdateBtn, 'title', t('capsule.ariaUpdateTitle'));
+patchAttr(cacheAlertCloseBtn, 'aria-label', t('promptCache.dismissAlert'));
+patchAttr(cacheAlertCloseBtn, 'title', t('promptCache.dismissAlert'));
+if (!cacheAlertCopyTimer) {
+patchText(cacheAlertCopyTextEl, t('promptCache.copyCompactBtn'));
+}
 patchAttr(multiPanelEl, 'aria-label', t('multi.ariaDialog'));
 patchAttr(popoverEl, 'aria-label', t('capsule.ariaMonitor'));
 patchText(multiPinBadge, t('multi.pinned'));
@@ -39676,6 +44314,7 @@ setMultiOpen(false);
 };
 const onWindowResize = () => {
 updateResponsiveLayout();
+positionCacheAlertElements();
 };
 const onPopState = () => syncHostRouteIfChanged();
 const onHostRouteChangeEvent = (e) => {
@@ -39700,6 +44339,7 @@ const onDocFocusIn = () => syncHostRouteIfChanged();
 const onVisibilityChange = () => {
 if (document.hidden) {
 uiStore.setState({ monitorVisible: false });
+stopCacheTickTimer();
 multiRunningWidget?.refs?.pauseTicker();
 hasPointerCoords = false;
 if (tooltipOpen) {
@@ -39712,7 +44352,7 @@ return;
 }
 if (!document.hidden && !disposed) {
 uiStore.setState({ monitorVisible: popoverOpen });
-if (multiOpen) renderCapsuleTelemetry();
+renderCapsuleTelemetry();
 syncHostRouteIfChanged();
 void fetchTelemetry({ force: false });
 }
@@ -39839,6 +44479,7 @@ scheduleDockSync();
 if (shouldCheckRouteAndTurns) {
 syncChatTurnSummaries();
 }
+positionCacheAlertElements();
 }
 function scheduleHostDomMutationCheck() {
 if (disposed) return;
@@ -40179,6 +44820,11 @@ turnSummaryRafId = 0;
 }
 stopPolling();
 stopAsyncTelemetryLoop();
+stopCacheTickTimer();
+if (cacheAlertCopyTimer) {
+clearTimeout(cacheAlertCopyTimer);
+cacheAlertCopyTimer = null;
+}
 unsubStore();
 unsubUiScope();
 unsubI18n();
@@ -40234,7 +44880,7 @@ delete window[WINDOW_OVERLAY_KEY];
 window[WINDOW_OVERLAY_KEY] = handle;
 return handle;
 }
-return { computeCapsuleLayoutMode, matchDomTurnsToSummaries, mountWindowOverlay };
+return { computeCapsuleLayoutMode, matchDomTurnsToSummaries, resolveHostChatAlertGeometry, mountWindowOverlay };
 })();
 (() => {
 function isEfficiencySidebarRoute() {

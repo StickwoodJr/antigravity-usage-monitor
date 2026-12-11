@@ -91,6 +91,7 @@
   --quota-reserved: hsl(262 76% 58%);
   --quota-reserved-soft: color-mix(in srgb, var(--quota-reserved) 13%, transparent);
   --quota-reserved-border: color-mix(in srgb, var(--quota-reserved) 34%, transparent);
+  --quota-safety: var(--accent-primary);
 
   /* Context Window 10-Channel Palette */
   --ctx-assistant: hsl(215 62% 52%);

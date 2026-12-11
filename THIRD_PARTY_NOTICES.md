@@ -9,7 +9,7 @@
 
 ## 0. Primary Upstream Attribution (`Obsidian Prism`, `GPL-3.0-only`)
 
-This repository incorporates and adapts the Optical UI, motion engine, workbench enhancements, effort slider, Home Studio dashboard UI, Omni native browser/file viewer, local wallpaper channel, and pixel mascot rig from:
+This repository incorporates and adapts the Optical UI, motion engine, workbench enhancements, effort slider, Home Studio dashboard UI, Omni native browser/file viewer, local wallpaper channel, pixel mascot rig, Composer Drafts (`Ch25`), zero-dep CSS Nesting flattener (`css-flatten.cjs`), 3-channel WebGL2 dither, and opt-in Host Performance Accelerator (`Ch26`) from (`v1.0.9`), alongside selected telemetry features from `yuhuan-dev/antigravity-usage-monitor` (`v1.5.5`–`v1.6.2`):
 
 - **Project**: Obsidian Prism (黑曜棱镜)
 - **Author**: `RMvdesi`
@@ -17,7 +17,7 @@ This repository incorporates and adapts the Optical UI, motion engine, workbench
 - **Copyright**: `Copyright (C) 2026 RMvdesi`
 - **License**: GNU General Public License v3.0 (`GPL-3.0-only`)
 
-All ported and adapted files carry modification headers noting the adaptation date (`2026-11-26`) for `antigravity-usage-monitor`, and the combined work remains licensed under **`GPL-3.0-only`** with full attribution preserved in [`LICENSE`](./LICENSE), [`NOTICE`](./NOTICE), [`README.md`](./README.md), and the Settings UI.
+All ported and adapted files carry modification headers noting the adaptation date (`2026-11-26`, and `2026-12-09` for `v1.5.5`–`v1.6.2` / Obsidian Prism `v1.0.9` merges) for `antigravity-usage-monitor`, and the combined work remains licensed under **`GPL-3.0-only`** with full attribution preserved in [`LICENSE`](./LICENSE), [`NOTICE`](./NOTICE), [`README.md`](./README.md), and the Settings UI.
 
 ---
 

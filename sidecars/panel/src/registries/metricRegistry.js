@@ -9,6 +9,8 @@ import {
   formatAgentBadgeText,
   formatCachePct,
   formatMetric,
+  formatStreamSpeedHoverTip,
+  formatTimingDetailSec,
   formatTokens,
   formatUsd,
   getCacheToneClass,
@@ -22,8 +24,10 @@ import {
 import { isEnglishLocale, t } from '../i18n/index.js';
 import { OVERVIEW_METRIC_KEYS, TOPBAR_SLOT_KEYS } from '../../shared/settings-normalization.mjs';
 import {
+  evaluatePromptCacheStatus,
   formatCompactCapsuleCost,
   formatCompactCapsuleTtft,
+  formatPromptCacheCountdown,
   hasArgonWeeklyQuotaPool,
   resolveCapsuleQuotaSlotPct,
 } from '../../shared/telemetry-display-rules.mjs';
@@ -36,16 +40,25 @@ export {
 };
 export const CAPSULE_METRIC_KEYS = TOPBAR_SLOT_KEYS;
 
-export function getCapsuleMetricOptions({ quotas = null, selectedSlots = [] } = {}) {
-  const showArgonWeekly =
-    hasArgonWeeklyQuotaPool(quotas) ||
-    (Array.isArray(selectedSlots) && selectedSlots.includes('argon_weekly'));
-  return CAPSULE_METRIC_KEYS.filter((key) => key !== 'argon_weekly' || showArgonWeekly).map(
-    (key) => ({
-      value: key,
-      label: t(`capMetric.${key}`),
-    })
-  );
+export function getCapsuleMetricOptions({
+  quotas = null,
+  selectedSlots = [],
+  settings = null,
+  includeCacheTtl = false,
+} = {}) {
+  const selectedSet = new Set(Array.isArray(selectedSlots) ? selectedSlots : []);
+  const showArgonWeekly = hasArgonWeeklyQuotaPool(quotas) || selectedSet.has('argon_weekly');
+  const showCacheTtl =
+    (includeCacheTtl && settings?.promptCacheAlertEnabled === true) ||
+    selectedSet.has('cache_ttl');
+  return CAPSULE_METRIC_KEYS.filter((key) => {
+    if (key === 'argon_weekly') return showArgonWeekly;
+    if (key === 'cache_ttl') return showCacheTtl;
+    return true;
+  }).map((key) => ({
+    value: key,
+    label: t(`capMetric.${key}`),
+  }));
 }
 
 export function getOverviewMetricOptions() {
@@ -257,6 +270,26 @@ export function resolveCapsuleMetricPresentation(metricKey, slotCtx, ringCircumf
     };
   }
 
+  if (metricKey === 'stream_tps') {
+    const streamVal = slotCtx.hasTelemetry ? slotCtx.streamTps : null;
+    const valid = Number.isFinite(streamVal) && streamVal > 0;
+    const toneClass = valid ? getSpeedToneClass(streamVal) : '';
+    return {
+      hidden: false,
+      metric: 'stream_tps',
+      segClass: 'wm-cap-slot wm-seg-speed',
+      textClass: 'wm-slot-text wm-speed-text',
+      showRing: false,
+      dashOffset: ringCircumference,
+      prefix: t('fmt.capsuleStreamPrefix'),
+      text: valid ? `${streamVal >= 100 ? Math.round(streamVal) : streamVal.toFixed(1)} t/s` : '-- t/s',
+      toneClass,
+      running: false,
+      warn: toneClass === 'tone-warn',
+      danger: toneClass === 'tone-danger',
+    };
+  }
+
   if (metricKey === 'avg_tps') {
     const avgVal = slotCtx.hasTelemetry ? slotCtx.avgTps : null;
     const valid = Number.isFinite(avgVal) && avgVal > 0;
@@ -338,6 +371,53 @@ export function resolveCapsuleMetricPresentation(metricKey, slotCtx, ringCircumf
       running: false,
       warn: toneClass === 'tone-warn',
       danger: toneClass === 'tone-danger',
+    };
+  }
+
+  if (metricKey === 'cache_ttl') {
+    const ev = slotCtx.hasTelemetry
+      ? evaluatePromptCacheStatus(slotCtx.promptCache, slotCtx.settings || null)
+      : null;
+    let text = '--';
+    let prefix = t('fmt.capsuleCacheTtlPrefix');
+    let toneClass = '';
+    let running = false;
+    let warn = false;
+    let danger = false;
+    if (ev && ev.enabled) {
+      if (ev.state === 'warm') {
+        text = formatPromptCacheCountdown(ev.remainingSec);
+        toneClass = 'tone-good';
+      } else if (ev.state === 'expiring') {
+        text = formatPromptCacheCountdown(ev.remainingSec);
+        prefix = t('fmt.capsuleCacheExpiringPrefix');
+        toneClass = 'tone-warn';
+        warn = true;
+      } else if (ev.state === 'expired') {
+        text = t('capsule.cacheExpired');
+        prefix = '';
+        toneClass = 'tone-danger';
+        danger = true;
+      } else if (ev.state === 'running') {
+        text = t('capsule.cacheRunning');
+        prefix = '';
+        toneClass = 'tone-info';
+        running = true;
+      }
+    }
+    return {
+      hidden: false,
+      metric: 'cache_ttl',
+      segClass: 'wm-cap-slot wm-seg-cache-ttl',
+      textClass: 'wm-slot-text wm-cache-ttl-text',
+      showRing: false,
+      dashOffset: ringCircumference,
+      prefix,
+      text,
+      toneClass,
+      running,
+      warn,
+      danger,
     };
   }
 
@@ -456,6 +536,47 @@ export function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
           : `${modelAndAgent} · ${reason}`
         : modelAndAgent,
       subClass: 'cell-sub',
+    };
+  }
+
+  if (metricKey === 'stream_tps') {
+    const activeModelDisplay = resolveModelDisplayInfo(active, settings, {
+      fallback: t('fmt.unknownModel'),
+    }).text;
+    const badgeStr = resolveActiveBadgeText(active);
+    const modelAndAgent =
+      hasSubagents && badgeStr ? `[${badgeStr}] ${activeModelDisplay}` : activeModelDisplay;
+    const streamVal = active.latestStreamTokPerSec;
+    const hasSpeed = Number.isFinite(streamVal) && Number(streamVal) > 0;
+    const speedTone = hasAnySteps && hasSpeed ? getSpeedToneClass(streamVal) : '';
+    const streamSec = active.latestStreamSec;
+    const outTok = active.latestOutputTokens;
+    const thinkTok = active.latestThinkingTokens;
+    const reason = hasSpeed ? '' : speedReasonText(active.latestStreamSpeedReason);
+    const tooltip = formatStreamSpeedHoverTip({
+      outputTokens: outTok,
+      thinkingTokens: thinkTok,
+      streamSec,
+      bufferedHint: Boolean(active.latestStreamBufferedHint),
+      reason: hasSpeed ? null : active.latestStreamSpeedReason,
+    });
+    const subText =
+      hasSpeed && Number.isFinite(Number(outTok)) && Number(streamSec) > 0
+        ? `${formatTokens(outTok)} / ${formatTimingDetailSec(streamSec)}`
+        : reason
+          ? `${reason} · ${modelAndAgent}`
+          : modelAndAgent;
+    return {
+      key: 'stream_tps',
+      label: t('ovMetric.stream_tps'),
+      icon: 'dot',
+      iconSize: 10,
+      isPulsing: Boolean(active.isRunning),
+      valueText: formatMetric(streamVal, ' tok/s'),
+      valueClass: speedTone ? `cell-value ${speedTone}` : 'cell-value',
+      subText,
+      subClass: 'cell-sub',
+      tooltip,
     };
   }
 

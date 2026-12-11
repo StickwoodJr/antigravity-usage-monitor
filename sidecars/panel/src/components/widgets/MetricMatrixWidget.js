@@ -47,7 +47,7 @@ export const MetricMatrixWidget = defineComponent({
       ]);
       return {
         el,
-        refs: { labelSpan, iconSvg, valueEl, subEl },
+        refs: { el, labelSpan, iconSvg, valueEl, subEl },
       };
     }
 
@@ -82,7 +82,7 @@ export const MetricMatrixWidget = defineComponent({
       patchKeyedList(matrixEl, cells, {
         keyFn: (cell) => cell.key,
         sigFn: (cell) =>
-          `${locale}:${cell.key}:${cell.label}:${cell.icon}:${cell.isPulsing}:${cell.valueClass}:${cell.valueText}:${cell.subClass}:${cell.subText}`,
+          `${locale}:${cell.key}:${cell.label}:${cell.icon}:${cell.isPulsing}:${cell.valueClass}:${cell.valueText}:${cell.subClass}:${cell.subText}:${cell.tooltip || ''}`,
         createRow: createMetricCellNode,
         updateRow: (refs, cell) => {
           patchText(refs.labelSpan, cell.label);
@@ -94,6 +94,7 @@ export const MetricMatrixWidget = defineComponent({
           patchText(refs.valueEl, cell.valueText);
           patchAttr(refs.subEl, 'class', cell.subClass);
           patchText(refs.subEl, cell.subText);
+          patchAttr(refs.el, 'title', cell.tooltip || null);
         },
       });
     }

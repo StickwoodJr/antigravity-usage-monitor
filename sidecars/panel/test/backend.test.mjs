@@ -2279,7 +2279,7 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
     assert.equal(/\x1b\[48;2;/.test(fullLineOut), true, 'E2E ANSI output renders 24-bit pill background fill');
     const plainFullLine = fullLineOut.replace(/\x1b\[[0-9;]*m/g, '');
     assert.ok(plainFullLine.startsWith('? for shortcuts  '));
-    assert.ok(plainFullLine.includes('● 1 active   1.8s | 38.1 t/s |  5h 54%  |  Ctx  2% '));
+    assert.ok(plainFullLine.includes('● 1 active   1.8s | 38.1 t/s |  Q 54%  |  Ctx  2% '));
     assert.ok(plainFullLine.endsWith('  auto · Gemini 4 Hydrogen · medium'));
     assert.equal(h.cliDisplayWidth(fullLineOut), 129);
 
@@ -2742,7 +2742,7 @@ test('CLI statusLine v1.5.4 upgrades: /statusline inline flags, preserved manage
         encoding: 'utf8',
       }
     ).trim();
-    assert.equal(inlineOut, 'Idle | 5h 91% | Ctx 19%');
+    assert.equal(inlineOut, 'Idle | Q 91% | Ctx 19%');
 
     // 9. Runtime CLI installation & status detection (strictly gated on antigravity-cli dir) + forceReplaceCustom recovery
     const { ensureCliStatusLineConfigured, getCliStatusLineRuntimeStatus } = await import(

@@ -21,6 +21,11 @@ import { ensureLsEndpointDiscovered } from './ls-discovery.mjs';
 
 const QUOTA_CACHE_TTL_MS = 10_000;
 const QUOTA_RETRY_COOLDOWN_MS = 5_000;
+const QUOTA_UNSUPPORTED_COOLDOWN_MS = 10 * 60_000;
+
+export function isQuotaRpcUnsupportedError(err) {
+  return /(?:\(404\)|\bunimplemented\b|\bnot_found\b)/i.test(String(err?.message || err || ''));
+}
 const REMOTE_HTTPS_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const REMOTE_ALLOWED_LS_METHODS = new Set([
   'GetUserStatus',
@@ -380,6 +385,8 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
       lastAttemptTs: 0,
       data: null,
       error: null,
+      unsupportedRpc: false,
+      unsupportedLogged: false,
     });
   }
   const generation = qCache.accountGeneration;
@@ -391,6 +398,22 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
       isStale: false,
       refreshFailed: false,
       error: null,
+      fromCache: true,
+    };
+  }
+  if (
+    !forceRefresh &&
+    qCache.unsupportedRpc &&
+    qCache.lastAttemptTs > 0 &&
+    now - qCache.lastAttemptTs < QUOTA_UNSUPPORTED_COOLDOWN_MS
+  ) {
+    return {
+      data: qCache.data,
+      fetchedAtMs: qCache.ts || 0,
+      isStale: Boolean(qCache.data),
+      refreshFailed: false,
+      unsupported: true,
+      error: qCache.error,
       fromCache: true,
     };
   }
@@ -425,6 +448,8 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
       qCache.ts = now;
       qCache.data = normalized;
       qCache.error = null;
+      qCache.unsupportedRpc = false;
+      qCache.unsupportedLogged = false;
       return {
         data: normalized,
         fetchedAtMs: now,
@@ -437,6 +462,23 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
     qCache.error = 'Quota summary empty';
   } catch (err) {
     if (generation !== qCache.accountGeneration) return {};
+    if (isQuotaRpcUnsupportedError(err)) {
+      qCache.unsupportedRpc = true;
+      qCache.error = err.message;
+      if (!qCache.unsupportedLogged) {
+        qCache.unsupportedLogged = true;
+        console.warn?.(`RetrieveUserQuotaSummary unsupported; falling back to GetUserStatus: ${err.message}`);
+      }
+      return {
+        data: qCache.data,
+        fetchedAtMs: qCache.ts || 0,
+        isStale: Boolean(qCache.data),
+        refreshFailed: false,
+        unsupported: true,
+        error: qCache.error,
+        fromCache: false,
+      };
+    }
     console.error(`RetrieveUserQuotaSummary failed: ${err.message}`);
     qCache.error = err.message;
   }

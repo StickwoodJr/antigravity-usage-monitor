@@ -23,6 +23,12 @@ import {
   getOverviewModuleOptions,
 } from '../../registries/widgetRegistry.js';
 import {
+  DEFAULT_QUOTA_PACE_MARKER,
+  DEFAULT_QUOTA_RESET_TIME_FORMAT,
+  normalizeQuotaPaceMarker,
+  normalizeQuotaResetTimeFormat,
+} from '../../../shared/settings-normalization.mjs';
+import {
   DEFAULT_CLIENT_CONTEXT_AGENT_MODE,
   DEFAULT_CLIENT_HOVER_MODULES,
   DEFAULT_CLIENT_OVERVIEW_METRICS,
@@ -99,6 +105,22 @@ function getContextAgentModeOptions() {
   ];
 }
 
+function getQuotaResetTimeFormatOptions() {
+  return [
+    { value: 'relative', label: t('settings.str.quotaResetTimeRelative') },
+    { value: 'exact', label: t('settings.str.quotaResetTimeExact') },
+  ];
+}
+
+function getQuotaPaceMarkerOptions() {
+  return [
+    { value: 'off', label: t('settings.str.quotaPaceOff') },
+    { value: 'overpace', label: t('settings.str.quotaPaceOverpace') },
+    { value: 'weekly', label: t('settings.str.quotaPaceWeekly') },
+    { value: 'all', label: t('settings.str.quotaPaceAll') },
+  ];
+}
+
 function isSameList(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -118,6 +140,12 @@ function formatCliPreviewSlot(slotKey, slotCtx, isEn) {
     case 'tps': {
       const val = Number.isFinite(Number(safeCtx.tps)) ? Number(safeCtx.tps).toFixed(1) : '68.4';
       return { prefix: '', text: `${val} t/s`, tone: 'good', pillPct: null };
+    }
+    case 'stream_tps': {
+      const val = Number.isFinite(Number(safeCtx.streamTps))
+        ? Number(safeCtx.streamTps).toFixed(1)
+        : '124.0';
+      return { prefix: '', text: t('fmt.cliStream', { val }), tone: 'good', pillPct: null };
     }
     case 'avg_tps': {
       const val = Number.isFinite(Number(safeCtx.avgTps)) ? Number(safeCtx.avgTps).toFixed(1) : '59.6';
@@ -147,6 +175,14 @@ function formatCliPreviewSlot(slotKey, slotCtx, isEn) {
       return {
         prefix: '',
         text: `cache ${pct}%`,
+        tone: 'good',
+        pillPct: null,
+      };
+    }
+    case 'cache_ttl': {
+      return {
+        prefix: t('fmt.capsuleCacheTtlPrefix'),
+        text: '3m40s',
         tone: 'good',
         pillPct: null,
       };
@@ -242,10 +278,13 @@ export const SettingsStructureTab = defineComponent({
     let draftHoverModules = [...DEFAULT_CLIENT_HOVER_MODULES];
     let draftOverviewModules = [...DEFAULT_CLIENT_OVERVIEW_MODULES];
     let draftOverviewMetrics = [...DEFAULT_CLIENT_OVERVIEW_METRICS];
+    let draftQuotaResetTimeFormat = DEFAULT_QUOTA_RESET_TIME_FORMAT;
+    let draftQuotaPaceMarker = DEFAULT_QUOTA_PACE_MARKER;
     let draftShowStepTurnRail = false;
     let draftShowStepAgentBadge = true;
     let draftShowStepSpeedColor = false;
     let draftShowStepFilterToolbar = false;
+    let draftShowStepSafetyReview = false;
     let draftStepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
     let rawStepTokenComboText = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
     let draftStepColumns = [...DEFAULT_CLIENT_STEP_COLUMNS];
@@ -288,10 +327,13 @@ export const SettingsStructureTab = defineComponent({
           hoverModules: draftHoverModules,
           overviewModules: draftOverviewModules,
           overviewMetrics: draftOverviewMetrics,
+          quotaResetTimeFormat: draftQuotaResetTimeFormat,
+          quotaPaceMarker: draftQuotaPaceMarker,
           showStepTurnRail: draftShowStepTurnRail,
           showStepAgentBadge: draftShowStepAgentBadge,
           showStepSpeedColor: draftShowStepSpeedColor,
           showStepFilterToolbar: draftShowStepFilterToolbar,
+          showStepSafetyReview: draftShowStepSafetyReview,
           stepTokenComboFormat: draftStepTokenComboFormat,
           stepTableColumns: draftStepColumns,
         },
@@ -858,6 +900,8 @@ export const SettingsStructureTab = defineComponent({
         options: getCapsuleMetricOptions({
           quotas: latestQuotas,
           selectedSlots: draftTopbarSlots,
+          settings: latestSettings,
+          includeCacheTtl: true,
         }),
         addBtnTextFn: (count, max) => t('settings.str.addCapsuleSlot', { count, max }),
       });
@@ -1008,6 +1052,48 @@ export const SettingsStructureTab = defineComponent({
       hidden: true,
       text: t('settings.str.overviewMetricsInactiveHint'),
     });
+    const quotaResetTimeFormatLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.quotaResetTimeFormatLabel'),
+    });
+    const quotaPaceMarkerLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.quotaPaceMarkerLabel'),
+    });
+
+    const quotaResetTimeFormatToggle = SegmentedControl({
+      ariaLabel: t('settings.str.quotaResetTimeFormatLabel'),
+      modelValue: draftQuotaResetTimeFormat,
+      options: getQuotaResetTimeFormatOptions(),
+      onUpdateModelValue: (val) => {
+        const nextFmt = normalizeQuotaResetTimeFormat(val);
+        if (nextFmt === draftQuotaResetTimeFormat) return;
+        draftQuotaResetTimeFormat = nextFmt;
+        syncOverviewSectionMeta();
+        refreshHoverPreview();
+        props.onLayoutChange?.();
+        void persistStructurePatch(overviewSection, {
+          quotaResetTimeFormat: draftQuotaResetTimeFormat,
+        });
+      },
+    });
+
+    const quotaPaceMarkerToggle = SegmentedControl({
+      ariaLabel: t('settings.str.quotaPaceMarkerLabel'),
+      modelValue: draftQuotaPaceMarker,
+      options: getQuotaPaceMarkerOptions(),
+      onUpdateModelValue: (val) => {
+        const nextPace = normalizeQuotaPaceMarker(val);
+        if (nextPace === draftQuotaPaceMarker) return;
+        draftQuotaPaceMarker = nextPace;
+        syncOverviewSectionMeta();
+        refreshHoverPreview();
+        props.onLayoutChange?.();
+        void persistStructurePatch(overviewSection, {
+          quotaPaceMarker: draftQuotaPaceMarker,
+        });
+      },
+    });
 
     const overviewModulesList = EditableSlotList({
       items: draftOverviewModules,
@@ -1061,13 +1147,18 @@ export const SettingsStructureTab = defineComponent({
       onReset: () => {
         draftOverviewModules = [...DEFAULT_CLIENT_OVERVIEW_MODULES];
         draftOverviewMetrics = [...DEFAULT_CLIENT_OVERVIEW_METRICS];
+        draftQuotaResetTimeFormat = DEFAULT_QUOTA_RESET_TIME_FORMAT;
+        draftQuotaPaceMarker = DEFAULT_QUOTA_PACE_MARKER;
         syncOverviewSectionMeta();
+        refreshHoverPreview();
         props.onLayoutChange?.();
         void persistStructurePatch(
           overviewSection,
           {
             overviewModules: [...DEFAULT_CLIENT_OVERVIEW_MODULES],
             overviewMetrics: [...DEFAULT_CLIENT_OVERVIEW_METRICS],
+            quotaResetTimeFormat: DEFAULT_QUOTA_RESET_TIME_FORMAT,
+            quotaPaceMarker: DEFAULT_QUOTA_PACE_MARKER,
           },
           'settings.resetDone'
         );
@@ -1076,6 +1167,15 @@ export const SettingsStructureTab = defineComponent({
         overviewPreviewCanvas,
         h('div', { className: 'settings-divider' }),
         h('div', { className: 'form-row' }, [overviewModulesLabelEl, overviewModulesList.el]),
+        h('div', { className: 'settings-divider' }),
+        h('div', { className: 'settings-inline-row' }, [
+          quotaResetTimeFormatLabelEl,
+          quotaResetTimeFormatToggle.el,
+        ]),
+        h('div', { className: 'settings-inline-row' }, [
+          quotaPaceMarkerLabelEl,
+          quotaPaceMarkerToggle.el,
+        ]),
         h('div', { className: 'settings-divider' }),
         h('div', { className: 'form-row' }, [
           overviewMetricsLabelEl,
@@ -1104,6 +1204,16 @@ export const SettingsStructureTab = defineComponent({
         options: getOverviewMetricOptions(),
         addBtnTextFn: (count, max) => t('settings.str.addOverviewMetric', { count, max }),
       });
+      quotaResetTimeFormatToggle.setProps({
+        modelValue: draftQuotaResetTimeFormat,
+        options: getQuotaResetTimeFormatOptions(),
+        ariaLabel: t('settings.str.quotaResetTimeFormatLabel'),
+      });
+      quotaPaceMarkerToggle.setProps({
+        modelValue: draftQuotaPaceMarker,
+        options: getQuotaPaceMarkerOptions(),
+        ariaLabel: t('settings.str.quotaPaceMarkerLabel'),
+      });
       const metricsModuleActive = draftOverviewModules.includes('metrics');
       patchAttr(overviewMetricsHintEl, 'hidden', metricsModuleActive);
       overviewSection.refs.setBadge(
@@ -1114,7 +1224,9 @@ export const SettingsStructureTab = defineComponent({
       );
       const isDefault =
         isSameList(draftOverviewModules, DEFAULT_CLIENT_OVERVIEW_MODULES) &&
-        isSameList(draftOverviewMetrics, DEFAULT_CLIENT_OVERVIEW_METRICS);
+        isSameList(draftOverviewMetrics, DEFAULT_CLIENT_OVERVIEW_METRICS) &&
+        draftQuotaResetTimeFormat === DEFAULT_QUOTA_RESET_TIME_FORMAT &&
+        draftQuotaPaceMarker === DEFAULT_QUOTA_PACE_MARKER;
       overviewSection.refs.setResetDisabled(isDefault);
       refreshOverviewPreview();
     }
@@ -1143,6 +1255,14 @@ export const SettingsStructureTab = defineComponent({
     const stepFilterToolbarLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.str.stepFilterToolbarToggle'),
+    });
+    const stepSafetyReviewLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.stepSafetyReviewToggle'),
+    });
+    const stepSafetyReviewHintEl = h('span', {
+      className: 'settings-hint-text',
+      text: t('settings.str.stepSafetyReviewHint'),
     });
     const stepTokenComboLabelEl = h('span', {
       className: 'form-label',
@@ -1205,6 +1325,19 @@ export const SettingsStructureTab = defineComponent({
         syncStepsSectionMeta();
         void persistStructurePatch(stepsSection, {
           showStepFilterToolbar: draftShowStepFilterToolbar,
+        });
+      },
+    });
+
+    const stepSafetyReviewToggle = ToggleSwitch({
+      ariaLabelKey: 'settings.str.stepSafetyReviewToggle',
+      preset: 'enable',
+      modelValue: 'off',
+      onUpdateModelValue: (val) => {
+        draftShowStepSafetyReview = val !== 'off';
+        syncStepsSectionMeta();
+        void persistStructurePatch(stepsSection, {
+          showStepSafetyReview: draftShowStepSafetyReview,
         });
       },
     });
@@ -1293,6 +1426,7 @@ export const SettingsStructureTab = defineComponent({
         draftShowStepAgentBadge = true;
         draftShowStepSpeedColor = false;
         draftShowStepFilterToolbar = false;
+        draftShowStepSafetyReview = false;
         draftStepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
         rawStepTokenComboText = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
         stepTokenComboInput.value = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT;
@@ -1306,6 +1440,7 @@ export const SettingsStructureTab = defineComponent({
             showStepAgentBadge: true,
             showStepSpeedColor: false,
             showStepFilterToolbar: false,
+            showStepSafetyReview: false,
             stepTokenComboFormat: DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT,
             stepTableColumns: [...DEFAULT_CLIENT_STEP_COLUMNS],
           },
@@ -1331,6 +1466,11 @@ export const SettingsStructureTab = defineComponent({
           stepFilterToolbarLabelEl,
           stepFilterToolbarToggle.el,
         ]),
+        h('div', { className: 'settings-inline-row' }, [
+          stepSafetyReviewLabelEl,
+          stepSafetyReviewToggle.el,
+        ]),
+        stepSafetyReviewHintEl,
         h('div', { className: 'settings-divider' }),
         h('div', { className: 'form-row' }, [
           stepTokenComboLabelEl,
@@ -1369,6 +1509,7 @@ export const SettingsStructureTab = defineComponent({
           showStepTurnRail: draftShowStepTurnRail,
           showStepAgentBadge: draftShowStepAgentBadge,
           showStepSpeedColor: draftShowStepSpeedColor,
+          showStepSafetyReview: draftShowStepSafetyReview,
           stepTokenComboFormat: draftStepTokenComboFormat,
           displaySettings: mockData.settings,
         }
@@ -1388,6 +1529,9 @@ export const SettingsStructureTab = defineComponent({
       stepFilterToolbarToggle.setProps({
         modelValue: draftShowStepFilterToolbar ? 'on' : 'off',
       });
+      stepSafetyReviewToggle.setProps({
+        modelValue: draftShowStepSafetyReview ? 'on' : 'off',
+      });
       if (document?.activeElement !== stepTokenComboInput) {
         stepTokenComboInput.value = rawStepTokenComboText;
       }
@@ -1402,6 +1546,7 @@ export const SettingsStructureTab = defineComponent({
         draftShowStepAgentBadge === true &&
         draftShowStepSpeedColor === false &&
         draftShowStepFilterToolbar === false &&
+        draftShowStepSafetyReview === false &&
         draftStepTokenComboFormat === DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT &&
         isSameList(draftStepColumns, DEFAULT_CLIENT_STEP_COLUMNS);
       stepsSection.refs.setResetDisabled(isDefault);
@@ -1490,10 +1635,13 @@ export const SettingsStructureTab = defineComponent({
       draftHoverModules = normalizeClientHoverModules(settings.hoverModules);
       draftOverviewModules = normalizeClientOverviewModules(settings.overviewModules);
       draftOverviewMetrics = normalizeClientOverviewMetrics(settings.overviewMetrics);
+      draftQuotaResetTimeFormat = normalizeQuotaResetTimeFormat(settings.quotaResetTimeFormat);
+      draftQuotaPaceMarker = normalizeQuotaPaceMarker(settings.quotaPaceMarker);
       draftShowStepTurnRail = settings.showStepTurnRail === true;
       draftShowStepAgentBadge = settings.showStepAgentBadge !== false;
       draftShowStepSpeedColor = settings.showStepSpeedColor === true;
       draftShowStepFilterToolbar = settings.showStepFilterToolbar === true;
+      draftShowStepSafetyReview = settings.showStepSafetyReview === true;
       draftStepTokenComboFormat = normalizeClientStepTokenComboFormat(
         settings.stepTokenComboFormat
       );
@@ -1533,6 +1681,8 @@ export const SettingsStructureTab = defineComponent({
       patchText(overviewModulesLabelEl, t('settings.str.overviewModulesLabel'));
       patchText(overviewMetricsLabelEl, t('settings.str.overviewMetricsLabel'));
       patchText(overviewMetricsHintEl, t('settings.str.overviewMetricsInactiveHint'));
+      patchText(quotaResetTimeFormatLabelEl, t('settings.str.quotaResetTimeFormatLabel'));
+      patchText(quotaPaceMarkerLabelEl, t('settings.str.quotaPaceMarkerLabel'));
 
       stepsSection.refs.setTitle(t('settings.str.stepsSection'));
       stepsSection.refs.setResetLabel(t('settings.resetBtn'));
@@ -1541,6 +1691,9 @@ export const SettingsStructureTab = defineComponent({
       patchText(stepSpeedColorLabelEl, t('settings.str.stepSpeedColorToggle'));
       patchText(stepFilterToolbarLabelEl, t('settings.str.stepFilterToolbarToggle'));
       stepFilterToolbarToggle.setProps({ ariaLabel: t('settings.str.stepFilterToolbarToggle') });
+      patchText(stepSafetyReviewLabelEl, t('settings.str.stepSafetyReviewToggle'));
+      patchText(stepSafetyReviewHintEl, t('settings.str.stepSafetyReviewHint'));
+      stepSafetyReviewToggle.setProps({ ariaLabel: t('settings.str.stepSafetyReviewToggle') });
       patchText(stepTokenComboLabelEl, t('settings.str.stepTokenComboLabel'));
       patchText(stepTokenComboHintEl, t('settings.str.stepTokenComboHint'));
       patchAttr(stepTokenComboInput, 'placeholder', t('settings.str.stepTokenComboPlaceholder'));
@@ -1600,10 +1753,13 @@ export const SettingsStructureTab = defineComponent({
       hoverModulesList.destroy();
       overviewModulesList.destroy();
       overviewMetricsList.destroy();
+      quotaResetTimeFormatToggle.destroy();
+      quotaPaceMarkerToggle.destroy();
       stepTurnRailToggle.destroy();
       stepAgentBadgeToggle.destroy();
       stepSpeedColorToggle.destroy();
       stepFilterToolbarToggle.destroy();
+      stepSafetyReviewToggle.destroy();
       stepColumnsList.destroy();
       mountSection.destroy();
       hoverSection.destroy();
@@ -1635,10 +1791,13 @@ export const SettingsStructureTab = defineComponent({
         hoverModulesList,
         overviewModulesList,
         overviewMetricsList,
+        quotaResetTimeFormatToggle,
+        quotaPaceMarkerToggle,
         stepTurnRailToggle,
         stepAgentBadgeToggle,
         stepSpeedColorToggle,
         stepFilterToolbarToggle,
+        stepSafetyReviewToggle,
         stepColumnsList,
         mountSection,
         hoverSection,

@@ -14,19 +14,29 @@ import http from 'node:http';
 import { join } from 'node:path';
 import {
   buildPrismChannel1Expression,
+  buildPrismComposerDraftsExpression,
   buildPrismHomeStudioExpression,
+  buildPrismHostPerfExpression,
   buildPrismMascotExpression,
   buildPrismOmniExpression,
   buildPrismSettingsExpression,
   buildPrismWallpaperExpression,
   buildRefreshConfigExpression,
+  COMPOSER_DRAFTS_REMOVE_EXPRESSION,
   HOME_STUDIO_REMOVE_EXPRESSION,
+  HOST_PERF_REMOVE_EXPRESSION,
   MASCOT_REMOVE_EXPRESSION,
   OMNI_REMOVE_EXPRESSION,
   WALLPAPER_REMOVE_EXPRESSION,
 } from '../prism/prism-bundler.mjs';
 import { OmniServer } from '../prism/omni/omni-server.mjs';
 import { createWallpaperService } from '../prism/wallpaper/wallpaper-service.mjs';
+import { ComposerDraftsStore, resolveComposerDraftsStorePath } from './composer-drafts-store.mjs';
+import {
+  DRAFTS_RPC_BINDING,
+  handleComposerDraftsBinding,
+  serializeJsonForEval,
+} from './composer-drafts-rpc.mjs';
 import {
   mapPrismPatchToSettingsPatch,
   mapSettingsToPrismRuntimeConfig,
@@ -345,8 +355,17 @@ export function createPrismCdpHost(options = {}) {
   let omniServer = null;
   let omniStartPromise = null;
   let wallpaperService = null;
+  let composerDraftsStore = null;
   let broadcastPromise = null;
   let broadcastQueued = false;
+
+  function ensureComposerDraftsStore() {
+    if (stopped) return null;
+    if (!composerDraftsStore) {
+      composerDraftsStore = new ComposerDraftsStore();
+    }
+    return composerDraftsStore;
+  }
 
   function getRuntimeConfig(settings = null) {
     const s = settings && typeof settings === 'object' ? settings : loadSettings();
@@ -406,6 +425,11 @@ export function createPrismCdpHost(options = {}) {
       const ws = wallpaperService;
       wallpaperService = null;
       await Promise.resolve(ws.dispose()).catch(() => {});
+    }
+    if (composerDraftsStore) {
+      const cds = composerDraftsStore;
+      composerDraftsStore = null;
+      await cds.shutdown().catch(() => {});
     }
   }
 
@@ -519,6 +543,42 @@ export function createPrismCdpHost(options = {}) {
       );
     }
 
+    if (runtimeCfg.composerDrafts === 'on' || runtimeCfg.composerDrafts === true) {
+      tasks.push(
+        (async () => {
+          const expr = buildPrismComposerDraftsExpression(runtimeCfg);
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('composerDrafts');
+          }
+        })()
+      );
+    } else if (forceRemove || session.mountedLazyChannels.has('composerDrafts')) {
+      tasks.push(
+        evaluateOnSession(session, COMPOSER_DRAFTS_REMOVE_EXPRESSION).then(() => {
+          session.mountedLazyChannels.delete('composerDrafts');
+        })
+      );
+    }
+
+    if (runtimeCfg.hostPerf === 'on' || runtimeCfg.hostPerf === true) {
+      tasks.push(
+        (async () => {
+          const expr = buildPrismHostPerfExpression(runtimeCfg);
+          if (expr) {
+            await evaluateOnSession(session, expr);
+            session.mountedLazyChannels.add('hostPerf');
+          }
+        })()
+      );
+    } else if (forceRemove || session.mountedLazyChannels.has('hostPerf')) {
+      tasks.push(
+        evaluateOnSession(session, HOST_PERF_REMOVE_EXPRESSION).then(() => {
+          session.mountedLazyChannels.delete('hostPerf');
+        })
+      );
+    }
+
     if (tasks.length > 0) {
       await Promise.allSettled(tasks);
     }
@@ -574,6 +634,22 @@ export function createPrismCdpHost(options = {}) {
     const perfT0 = performance.now();
     try {
     const name = String(params?.name || '');
+    if (name === DRAFTS_RPC_BINDING) {
+      if (stopped) return;
+      const rtCfg = getRuntimeConfig();
+      const enabled = rtCfg.composerDrafts === 'on' || rtCfg.composerDrafts === true;
+      await handleComposerDraftsBinding({
+        payload: params?.payload,
+        isEnabled: () => !stopped && enabled,
+        getStore: () => ensureComposerDraftsStore(),
+        reply: async (id, resObj) => {
+          if (stopped || !session || session.closed) return;
+          const expr = `(() => { try { window.__agPrismComposerDraftsResolve?.(${Number(id)}, ${serializeJsonForEval(resObj)}); } catch {} })()`;
+          await evaluateOnSession(session, expr);
+        },
+      });
+      return;
+    }
     let msg = null;
     try {
       msg = JSON.parse(String(params?.payload || '{}'));
@@ -772,6 +848,7 @@ export function createPrismCdpHost(options = {}) {
         sock.send('Runtime.addBinding', { name: '__agPrismHomeCall' }).catch(() => {}),
         sock.send('Runtime.addBinding', { name: '__agPrismOmniCall' }).catch(() => {}),
         sock.send('Runtime.addBinding', { name: '__agPrismWallpaperCall' }).catch(() => {}),
+        sock.send('Runtime.addBinding', { name: DRAFTS_RPC_BINDING }).catch(() => {}),
       ]);
       if (treeRes?.frameTree?.frame?.id) {
         session.mainFrameId = String(treeRes.frameTree.frame.id);
@@ -812,6 +889,15 @@ export function createPrismCdpHost(options = {}) {
           const ws = wallpaperService;
           wallpaperService = null;
           await Promise.resolve(ws.dispose()).catch(() => {});
+        }
+        if (runtimeCfg.composerDrafts !== 'on' && runtimeCfg.composerDrafts !== true) {
+          const storeToPurge =
+            composerDraftsStore ||
+            (fs.existsSync(resolveComposerDraftsStorePath()) ? new ComposerDraftsStore() : null);
+          composerDraftsStore = null;
+          if (storeToPurge) {
+            await storeToPurge.disableAndPurgeAsync({ dispose: true }).catch(() => {});
+          }
         }
       } while (broadcastQueued && !stopped);
     })();

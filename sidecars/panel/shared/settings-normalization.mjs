@@ -19,11 +19,13 @@ export const FONT_SCALE_KEYS = Object.freeze(['sm', 'md', 'lg', 'xl']);
 export const TOPBAR_SLOT_KEYS = Object.freeze([
   'context',
   'tps',
+  'stream_tps',
   'ttft',
   'avg_tps',
   'cost',
   'session_cost',
   'cache_hit',
+  'cache_ttl',
   'session_tokens',
   'quota_auto',
   'gemini_5h',
@@ -70,6 +72,7 @@ export const DEFAULT_HOVER_MODULES = Object.freeze(['metrics', 'context', 'quota
 
 export const OVERVIEW_METRIC_KEYS = Object.freeze([
   'tps',
+  'stream_tps',
   'ttft',
   'avg_tps',
   'step_cost',
@@ -92,6 +95,7 @@ export const STEP_TABLE_COLUMN_KEYS = Object.freeze([
   'time',
   'model',
   'tps',
+  'stream_tps',
   'ttft',
   'duration',
   'tokens_combo',
@@ -144,6 +148,42 @@ export const POPOVER_WIDTH_MODES = Object.freeze(['auto', 'custom']);
 export const MIN_POPOVER_WIDTH = 440;
 export const MAX_POPOVER_WIDTH = 1080;
 export const DEFAULT_POPOVER_WIDTH = 580;
+
+export const QUOTA_RESET_TIME_FORMATS = Object.freeze(['relative', 'exact']);
+export const DEFAULT_QUOTA_RESET_TIME_FORMAT = 'relative';
+
+/**
+ * 归一化配额重置时间显示格式（默认 `'relative'` 显示相对倒计时，可选 `'exact'` 显示本地具体时刻）。
+ *
+ * @param {unknown} raw
+ * @returns {'relative'|'exact'}
+ */
+export function normalizeQuotaResetTimeFormat(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  return val === 'exact' ? 'exact' : 'relative';
+}
+
+export const QUOTA_PACE_MARKER_MODES = Object.freeze(['off', 'overpace', 'weekly', 'all']);
+export const DEFAULT_QUOTA_PACE_MARKER = 'off';
+
+/**
+ * 归一化可用额度进度条上的匀速参考线与超速预警范围：
+ * - `'off'`：关闭（默认）
+ * - `'overpace'`：仅在按当前速率预计早于重置耗尽时显示刻线
+ * - `'weekly'`：仅在每周配额条上显示
+ * - `'all'`：5h 与每周配额条均显示
+ * 兼容布尔旧值（`true` -> `'all'`，`false` -> `'off'`）。
+ *
+ * @param {unknown} raw
+ * @returns {'off'|'overpace'|'weekly'|'all'}
+ */
+export function normalizeQuotaPaceMarker(raw) {
+  if (raw === true) return 'all';
+  if (raw === false || raw === null || raw === undefined) return DEFAULT_QUOTA_PACE_MARKER;
+  const val = String(raw).trim().toLowerCase();
+  if (val === 'overpace' || val === 'weekly' || val === 'all' || val === 'off') return val;
+  return DEFAULT_QUOTA_PACE_MARKER;
+}
 
 /**
  * 归一化界面语言枚举（默认 `'auto'`，支持 `'zh-CN'` 及 `'en-US'`）。
@@ -793,6 +833,8 @@ export function mapSettingsToPrismRuntimeConfig(settings) {
     effortMemory: effortMem,
     workbenchEnhancer: workbench,
     omniModule: omni,
+    composerDrafts: normalizePrismOnOff(s.prismComposerDrafts, 'off'),
+    hostPerf: normalizePrismOnOff(s.prismHostPerf, 'off'),
     linkTarget: normalizePrismLinkTarget(s.prismLinkTarget),
     mascot,
     wallpaperEnabled: wallpaperOn,
@@ -862,8 +904,214 @@ export function mapPrismPatchToSettingsPatch(prismPatch) {
   }
   if ('workbenchEnhancer' in prismPatch) out.prismWorkbenchEnhancer = normalizePrismOnOff(prismPatch.workbenchEnhancer, 'on');
   if ('omniModule' in prismPatch) out.prismOmniModule = normalizePrismOnOff(prismPatch.omniModule, 'on');
+  if ('composerDrafts' in prismPatch) out.prismComposerDrafts = normalizePrismOnOff(prismPatch.composerDrafts, 'off');
+  if ('hostPerf' in prismPatch) out.prismHostPerf = normalizePrismOnOff(prismPatch.hostPerf, 'off');
   if ('linkTarget' in prismPatch) out.prismLinkTarget = normalizePrismLinkTarget(prismPatch.linkTarget);
   if ('mascot' in prismPatch) out.prismMascot = normalizePrismMascot(prismPatch.mascot);
   if ('wallpaperEnabled' in prismPatch) out.prismWallpaperEnabled = normalizePrismBoolFalse(prismPatch.wallpaperEnabled);
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Main Session Prompt Cache Expiry Alert Settings (local estimate, opt-in)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_PROMPT_CACHE_ALERT_ENABLED = false;
+export const DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT = 50;
+export const PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS = Object.freeze([
+  0,
+  20,
+  30,
+  40,
+  50,
+  60,
+  70,
+  80,
+  90,
+]);
+export const DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC = 60;
+export const PROMPT_CACHE_WARN_BEFORE_PRESETS = Object.freeze([30, 60, 90, 120, 180]);
+export const DEFAULT_PROMPT_CACHE_OVERLAY_ALERT = true;
+export const DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY = false;
+export const PROMPT_CACHE_FAMILIES = Object.freeze(['Claude', 'Gemini', 'GPT', 'Other']);
+export const DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC = Object.freeze({
+  Claude: 300,
+  Gemini: 300,
+  GPT: 300,
+  Other: 0,
+});
+export const PROMPT_CACHE_TTL_PRESET_SECONDS = Object.freeze([
+  0,
+  120,
+  180,
+  240,
+  300,
+  480,
+  600,
+  900,
+  1800,
+  3600,
+]);
+export const MIN_PROMPT_CACHE_TTL_SEC = 60;
+export const MAX_PROMPT_CACHE_TTL_SEC = 7200;
+const MAX_PROMPT_CACHE_MODEL_OVERRIDES = 128;
+const PROMPT_CACHE_MODEL_KEY_RE =
+  /^(?:model:[a-z0-9][a-z0-9._-]{0,119}|MODEL_[A-Z0-9_]{1,120})$/;
+
+export function normalizePromptCacheAlertEnabled(val) {
+  return val === true;
+}
+
+export function normalizePromptCacheMinContextPct(val) {
+  if (val === undefined || val === null || val === '') {
+    return DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+  return Math.min(100, Math.round(num));
+}
+
+export function normalizePromptCacheWarnBeforeSec(val) {
+  if (val === undefined || val === null || val === '') {
+    return DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC;
+  return Math.max(15, Math.min(600, Math.round(num)));
+}
+
+export function normalizePromptCacheOverlayAlert(val) {
+  return val !== false;
+}
+
+export function normalizePromptCacheDesktopNotify(val) {
+  return val === true;
+}
+
+export function normalizePromptCacheTtlSeconds(val, fallback = null) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  if (num === 0) return 0;
+  return Math.max(MIN_PROMPT_CACHE_TTL_SEC, Math.min(MAX_PROMPT_CACHE_TTL_SEC, Math.round(num)));
+}
+
+export function normalizePromptCacheFamilyTtlSec(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const family of PROMPT_CACHE_FAMILIES) {
+    const defVal = DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC[family];
+    const parsed = normalizePromptCacheTtlSeconds(src[family], defVal);
+    out[family] = parsed === null ? defVal : parsed;
+  }
+  return out;
+}
+
+export function normalizePromptCacheModelTtlSec(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(src)) {
+    if (count >= MAX_PROMPT_CACHE_MODEL_OVERRIDES) break;
+    const key = String(rawKey || '').trim();
+    if (!PROMPT_CACHE_MODEL_KEY_RE.test(key)) continue;
+    const parsed = normalizePromptCacheTtlSeconds(rawVal, null);
+    if (parsed === null) continue;
+    out[key] = parsed;
+    count += 1;
+  }
+  return out;
+}
+
+export function normalizePromptCacheFamilyName(rawFamily) {
+  const text = String(rawFamily || '').trim().toLowerCase();
+  if (text === 'claude' || text.includes('anthropic')) return 'Claude';
+  if (text === 'gemini' || text.includes('google')) return 'Gemini';
+  if (text === 'gpt' || text.includes('openai')) return 'GPT';
+  return 'Other';
+}
+
+export function derivePromptCacheModelGroupId({
+  modelKey = '',
+  modelUpstream = '',
+  modelLabel = '',
+} = {}) {
+  const cleanUpstream = String(modelUpstream || '')
+    .trim()
+    .replace(/·(?:压缩|Compact)\s*$/iu, '')
+    .replace(/\s*\[[^\]]+\]\s*$/, '')
+    .trim()
+    .toLowerCase();
+  const pickSlug = (raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s || /^model_placeholder_/i.test(s) || s === 'unknown') return '';
+    const stripped = s
+      .replace(/-(?:extra-high|extra-low|low|medium|high|xhigh|extra|max)$/i, '')
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return stripped && /^[a-z0-9][a-z0-9._-]{0,119}$/.test(stripped) ? `model:${stripped}` : '';
+  };
+  const fromUpstream = pickSlug(cleanUpstream);
+  if (fromUpstream) return fromUpstream;
+
+  const cleanKey = String(modelKey || '').trim();
+  if (/^MODEL_[A-Z0-9_]{1,120}$/.test(cleanKey) && cleanKey !== 'MODEL_UNSPECIFIED' && cleanKey !== 'MODEL_UNKNOWN') {
+    return cleanKey;
+  }
+  const fromKey = pickSlug(cleanKey);
+  if (fromKey) return fromKey;
+
+  const cleanLabel = String(modelLabel || '')
+    .trim()
+    .replace(/\s*\[[^\]]+\]\s*$/, '')
+    .replace(/\s*\((?:Max|XHigh|High|Medium|Low|Extra[ -]High|Extra[ -]Low|Extra)\)\s*$/i, '')
+    .trim();
+  return pickSlug(cleanLabel);
+}
+
+export function resolvePromptCacheTtlSec(info, settings = null) {
+  const family = normalizePromptCacheFamilyName(info?.modelFamily);
+  const familyMap = normalizePromptCacheFamilyTtlSec(settings?.promptCacheFamilyTtlSec);
+  const modelMap = normalizePromptCacheModelTtlSec(settings?.promptCacheModelTtlSec);
+  const familyDefaultSec = Number(familyMap[family] ?? 0);
+  const groupId = String(info?.modelGroupId || '').trim();
+  const modelKey = String(info?.modelKey || '').trim();
+
+  if (groupId && Object.prototype.hasOwnProperty.call(modelMap, groupId)) {
+    const val = Number(modelMap[groupId]);
+    return {
+      ttlSec: val,
+      source: val > 0 ? 'model' : 'disabled',
+      family,
+      familyDefaultSec,
+    };
+  }
+  if (groupId.endsWith('-thinking')) {
+    const baseGroupId = groupId.slice(0, -'-thinking'.length);
+    if (baseGroupId && Object.prototype.hasOwnProperty.call(modelMap, baseGroupId)) {
+      const val = Number(modelMap[baseGroupId]);
+      return {
+        ttlSec: val,
+        source: val > 0 ? 'model' : 'disabled',
+        family,
+        familyDefaultSec,
+      };
+    }
+  }
+  if (modelKey && Object.prototype.hasOwnProperty.call(modelMap, modelKey)) {
+    const val = Number(modelMap[modelKey]);
+    return {
+      ttlSec: val,
+      source: val > 0 ? 'model' : 'disabled',
+      family,
+      familyDefaultSec,
+    };
+  }
+  return {
+    ttlSec: familyDefaultSec,
+    source: familyDefaultSec > 0 ? 'family' : 'disabled',
+    family,
+    familyDefaultSec,
+  };
 }

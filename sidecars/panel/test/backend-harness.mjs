@@ -31,6 +31,8 @@ const BACKEND_MODULE_FILES = [
   '../backend/settings-schema.mjs',
   '../backend/trajectory-cache-store.mjs',
   '../backend/config.mjs',
+  '../backend/redact.mjs',
+  '../backend/safety-monitor-scanner.mjs',
   '../backend/perf-telemetry-store.mjs',
   '../backend/endpoint-registry.mjs',
   '../backend/sqlite-client.mjs',
@@ -152,6 +154,11 @@ export function backendHarness({
       return false;
     },
     mkdirSync:()=>{},
+    openSync:()=>{ throw new Error('openSync not mocked'); },
+    fstatSync:()=>{ return { size: 0, mtimeMs: 0 }; },
+    readSync:()=>0,
+    closeSync:()=>{},
+    realpathSync:p=>p,
     readdirSync:p=>{
       const norm = String(p).replace(/\\/g, '/');
       if (diskDirs && Array.isArray(diskDirs[norm])) return diskDirs[norm];

@@ -27,6 +27,7 @@ import {
   extractLiveActivity,
   extractModelSteps,
   speedMetric,
+  streamSpeedMetric,
   summarizeSpeed,
   summarizeTtft,
 } from './trajectory-metrics.mjs';
@@ -56,7 +57,12 @@ import {
   resolveEffectiveCliStatusLineSlots,
   saveJson,
 } from './backend/config.mjs';
-import { computeStepCost, createStepModelResolver } from './backend/model-pricing.mjs';
+import {
+  computeStepCost,
+  createStepModelResolver,
+  isArgonModelIdentifier,
+  isCarbonModelIdentifier,
+} from './backend/model-pricing.mjs';
 import { isThirdPartyPoolText } from './shared/telemetry-display-rules.mjs';
 import { normalizePathForWorkspaceMatch } from './shared/workspace-uri.mjs';
 
@@ -388,6 +394,7 @@ export function resolveCliLocalSessionMetrics({
       ),
       otherLocalWaiting,
       tps: m.tps,
+      streamTps: m.streamTps ?? null,
       avgTps: m.avgTps,
       ttft: m.ttft,
       stepCost: m.stepCost,
@@ -486,6 +493,7 @@ export function resolveCliLocalSessionMetrics({
   let latestLimitTokens = 0;
   let hasReportedLimit = false;
   let latestTps = null;
+  let latestStreamTps = null;
   let latestTtft = null;
   let sessionAnomalyCount = 0;
   let latestAnomaly = null;
@@ -545,6 +553,9 @@ export function resolveCliLocalSessionMetrics({
       if (sm.value !== null && Number.isFinite(sm.value)) {
         latestTps = +sm.value.toFixed(1);
       }
+      const ssm = streamSpeedMetric(step);
+      latestStreamTps =
+        ssm.value !== null && Number.isFinite(ssm.value) ? +ssm.value.toFixed(1) : null;
       if (step.ttftSec !== null && Number.isFinite(step.ttftSec) && step.ttftSec >= 0) {
         latestTtft = step.ttftSec;
       }
@@ -577,6 +588,7 @@ export function resolveCliLocalSessionMetrics({
     targetIsWaiting,
     waitingApproval,
     tps: latestTps,
+    streamTps: latestStreamTps,
     avgTps: speedSum?.avgTokPerSec != null ? +speedSum.avgTokPerSec.toFixed(1) : null,
     ttft: latestTtft ?? ttftSum?.avgSec ?? null,
     stepCost: latestStepCostUsd,
@@ -610,6 +622,7 @@ export function resolveCliLocalSessionMetrics({
     targetWaitingApprovalFresh,
     otherLocalWaiting,
     tps: computedMetrics.tps,
+    streamTps: computedMetrics.streamTps,
     avgTps: computedMetrics.avgTps,
     ttft: computedMetrics.ttft,
     stepCost: computedMetrics.stepCost,
@@ -625,33 +638,167 @@ export function resolveCliLocalSessionMetrics({
   };
 }
 
-function buildStdinFallbackQuotas(stdinData) {
+function readPoolTightestRemainingPct(pool) {
+  if (!pool || typeof pool !== 'object') return 100;
+  const vals = [];
+  if (pool.remainingPct != null && Number.isFinite(Number(pool.remainingPct))) {
+    vals.push(Number(pool.remainingPct));
+  }
+  const wk = pool.weeklyRemainingPct ?? pool.remainingWeeklyPct;
+  if (wk != null && Number.isFinite(Number(wk))) {
+    vals.push(Number(wk));
+  }
+  return vals.length > 0 ? Math.min(...vals) : 100;
+}
+
+function normalizeStdinQuotaResetTime(bucket) {
+  const raw = String(bucket?.reset_time ?? bucket?.resetTime ?? '').trim();
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms) || ms <= 86400 * 1000) return null;
+  return raw;
+}
+
+function classifyStdinQuotaBucketWindow(key, bucket, nowMs = Date.now()) {
+  const winField = String(bucket?.window || '')
+    .trim()
+    .toLowerCase();
+  const keyLower = String(key || '')
+    .trim()
+    .toLowerCase();
+  if (
+    winField === '5h' ||
+    /(?:^|[-_\s])5h(?:$|[-_\s])|five[-_\s]?hour/.test(winField) ||
+    /(?:^|[-_\s])5h(?:$|[-_\s])|five[-_\s]?hour/.test(keyLower)
+  ) {
+    return '5h';
+  }
+  if (
+    winField === 'weekly' ||
+    winField === '7d' ||
+    /week/.test(winField) ||
+    /week|(?:^|[-_\s])7d(?:$|[-_\s])/.test(keyLower)
+  ) {
+    return 'weekly';
+  }
+  const resetInSec = Number(bucket?.reset_in_seconds ?? bucket?.resetInSeconds);
+  if (Number.isFinite(resetInSec) && resetInSec > 0) {
+    return resetInSec <= 6 * 3600 ? '5h' : 'weekly';
+  }
+  const resetTime = normalizeStdinQuotaResetTime(bucket);
+  if (resetTime) {
+    const resetMs = Date.parse(resetTime);
+    if (resetMs > nowMs) {
+      return resetMs - nowMs <= 6 * 3600 * 1000 ? '5h' : 'weekly';
+    }
+  }
+  return 'unknown';
+}
+
+function classifyStdinQuotaPoolIdentity(key) {
+  const rawKey = String(key || '').trim();
+  if (/carbon/i.test(rawKey)) {
+    return { poolKey: 'Carbon', poolLabel: 'Gemini 4 Carbon', family: 'Carbon' };
+  }
+  if (/argon/i.test(rawKey)) {
+    return { poolKey: 'Argon', poolLabel: 'Gemini 4 Argon', family: 'Argon' };
+  }
+  if (isThirdPartyPoolText(rawKey)) {
+    return { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', family: 'Claude & GPT' };
+  }
+  return { poolKey: 'Gemini', poolLabel: 'Gemini', family: 'Gemini' };
+}
+
+function matchesCarbonModelHint(text) {
+  const raw = String(text || '').trim();
+  if (!raw || isThirdPartyPoolText(raw)) return false;
+  return isCarbonModelIdentifier(raw) || /(?:^|[^a-z])carbon(?:$|[^a-z])/i.test(raw);
+}
+
+function matchesArgonModelHint(text) {
+  const raw = String(text || '').trim();
+  if (!raw || isThirdPartyPoolText(raw)) return false;
+  return isArgonModelIdentifier(raw);
+}
+
+export function buildStdinFallbackQuotas(stdinData, nowMs = Date.now()) {
   const rawQuota = stdinData?.quota;
   if (!rawQuota || typeof rawQuota !== 'object' || Array.isArray(rawQuota)) {
     return null;
   }
-  const pools = [];
+  const poolMap = new Map();
   for (const [key, bucket] of Object.entries(rawQuota)) {
     if (!bucket || typeof bucket !== 'object' || bucket.disabled) continue;
-    const frac = Number(bucket.remaining_fraction);
+    const rawFrac = bucket.remaining_fraction;
+    if (rawFrac == null || rawFrac === '') continue;
+    const frac = Number(rawFrac);
     if (!Number.isFinite(frac)) continue;
-    const remainingPct = Math.max(0, Math.min(100, Math.round(frac * 100)));
-    const isThirdParty = isThirdPartyPoolText(key);
-    pools.push({
-      poolKey: isThirdParty ? 'Claude & GPT' : 'Gemini',
-      poolLabel: key,
-      family: isThirdParty ? 'claude' : 'gemini',
-      remainingPct,
-    });
+    const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+    const identity = classifyStdinQuotaPoolIdentity(key);
+    const win = classifyStdinQuotaBucketWindow(key, bucket, nowMs);
+    const resetTime = normalizeStdinQuotaResetTime(bucket);
+
+    let pool = poolMap.get(identity.poolKey);
+    if (!pool) {
+      pool = {
+        poolKey: identity.poolKey,
+        poolLabel: identity.poolLabel,
+        family: identity.family,
+        remainingPct: null,
+        weeklyRemainingPct: null,
+        resetTime: null,
+        weeklyResetTime: null,
+        windowUnknown: false,
+      };
+      poolMap.set(identity.poolKey, pool);
+    }
+
+    if (win === '5h') {
+      if (pool.remainingPct == null || pool.windowUnknown || pct < pool.remainingPct) {
+        pool.remainingPct = pct;
+        pool.resetTime = resetTime || (pool.windowUnknown ? null : pool.resetTime);
+      } else if (!pool.resetTime && resetTime) {
+        pool.resetTime = resetTime;
+      }
+      pool.windowUnknown = false;
+    } else if (win === 'weekly') {
+      if (pool.weeklyRemainingPct == null || pct < pool.weeklyRemainingPct) {
+        pool.weeklyRemainingPct = pct;
+        pool.weeklyResetTime = resetTime || pool.weeklyResetTime;
+      } else if (!pool.weeklyResetTime && resetTime) {
+        pool.weeklyResetTime = resetTime;
+      }
+      if (pool.windowUnknown) {
+        pool.remainingPct = null;
+        pool.resetTime = null;
+        pool.windowUnknown = false;
+      }
+    } else if (pool.weeklyRemainingPct == null && (pool.remainingPct == null || pool.windowUnknown)) {
+      pool.remainingPct = pool.remainingPct == null ? pct : Math.min(pool.remainingPct, pct);
+      if (!pool.resetTime && resetTime) pool.resetTime = resetTime;
+      pool.windowUnknown = true;
+    }
   }
+  const pools = [...poolMap.values()];
   if (pools.length === 0) return null;
+
   const modelStr = String(stdinData?.model?.id || stdinData?.model?.display_name || '');
   const activeIsThirdParty = isThirdPartyPoolText(modelStr);
-  const matchingPools = pools.filter((p) =>
-    activeIsThirdParty ? p.poolKey === 'Claude & GPT' : p.poolKey === 'Gemini'
-  );
-  const activePool = (matchingPools.length > 0 ? matchingPools : pools).reduce((minP, cur) =>
-    cur.remainingPct < minP.remainingPct ? cur : minP
+  const wantCarbon = matchesCarbonModelHint(modelStr);
+  const wantArgon = !wantCarbon && matchesArgonModelHint(modelStr);
+  const specificPool = wantCarbon
+    ? poolMap.get('Carbon')
+    : wantArgon
+      ? poolMap.get('Argon')
+      : null;
+  const matchingPools = specificPool
+    ? [specificPool]
+    : pools.filter((p) =>
+        activeIsThirdParty ? p.poolKey === 'Claude & GPT' : p.poolKey === 'Gemini'
+      );
+  const candidates = matchingPools.length > 0 ? matchingPools : pools;
+  const activePool = candidates.reduce((minP, cur) =>
+    readPoolTightestRemainingPct(cur) < readPoolTightestRemainingPct(minP) ? cur : minP
   );
   return {
     activePool,
@@ -682,16 +829,32 @@ function selectCliActiveQuotaPool(quotas, modelHint = '') {
 
   // 2. 按模型家族匹配（Claude & GPT / Carbon / Argon / Gemini）
   const wantThirdParty = isThirdPartyPoolText(hint);
-  const familyMatched = pools.filter((p) => {
-    const pk = String(p?.poolKey || p?.poolLabel || p?.family || '').toLowerCase();
-    if (wantThirdParty) return isThirdPartyPoolText(pk);
-    if (/\bcarbon\b/i.test(hint) && pk.includes('carbon')) return true;
-    if (/\bargon\b/i.test(hint) && pk.includes('argon')) return true;
-    return !isThirdPartyPoolText(pk) && (pk.includes('gemini') || pk === 'default');
-  });
+  const wantCarbon = !wantThirdParty && matchesCarbonModelHint(hint);
+  const wantArgon = !wantThirdParty && !wantCarbon && matchesArgonModelHint(hint);
+  const specificMatched = wantCarbon
+    ? pools.filter((p) =>
+        String(p?.poolKey || p?.poolLabel || p?.family || '')
+          .toLowerCase()
+          .includes('carbon')
+      )
+    : wantArgon
+      ? pools.filter((p) =>
+          String(p?.poolKey || p?.poolLabel || p?.family || '')
+            .toLowerCase()
+            .includes('argon')
+        )
+      : [];
+  const familyMatched =
+    specificMatched.length > 0
+      ? specificMatched
+      : pools.filter((p) => {
+          const pk = String(p?.poolKey || p?.poolLabel || p?.family || '').toLowerCase();
+          if (wantThirdParty) return isThirdPartyPoolText(pk);
+          return !isThirdPartyPoolText(pk) && (pk.includes('gemini') || pk === 'default');
+        });
   if (familyMatched.length > 0) {
     const activePool = familyMatched.reduce((minP, cur) =>
-      Number(cur?.remainingPct ?? 100) < Number(minP?.remainingPct ?? 100) ? cur : minP
+      readPoolTightestRemainingPct(cur) < readPoolTightestRemainingPct(minP) ? cur : minP
     );
     return { ...quotas, activePool };
   }
@@ -914,7 +1077,7 @@ export function buildMergedCliCapsuleContext({
     stdinData?.model?.display_name || stdinData?.model?.id || localMetrics?.latestModelHint || ''
   ).trim();
   const rawQuotas =
-    (snapQuotaFresh && snapshot?.quotas) || buildStdinFallbackQuotas(stdinData) || null;
+    (snapQuotaFresh && snapshot?.quotas) || buildStdinFallbackQuotas(stdinData, nowMs) || null;
   const mergedQuotas = selectCliActiveQuotaPool(rawQuotas, activeModelHint);
 
   const hasTelemetry = Boolean(
@@ -937,6 +1100,7 @@ export function buildMergedCliCapsuleContext({
     runningSubCount,
     usedPct,
     tps: localMetrics?.tps ?? snapActive?.latestTokPerSec ?? null,
+    streamTps: localMetrics?.streamTps ?? snapActive?.latestStreamTokPerSec ?? null,
     avgTps: localMetrics?.avgTps ?? snapActive?.avgTokPerSec ?? null,
     ttft: localMetrics?.ttft ?? snapActive?.latestTtftSec ?? null,
     stepCost: localMetrics?.stepCost ?? snapActive?.latestStepCostUsd ?? null,

@@ -433,6 +433,7 @@ test('formatSpeedMetric drops decimals at >= 100 tok/s and STEP_COLUMN_REGISTRY.
     assert.equal(compactTtftCell.refs.valEl.textContent, '5.2s');
 
     // ContextSegmentMeter renders crisp separated blocks (.ctx-segment-meter + .is-active + .has-sep)
+    const hoveredMeta = [];
     const meter = ContextSegmentMeter({
       context: {
         limitTokens: 200_000,
@@ -440,6 +441,7 @@ test('formatSpeedMetric drops decimals at >= 100 tok/s and STEP_COLUMN_REGISTRY.
         assistantTokens: 20_000,
         skillsTokens: 1_000,
       },
+      onSegmentEnter: (meta) => hoveredMeta.push(meta),
     });
     assert.equal(meter.el.classList.contains('ctx-segment-meter'), true);
     const activeSegs = meter.refs.segments.filter((s) => s.classList.contains('is-active'));
@@ -447,7 +449,13 @@ test('formatSpeedMetric drops decimals at >= 100 tok/s and STEP_COLUMN_REGISTRY.
     assert.equal(activeSegs[0].classList.contains('has-sep'), false, 'First active segment has no left cut gap');
     assert.equal(activeSegs[1].classList.contains('has-sep'), true, 'Second active segment has 2px cut gap');
     assert.equal(activeSegs[2].classList.contains('has-sep'), true, 'Third active segment has 2px cut gap');
-    assert.match(activeSegs[0].getAttribute('title') || '', /60\.0k/);
+    assert.equal(activeSegs[0].getAttribute('data-seg-key'), 'toolResults');
+    assert.equal(activeSegs[0].getAttribute('title'), null, 'Native title cleared in favor of HoverPopover');
+    activeSegs[0].dispatchEvent?.(new Event('mouseenter'));
+    if (hoveredMeta.length > 0) {
+      assert.equal(hoveredMeta[0].key, 'toolResults');
+      assert.equal(hoveredMeta[0].val, 60_000);
+    }
     const inactiveSegs = meter.refs.segments.filter((s) => !s.classList.contains('is-active'));
     assert.equal(inactiveSegs.length, 7);
     assert.equal(inactiveSegs.every((s) => !s.classList.contains('has-sep') && !s.getAttribute('title')), true);

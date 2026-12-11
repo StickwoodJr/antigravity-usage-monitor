@@ -220,6 +220,11 @@ export function buildCapsuleSlotContext(
     dashOffset,
     isRunning,
     tps: scopedConv?.latestTokPerSec ?? aggregated?.latestTokPerSec ?? activeConv.latestTokPerSec ?? null,
+    streamTps:
+      scopedConv?.latestStreamTokPerSec ??
+      aggregated?.latestStreamTokPerSec ??
+      activeConv.latestStreamTokPerSec ??
+      null,
     avgTps: scopedConv?.avgTokPerSec ?? aggregated?.avgTokPerSec ?? activeConv.avgTokPerSec ?? null,
     ttft: scopedConv?.latestTtftSec ?? aggregated?.latestTtftSec ?? activeConv.latestTtftSec ?? null,
     stepCost:
@@ -235,6 +240,8 @@ export function buildCapsuleSlotContext(
         : null,
     latestPromptTokens: capActive.latestPromptTokens ?? null,
     sessionTokens,
+    promptCache: activeConv.promptCache || null,
+    settings: data.settings || null,
     quotas: data.quotas,
   };
 }

@@ -17,6 +17,209 @@ export const MODEL_IDENTITY_VERSION = 1;
 /** 配额效率遥测字段版本号（stepStatus / toolProfile / thinkingLevel / orchestratorMeta / cacheBreak） */
 export const EFFICIENCY_TELEMETRY_VERSION = 1;
 
+export const GRAY_ROUTE_SUFFIX_RE =
+  /(?:^|[-_.])(?:tiered|canary|exp|preview|ab)(?:[-_.\d]|$)/i;
+
+const ROUTE_MODEL_ALIASES = new Map([
+  ['model_placeholder_m318', 'Gemini 3.8 Flash (High)'],
+  ['model_placeholder_m319', 'Gemini 3.8 Flash (Medium)'],
+  ['model_placeholder_m320', 'Gemini 3.8 Flash (Low)'],
+  ['model_placeholder_m35', 'Claude Sonnet 4.6 (Thinking)'],
+  ['model_placeholder_m26', 'Claude Opus 4.6 (Thinking)'],
+  ['model_openai_gpt_oss_120b_medium', 'GPT-OSS 120B (Medium)'],
+]);
+
+function routeCleanStr(v) {
+  return typeof v === 'string' && v.trim()
+    ? v.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 256)
+    : '';
+}
+
+function routeFormatEffort(raw) {
+  if (!raw || raw === 'n') return '';
+  const clean = raw.toLowerCase();
+  if (clean === 'xhigh') return 'XHigh';
+  if (clean === 'extra-high') return 'Extra High';
+  return clean[0].toUpperCase() + clean.slice(1);
+}
+
+function routeIdentifyModel(model) {
+  const clean = routeCleanStr(model);
+  if (!clean) return null;
+  const name = ROUTE_MODEL_ALIASES.get(clean.toLowerCase()) || clean;
+  const cleaned = name
+    .replace(/\s*\[\s*\d+(?:\.\d+)?\s*[km](?:-context)?\s*\]/gi, '')
+    .replace(/(?:^|[\s_-])\d+(?:\.\d+)?\s*[km]-context(?=$|[\s_(-])/gi, ' ')
+    .replace(/(?:^|[\s_-])(?:(?:100|128|200|256|400|512|1000|1024)k|[12]m)(?=$|[\s_(-])/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normalized = cleaned
+    .toLowerCase()
+    .replace(/(\d)[._-](\d)/g, '$1.$2')
+    .replace(/[\s()_]+/g, '-')
+    .replace(/-+$/, '');
+  let match = normalized.match(
+    /^gemini-(3(?:\.\d+)?)-(flash-lite|flash|pro|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/
+  );
+  if (match) {
+    const fam = match[2].split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+    const eff = routeFormatEffort(match[3]);
+    return { key: `gemini-${match[1]}-${match[2]}`, display: `Gemini ${match[1]} ${fam}${eff ? ` (${eff})` : ''}` };
+  }
+  match = normalized.match(/^gemini-(2\.5)-(flash-lite|flash|pro)(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
+  if (match) {
+    const fam = match[2].split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+    const eff = routeFormatEffort(match[3]);
+    return { key: `gemini-2.5-${match[2]}`, display: `Gemini 2.5 ${fam}${eff ? ` (${eff})` : ''}` };
+  }
+  match = normalized.match(/^gemini-4-(neon|carbon|argon|hydrogen|pro|flash|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
+  if (match) {
+    const fam = match[1][0].toUpperCase() + match[1].slice(1);
+    const eff = routeFormatEffort(match[2]);
+    return { key: `gemini-4-${match[1]}`, display: `Gemini 4 ${fam}${eff ? ` (${eff})` : ''}` };
+  }
+  match = normalized.match(/^gemini-4(?:\.\d+)?(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
+  if (match) {
+    const eff = routeFormatEffort(match[1]);
+    return { key: 'gemini-4', display: `Gemini 4${eff ? ` (${eff})` : ''}` };
+  }
+  match = normalized.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon|hydrogen))?$/);
+  if (match) {
+    return {
+      key: 'orchestrator',
+      display: `Orchestrator${match[1] ? ` (${match[1][0].toUpperCase() + match[1].slice(1)})` : ''}`,
+    };
+  }
+  match = normalized.match(
+    /^claude-(sonnet|opus|haiku)-(\d+(?:\.\d+)?)(?:-(thinking|extra-high|xhigh|high|medium|low|max))?(?:-\d{8})?$/
+  );
+  if (match) {
+    const tier = match[1][0].toUpperCase() + match[1].slice(1);
+    const eff = routeFormatEffort(match[3]);
+    return { key: `claude-${match[1]}-${match[2]}`, display: `Claude ${tier} ${match[2]}${eff ? ` (${eff})` : ''}` };
+  }
+  match = normalized.match(/^gpt-oss-120b(?:-(high|medium|low))?$/);
+  if (match) {
+    return {
+      key: 'gpt-oss-120b',
+      display: `GPT-OSS 120B${match[1] ? ` (${match[1][0].toUpperCase() + match[1].slice(1)})` : ''}`,
+    };
+  }
+  match = normalized.match(
+    /^(gpt-(?:4o|4\.1|5(?:\.\d+)?|6(?:\.\d+)?)(?:-(?:codex(?:-mini)?|mini|nano|pro|sol|astra))?|codex-mini|codex|o(?:1|3|4)(?:-mini|-pro)?)(?:-(xhigh|extra-high|high|medium|low))?$/
+  );
+  if (match) return { key: match[1], display: name };
+  match = normalized.match(/^(minimax-m\d+|deepseek-[a-z0-9.]+)$/);
+  if (match) return { key: match[1], display: name };
+  return { key: null, display: name };
+}
+
+function routeModelFamilyOf(raw) {
+  const info = routeIdentifyModel(raw);
+  const s = (info?.display || String(raw || '')).toLowerCase();
+  if (!s) return '';
+  if (/claude|anthropic|sonnet|opus|haiku/.test(s)) return 'claude';
+  if (/gemini|orchestrator|neon|carbon|argon|hydrogen/.test(s)) return 'gemini';
+  if (/gpt|openai|\bo[134]\b|codex/.test(s)) return 'openai';
+  if (/deepseek/.test(s)) return 'deepseek';
+  if (/minimax/.test(s)) return 'minimax';
+  return '';
+}
+
+function routeCanonicalBase(raw) {
+  let s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.startsWith('ccs-')) {
+    const idx = s.indexOf('--');
+    if (idx > 0) s = s.slice(idx + 2);
+  }
+  const suffixRe =
+    /(?:\s*\[\s*\d+(?:\.\d+)?\s*[km](?:-context)?\s*\]|\s*\((?:extra[\s_-]*high|x?high|medium|med|low|minimal|max|default|thinking)\)|[-_\s]+(?:extra[\s_-]*high|x?high|medium|med|low|minimal|max|default|thinking))$/i;
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(suffixRe, '').trim();
+  } while (s !== prev);
+  return s.replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function routeNormCompareBase(raw) {
+  const s = routeCleanStr(raw).replace(/-\d{8}(?=$|\s|\[)/g, '');
+  if (!s) return '';
+  const info = routeIdentifyModel(s);
+  return routeCanonicalBase(info?.display || s);
+}
+
+function isKnownPublicModelEnum(knownModelEnums, modelEnum) {
+  if (!knownModelEnums || !modelEnum) return true;
+  if (knownModelEnums instanceof Set) return knownModelEnums.size === 0 || knownModelEnums.has(modelEnum);
+  if (knownModelEnums instanceof Map) {
+    if (knownModelEnums.size === 0) return true;
+    if (knownModelEnums.has(modelEnum)) return true;
+    for (const v of knownModelEnums.values()) if (v === modelEnum) return true;
+    return false;
+  }
+  if (Array.isArray(knownModelEnums)) return knownModelEnums.length === 0 || knownModelEnums.includes(modelEnum);
+  const vals = Object.values(knownModelEnums);
+  return vals.length === 0 || vals.includes(modelEnum) || Object.hasOwn(knownModelEnums, modelEnum);
+}
+
+/**
+ * Zero-false-positive detector between UI-selected model and backend-routed model.
+ * Ported & adapted from Obsidian Prism v1.0.9 (`pulse-dashboard/sidecars/panel/metrics.mjs`).
+ */
+export function detectRouteMismatch({
+  selectedModel = null,
+  routedModel = null,
+  modelEnum = null,
+  knownModelEnums = null,
+  customMetadata = null,
+  apiProvider = null,
+} = {}) {
+  const sel = routeCleanStr(selectedModel);
+  const selFam = routeModelFamilyOf(sel);
+  const routed = routeCleanStr(routedModel);
+  const routedFam = routeModelFamilyOf(routed);
+  const isStepGemini =
+    routedFam === 'gemini' || (!routedFam && /GOOGLE_GEMINI/i.test(String(apiProvider || '')));
+  if (
+    selFam === 'gemini' &&
+    !isStepGemini &&
+    (customMetadata?.used_claude === 'true' ||
+      customMetadata?.used_claude === true ||
+      customMetadata?.used_non_gemini_model === 'true' ||
+      customMetadata?.used_non_gemini_model === true)
+  ) {
+    return true;
+  }
+  const enumStr = routeCleanStr(modelEnum);
+  if (enumStr && !/^\d+$/.test(enumStr) && !isKnownPublicModelEnum(knownModelEnums, enumStr)) {
+    return true;
+  }
+  if (routed && GRAY_ROUTE_SUFFIX_RE.test(routed) && !(sel && GRAY_ROUTE_SUFFIX_RE.test(sel))) {
+    return true;
+  }
+  if (!sel || !routed) return false;
+  if (
+    /^(?:auto|default|router|recommended|unknown|model #?\d+|\d+)$/i.test(sel) ||
+    /^(?:auto|default|router|recommended|unknown|model #?\d+|\d+)$/i.test(routed)
+  ) {
+    return false;
+  }
+  const routedIdent = routeIdentifyModel(routed);
+  if (!routedFam && !routedIdent?.key && !/(?:100|128|200|256|400|512|1000|1024)k|[12]m|-context/i.test(routed)) {
+    return false;
+  }
+  if (selFam && routedFam && selFam !== routedFam) return true;
+  const selBase = routeNormCompareBase(sel);
+  const routedBase = routeNormCompareBase(routed);
+  if (!selBase || !routedBase || selBase === routedBase) return false;
+  if (selBase === 'gemini 4' && routedBase.startsWith('gemini 4 ')) {
+    return false;
+  }
+  return true;
+}
+
 const THINKING_LEVEL_ALIAS_MAP = Object.freeze({
   off: 'off',
   none: 'off',
@@ -583,6 +786,504 @@ function classifyMessagePrompt(m) {
   return 'userInput';
 }
 
+const CTX_DETAIL_MAX_ITEMS = 64;
+const CTX_DETAIL_MAX_NAME_LEN = 72;
+const CTX_DETAIL_MAX_SUBITEMS = 12;
+
+function normalizeCtxDetailName(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  return s.length > CTX_DETAIL_MAX_NAME_LEN ? `${s.slice(0, CTX_DETAIL_MAX_NAME_LEN - 1)}…` : s;
+}
+
+function classifyCtxPathScope(rawPath) {
+  const norm = String(rawPath || '').replace(/\\/g, '/').trim();
+  if (!norm) return { scope: '', pluginName: '', fileName: '' };
+  const lower = norm.toLowerCase();
+  const segments = norm.split('/').filter(Boolean);
+  const fileName = segments.length > 0 ? segments[segments.length - 1] : norm;
+  if (lower.includes('/builtin/skills/') || lower.includes('/antigravity/builtin/')) {
+    return { scope: 'builtin', pluginName: '', fileName };
+  }
+  const pluginMatch = norm.match(/\/plugins\/([^/]+)\//i);
+  if (pluginMatch && pluginMatch[1]) {
+    return { scope: 'plugin', pluginName: pluginMatch[1].trim(), fileName };
+  }
+  if (
+    lower.includes('/.gemini/config/skills/') ||
+    lower.includes('/.gemini/config/rules/') ||
+    lower.includes('/.gemini/antigravity/skills/') ||
+    lower.includes('/.gemini/antigravity/rules/')
+  ) {
+    return { scope: 'global', pluginName: '', fileName };
+  }
+  if (
+    lower.includes('/.agents/') ||
+    lower.includes('/.claude/') ||
+    lower.includes('/.cursor/') ||
+    lower.includes('/.windsurf/') ||
+    lower.includes('/.gemini/rules/')
+  ) {
+    return { scope: 'workspace', pluginName: '', fileName };
+  }
+  return { scope: 'custom', pluginName: '', fileName };
+}
+
+function finalizeCtxDetailList(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return [];
+  const list = rawItems
+    .filter((item) => item && item.name)
+    .sort((a, b) => (Number(b.tokens) || 0) - (Number(a.tokens) || 0) || a.name.localeCompare(b.name))
+    .slice(0, CTX_DETAIL_MAX_ITEMS);
+  return list;
+}
+
+function parseSkillsPromptDetails(promptSections, skillsTokens) {
+  const skillSections = promptSections.filter(
+    (s) => classifyPromptSection(s?.title ?? s?.name, s?.tokenType) === 'skills'
+  );
+  if (skillSections.length === 0) return [];
+  const fullText = skillSections.map((s) => String(s?.content ?? s?.text ?? '')).join('\n');
+  if (!fullText.trim()) return [];
+
+  const totalBytes = Math.max(1, Buffer.byteLength(fullText, 'utf8'));
+  const lines = fullText.split(/\r?\n/);
+  const byName = new Map();
+  let curEntry = null;
+  let inList = !/available skills\s*:/i.test(fullText);
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || /^<\/?skills>$/i.test(trimmed)) {
+      curEntry = null;
+      continue;
+    }
+    if (/^available skills\s*:/i.test(trimmed)) {
+      inList = true;
+      curEntry = null;
+      continue;
+    }
+    if (!inList) continue;
+
+    const mWithPath = /^\s*-\s+([^\s(:][^(:]*?)\s*\(([^)]+)\)\s*:(.*)$/.exec(rawLine);
+    const mPlain = !mWithPath ? /^\s*-\s+([^:\r\n]{1,72})\s*:(.*)$/.exec(rawLine) : null;
+    if (mWithPath || mPlain) {
+      const name = normalizeCtxDetailName((mWithPath || mPlain)[1]);
+      if (!name) {
+        curEntry = null;
+        continue;
+      }
+      const pathStr = mWithPath ? mWithPath[2].trim() : '';
+      const info = classifyCtxPathScope(pathStr);
+      const lineBytes = Buffer.byteLength(rawLine, 'utf8') + 1;
+      const existing = byName.get(name);
+      if (existing) {
+        existing.bytes += lineBytes;
+        curEntry = existing;
+      } else {
+        curEntry = {
+          name,
+          bytes: lineBytes,
+          scope: info.scope,
+          ...(info.pluginName ? { pluginName: normalizeCtxDetailName(info.pluginName) } : {}),
+        };
+        byName.set(name, curEntry);
+      }
+    } else if (curEntry && !/^\s*-\s+/.test(rawLine)) {
+      curEntry.bytes += Buffer.byteLength(rawLine, 'utf8') + 1;
+    }
+  }
+
+  if (byName.size === 0) return [];
+  const entries = Array.from(byName.values());
+  const weightSum = entries.reduce((sum, item) => sum + item.bytes, 0);
+  const denom = Math.max(totalBytes, weightSum, 1);
+  return finalizeCtxDetailList(
+    entries.map((item) => {
+      const tokens =
+        skillsTokens > 0
+          ? Math.max(1, Math.round((item.bytes / denom) * skillsTokens))
+          : Math.max(1, Math.ceil(item.bytes / 3));
+      return {
+        name: item.name,
+        tokens,
+        ...(item.scope ? { scope: item.scope } : {}),
+        ...(item.pluginName ? { pluginName: item.pluginName } : {}),
+      };
+    })
+  );
+}
+
+function parseUserRulesPromptDetails(promptSections, groups, userRulesTokens) {
+  const ruleSections = promptSections.filter(
+    (s) => classifyPromptSection(s?.title ?? s?.name, s?.tokenType) === 'userRules'
+  );
+  const byKey = new Map();
+  let totalBytes = 0;
+
+  for (const sec of ruleSections) {
+    const content = String(sec?.content ?? sec?.text ?? '');
+    if (!content.trim()) continue;
+    totalBytes += Buffer.byteLength(content, 'utf8');
+    let cursor = 0;
+    let foundRuleTag = false;
+    while (cursor < content.length) {
+      const openStart = content.indexOf('<RULE[', cursor);
+      if (openStart < 0) break;
+      const openEnd = content.indexOf(']>', openStart + 6);
+      if (openEnd < 0) break;
+      const ruleId = content.slice(openStart + 6, openEnd).trim();
+      const closeTag = `</RULE[${ruleId}]>`;
+      const closeStart = content.indexOf(closeTag, openEnd + 2);
+      const blockEnd = closeStart >= 0 ? closeStart + closeTag.length : content.length;
+      cursor = blockEnd;
+      if (!ruleId) continue;
+      foundRuleTag = true;
+
+      const blockBytes = Math.max(1, Buffer.byteLength(content.slice(openStart, blockEnd), 'utf8'));
+      let name = '';
+      let scope = '';
+      let pluginName = '';
+      if (ruleId.toLowerCase() === 'user_global') {
+        name = 'user_global';
+        scope = 'global';
+      } else {
+        const info = classifyCtxPathScope(ruleId);
+        scope = info.scope;
+        pluginName = info.pluginName;
+        name = normalizeCtxDetailName(
+          info.scope === 'plugin' && info.pluginName && info.fileName
+            ? `${info.pluginName}/${info.fileName}`
+            : info.fileName || ruleId
+        );
+      }
+      const key = `${scope}:${name}`;
+      const prev = byKey.get(key);
+      if (prev) {
+        prev.bytes += blockBytes;
+      } else {
+        byKey.set(key, {
+          name,
+          bytes: blockBytes,
+          ...(scope ? { scope } : {}),
+          ...(pluginName ? { pluginName: normalizeCtxDetailName(pluginName) } : {}),
+        });
+      }
+    }
+    if (!foundRuleTag) {
+      const secTitle = normalizeCtxDetailName(sec?.title ?? sec?.name);
+      const lowerTitle = secTitle.toLowerCase();
+      if (secTitle && lowerTitle !== 'user_rules' && lowerTitle !== 'rules') {
+        const bytes = Math.max(1, Buffer.byteLength(content, 'utf8'));
+        const prev = byKey.get(secTitle);
+        if (prev) prev.bytes += bytes;
+        else byKey.set(secTitle, { name: secTitle, bytes });
+      }
+    }
+  }
+
+  if (byKey.size === 0 && Array.isArray(groups)) {
+    const exactItems = [];
+    for (const g of groups) {
+      const gType = String(g?.type || '').toUpperCase();
+      const gName = String(g?.name || '').trim().toLowerCase();
+      if (
+        gType === 'TOKEN_TYPE_RULES' ||
+        gType === 'TOKEN_TYPE_USER_RULES' ||
+        gName === 'rules' ||
+        gName === 'user rules' ||
+        gName === 'user_rules'
+      ) {
+        const children = Array.isArray(g?.children) ? g.children : [];
+        for (const c of children) {
+          const cName = normalizeCtxDetailName(c?.name ?? c?.title);
+          const lower = cName.toLowerCase();
+          const tok = Math.max(0, Math.round(Number(c?.numTokens || 0)));
+          if (cName && tok > 0 && lower !== 'user_rules' && lower !== 'rules') {
+            exactItems.push({ name: cName, tokens: tok, exact: true });
+          }
+        }
+      }
+    }
+    return finalizeCtxDetailList(exactItems);
+  }
+
+  if (byKey.size === 0) return [];
+  const entries = Array.from(byKey.values());
+  const weightSum = entries.reduce((sum, item) => sum + item.bytes, 0);
+  const denom = Math.max(totalBytes, weightSum, 1);
+  return finalizeCtxDetailList(
+    entries.map((item) => {
+      const tokens =
+        userRulesTokens > 0
+          ? Math.max(1, Math.round((item.bytes / denom) * userRulesTokens))
+          : Math.max(1, Math.ceil(item.bytes / 3));
+      return {
+        name: item.name,
+        tokens,
+        ...(item.scope ? { scope: item.scope } : {}),
+        ...(item.pluginName ? { pluginName: item.pluginName } : {}),
+      };
+    })
+  );
+}
+
+function parseMcpPromptDetails(promptSections, tools, groups, mcpToolsTokens) {
+  const servers = new Map();
+  const ensureServer = (rawName) => {
+    const name = normalizeCtxDetailName(rawName);
+    if (!name || /^<[^>]+>$/.test(name)) return null;
+    let entry = servers.get(name);
+    if (!entry) {
+      entry = { name, bytes: 0, exactTokens: 0, toolNames: new Set() };
+      servers.set(name, entry);
+    }
+    return entry;
+  };
+
+  let promptTotalBytes = 0;
+  const mcpSections = promptSections.filter(
+    (s) => classifyPromptSection(s?.title ?? s?.name, s?.tokenType) === 'mcpTools'
+  );
+  for (const sec of mcpSections) {
+    const rawContent = String(sec?.content ?? sec?.text ?? '');
+    if (!rawContent.trim()) continue;
+    promptTotalBytes += Buffer.byteLength(rawContent, 'utf8');
+    // 剔除格式示例代码块（如 ```\n# <serverName>\nEager:\n<toolName>\n```），避免误识别示例占位符
+    const stripped = rawContent.replace(/```[\s\S]*?```/g, '');
+    const lines = stripped.split(/\r?\n/);
+    let curServer = null;
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || /^<\/?mcp_servers>$/i.test(trimmed)) continue;
+      const headMatch = /^#\s+(.+?)\s*$/.exec(trimmed);
+      if (headMatch) {
+        curServer = ensureServer(headMatch[1]);
+        if (curServer) curServer.bytes += Buffer.byteLength(rawLine, 'utf8') + 1;
+        continue;
+      }
+      if (!curServer) continue;
+      if (/^(?:eager|lazy)\s*:$/i.test(trimmed)) {
+        curServer.bytes += Buffer.byteLength(rawLine, 'utf8') + 1;
+        continue;
+      }
+      const toolName = normalizeCtxDetailName(trimmed.replace(/^-\s+/, ''));
+      if (toolName && !/^<[^>]+>$/.test(toolName)) {
+        curServer.toolNames.add(toolName);
+        curServer.bytes += Buffer.byteLength(rawLine, 'utf8') + 1;
+      }
+    }
+  }
+
+  const exactToolTokens = new Map();
+  if (Array.isArray(groups)) {
+    for (const g of groups) {
+      const gType = String(g?.type || '').toUpperCase();
+      const gName = String(g?.name || '').trim().toLowerCase();
+      const isToolsOrMcp =
+        gType === 'TOKEN_TYPE_TOOLS' ||
+        gType === 'TOKEN_TYPE_MCP_TOOLS' ||
+        gName === 'tools' ||
+        gType.includes('MCP');
+      if (!isToolsOrMcp) continue;
+      const children = Array.isArray(g?.children) ? g.children : [];
+      for (const c of children) {
+        const cName = String(c?.name || '').trim();
+        const cLower = cName.toLowerCase();
+        if (!cName || cLower === 'mcp_servers' || cLower === 'mcp_tools') continue;
+        if (isMcpToolItem(cName, c?.source || g?.source, c?.type || g?.type)) {
+          const tok = Math.max(0, Math.round(Number(c?.numTokens || 0)));
+          if (tok > 0) exactToolTokens.set(cName, (exactToolTokens.get(cName) || 0) + tok);
+        }
+      }
+    }
+  }
+
+  const matchedToolNames = new Set();
+  for (const t of tools) {
+    const tName = String(t?.name || '').trim();
+    const srvName = String(t?.serverName || '').trim();
+    const isMcp = Boolean(srvName) || isMcpToolItem(tName, t?.source, t?.type);
+    if (!isMcp || !tName) continue;
+    const entry = ensureServer(srvName || tName);
+    if (!entry) continue;
+    entry.toolNames.add(normalizeCtxDetailName(tName));
+    matchedToolNames.add(tName);
+    const exactTok = exactToolTokens.get(tName) || 0;
+    if (exactTok > 0) {
+      entry.exactTokens += exactTok;
+    } else {
+      const rawText = `${tName}${t?.description || ''}${t?.jsonSchemaString || ''}`;
+      entry.bytes += Buffer.byteLength(rawText, 'utf8');
+    }
+  }
+
+  for (const [toolName, tok] of exactToolTokens.entries()) {
+    if (matchedToolNames.has(toolName)) continue;
+    const entry = ensureServer(toolName);
+    if (entry) entry.exactTokens += tok;
+  }
+
+  if (servers.size === 0) return [];
+  const list = Array.from(servers.values());
+  const totalExact = list.reduce((sum, s) => sum + s.exactTokens, 0);
+  const remainingTokens = Math.max(0, mcpToolsTokens - totalExact);
+  const byteSum = list.reduce((sum, s) => sum + s.bytes, 0);
+  const byteDenom = Math.max(promptTotalBytes, byteSum, 1);
+
+  return finalizeCtxDetailList(
+    list.map((s) => {
+      const estFromBytes =
+        remainingTokens > 0 && s.bytes > 0
+          ? Math.max(1, Math.round((s.bytes / byteDenom) * remainingTokens))
+          : 0;
+      const tokens = s.exactTokens > 0 ? s.exactTokens + estFromBytes : estFromBytes;
+      const toolList = Array.from(s.toolNames);
+      return {
+        name: s.name,
+        tokens,
+        ...(s.exactTokens > 0 && estFromBytes === 0 ? { exact: true } : {}),
+        ...(toolList.length > 0
+          ? {
+              toolCount: toolList.length,
+              subItems: toolList.slice(0, CTX_DETAIL_MAX_SUBITEMS),
+            }
+          : {}),
+      };
+    })
+  );
+}
+
+function parseSystemToolsDetails(groups, tools) {
+  const byName = new Map();
+  let usedOfficial = false;
+  if (Array.isArray(groups)) {
+    for (const g of groups) {
+      const gType = String(g?.type || '').toUpperCase();
+      const gName = String(g?.name || '').trim().toLowerCase();
+      if (gType !== 'TOKEN_TYPE_TOOLS' && gName !== 'tools') continue;
+      const children = Array.isArray(g?.children) ? g.children : [];
+      for (const c of children) {
+        const name = normalizeCtxDetailName(c?.name ?? c?.title);
+        if (!name || isMcpToolItem(name, c?.source || g?.source, c?.type || g?.type)) continue;
+        const tok = Math.max(0, Math.round(Number(c?.numTokens || 0)));
+        if (tok <= 0) continue;
+        usedOfficial = true;
+        byName.set(name, (byName.get(name) || 0) + tok);
+      }
+    }
+  }
+  if (!usedOfficial && Array.isArray(tools) && tools.length > 0) {
+    for (const t of tools) {
+      const name = normalizeCtxDetailName(t?.name);
+      if (!name || t?.serverName || isMcpToolItem(name, t?.source, t?.type)) continue;
+      const rawText = `${t?.name || ''}${t?.description || ''}${t?.jsonSchemaString || ''}`;
+      const tok =
+        Number.isFinite(Number(t?.numTokens)) && Number(t?.numTokens) > 0
+          ? Math.round(Number(t.numTokens))
+          : estimateUtf8Tokens(rawText);
+      if (tok <= 0) continue;
+      byName.set(name, (byName.get(name) || 0) + tok);
+    }
+  }
+  if (byName.size === 0) return [];
+  return finalizeCtxDetailList(
+    Array.from(byName.entries()).map(([name, tokens]) => ({
+      name,
+      tokens,
+      ...(usedOfficial ? { exact: true } : {}),
+    }))
+  );
+}
+
+function parseSystemPromptDetails(groups, promptSections) {
+  const byName = new Map();
+  let usedOfficial = false;
+  if (Array.isArray(groups)) {
+    for (const g of groups) {
+      const gType = String(g?.type || '').toUpperCase();
+      const gName = String(g?.name || '').trim().toLowerCase();
+      const gTokens = Math.max(0, Math.round(Number(g?.numTokens || 0)));
+      const children = Array.isArray(g?.children) ? g.children : [];
+      if (gType === 'TOKEN_TYPE_SYSTEM_PROMPT' || gName === 'system prompt') {
+        for (const c of children) {
+          const name = normalizeCtxDetailName(c?.name ?? c?.title);
+          if (!name || classifyPromptSection(name, c?.type) !== 'systemPrompt') continue;
+          const tok = Math.max(0, Math.round(Number(c?.numTokens || 0)));
+          if (tok <= 0) continue;
+          usedOfficial = true;
+          byName.set(name, (byName.get(name) || 0) + tok);
+        }
+      } else if (
+        gType === 'TOKEN_TYPE_SUBAGENTS' ||
+        gType === 'TOKEN_TYPE_PLUGINS' ||
+        gName === 'subagents' ||
+        gName === 'plugins' ||
+        gName === 'featured plugins' ||
+        gName === 'featured_plugins'
+      ) {
+        if (children.length > 0) {
+          for (const c of children) {
+            const name = normalizeCtxDetailName(c?.name ?? c?.title);
+            const tok = Math.max(0, Math.round(Number(c?.numTokens || 0)));
+            if (!name || tok <= 0) continue;
+            usedOfficial = true;
+            byName.set(name, (byName.get(name) || 0) + tok);
+          }
+        } else if (gTokens > 0) {
+          const name = normalizeCtxDetailName(g?.name || gType.replace(/^TOKEN_TYPE_/i, '').toLowerCase());
+          if (name) {
+            usedOfficial = true;
+            byName.set(name, (byName.get(name) || 0) + gTokens);
+          }
+        }
+      }
+    }
+  }
+  if (!usedOfficial && Array.isArray(promptSections) && promptSections.length > 0) {
+    for (const s of promptSections) {
+      if (classifyPromptSection(s?.title ?? s?.name, s?.tokenType) !== 'systemPrompt') continue;
+      const name = normalizeCtxDetailName(s?.title ?? s?.name);
+      const tok =
+        Number.isFinite(Number(s?.numTokens)) && Number(s?.numTokens) > 0
+          ? Math.round(Number(s.numTokens))
+          : estimateUtf8Tokens(s?.content ?? s?.text ?? '');
+      if (!name || tok <= 0) continue;
+      byName.set(name, (byName.get(name) || 0) + tok);
+    }
+  }
+  if (byName.size === 0) return [];
+  return finalizeCtxDetailList(
+    Array.from(byName.entries()).map(([name, tokens]) => ({
+      name,
+      tokens,
+      ...(usedOfficial ? { exact: true } : {}),
+    }))
+  );
+}
+
+function extractContextChannelDetails({
+  groups,
+  promptSections,
+  tools,
+  skillsTokens,
+  userRulesTokens,
+  mcpToolsTokens,
+}) {
+  const details = {};
+  const skills = parseSkillsPromptDetails(promptSections, skillsTokens);
+  if (skills.length > 0) details.skills = skills;
+  const userRules = parseUserRulesPromptDetails(promptSections, groups, userRulesTokens);
+  if (userRules.length > 0) details.userRules = userRules;
+  const mcpTools = parseMcpPromptDetails(promptSections, tools, groups, mcpToolsTokens);
+  if (mcpTools.length > 0) details.mcpTools = mcpTools;
+  const systemTools = parseSystemToolsDetails(groups, tools);
+  if (systemTools.length > 0) details.systemTools = systemTools;
+  const systemPrompt = parseSystemPromptDetails(groups, promptSections);
+  if (systemPrompt.length > 0) details.systemPrompt = systemPrompt;
+  return Object.keys(details).length > 0 ? details : null;
+}
+
 /**
  * 从 `chatModel` 元数据中提取并拆解 10 大上下文 Token 构成分类：
  * - `systemPromptTokens`：核心系统提示词
@@ -891,6 +1592,15 @@ export function extractContextBreakdown(chat) {
     systemPromptTokens +
     userRulesTokens;
 
+  const details = extractContextChannelDetails({
+    groups,
+    promptSections,
+    tools,
+    skillsTokens,
+    userRulesTokens,
+    mcpToolsTokens,
+  });
+
   return {
     messagesTokens,
     userInputTokens,
@@ -904,6 +1614,7 @@ export function extractContextBreakdown(chat) {
     systemPromptTokens,
     userRulesTokens,
     totalTokens,
+    ...(details ? { details } : {}),
   };
 }
 
@@ -1189,6 +1900,121 @@ function buildStepAnomalyRecord(step, meta, chat, pendingErrorSteps = []) {
  * @param {Array<object>} [generatorMetadata=[]] 轨迹级生成器元数据列表
  * @returns {Array<object>} 标准化并完成压缩步骤模型推断的步骤指标列表
  */
+const IMAGE_REF_INPUT_TOKENS = 560;
+
+function isGenerateImageStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  if (step.generateImage && typeof step.generateImage === 'object') return true;
+  const t = String(step.type || '').trim().toUpperCase();
+  if (t === 'CORTEX_STEP_TYPE_GENERATE_IMAGE' || t === 'GENERATE_IMAGE') return true;
+  const toolName = String(step?.metadata?.toolCall?.name || '')
+    .trim()
+    .replace(/^default_api:/i, '')
+    .toLowerCase();
+  return toolName === 'generate_image';
+}
+
+function estimatePromptTextTokens(text) {
+  const s = String(text || '').trim();
+  if (!s) return 0;
+  let asciiChars = 0;
+  let nonAsciiChars = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) <= 0x7f) asciiChars += 1;
+    else nonAsciiChars += 1;
+  }
+  return Math.max(1, Math.round(asciiChars * 0.25 + nonAsciiChars * 0.6));
+}
+
+function resolveImageGenResolutionTier(gi = {}, args = {}) {
+  const w = Number(gi?.width || gi?.imageDimensions?.width) || 0;
+  const h = Number(gi?.height || gi?.imageDimensions?.height) || 0;
+  const maxDim = Math.max(w, h);
+  const pixels = w > 0 && h > 0 ? w * h : 0;
+  if (maxDim > 0) {
+    if (maxDim <= 640 && (pixels === 0 || pixels <= 360_000)) return '0.5K';
+    if (maxDim <= 1536 && (pixels === 0 || pixels <= 1_650_000)) return '1K';
+    if (maxDim <= 2816 && (pixels === 0 || pixels <= 6_000_000)) return '2K';
+    if (maxDim <= 5632 && (pixels === 0 || pixels <= 24_000_000)) return '4K';
+    return '8K';
+  }
+  const rawSize = String(gi?.imageSize || args?.ImageSize || args?.imageSize || '')
+    .trim()
+    .toUpperCase();
+  if (rawSize === '0.5K' || rawSize === '512' || rawSize === '512PX') return '0.5K';
+  if (rawSize === '2K' || rawSize === '2048' || rawSize === '2048PX') return '2K';
+  if (rawSize === '4K' || rawSize === '4096' || rawSize === '4096PX') return '4K';
+  if (rawSize === '8K' || rawSize === '8192' || rawSize === '8192PX') return '8K';
+  return '1K';
+}
+
+function resolveImageGenOutputTokens(modelId, resTier) {
+  const m = String(modelId || '').toLowerCase();
+  if (/nano[-_]?banana[-_]?3\b/.test(m)) {
+    if (resTier === '8K') return 11340;
+    if (resTier === '4K') return 3780;
+    if (resTier === '2K') return 1680;
+    return 1120;
+  }
+  if (/2[._-]5[-_]flash[-_]image/.test(m)) {
+    return 1290;
+  }
+  if (/3(?:[._-]\d+)?[-_]pro[-_]image/.test(m)) {
+    return resTier === '4K' || resTier === '8K' ? 2000 : 1120;
+  }
+  if (resTier === '0.5K') return 747;
+  if (resTier === '2K') return 1680;
+  if (resTier === '4K' || resTier === '8K') return 2520;
+  return 1120;
+}
+
+/**
+ * 按 Google AI Studio 官方图片生成计费口径估算 `generate_image` 步骤的输入及输出等价 Token。
+ *
+ * @param {object} step
+ * @param {boolean} hasGeneratedResult
+ * @returns {{ modelName: string, inputTokens: number, outputTokens: number, aspectRatio: string, resolutionTier: string, imageName: string }}
+ */
+export function estimateImageGenStepUsage(step, hasGeneratedResult = true) {
+  const gi = step?.generateImage && typeof step.generateImage === 'object' ? step.generateImage : {};
+  let args = {};
+  const rawArgs = step?.metadata?.toolCall?.argumentsJson;
+  if (typeof rawArgs === 'string' && rawArgs.trim()) {
+    try {
+      const parsed = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === 'object') args = parsed;
+    } catch {
+      // 忽略半流式未闭合参数 JSON
+    }
+  } else if (rawArgs && typeof rawArgs === 'object') {
+    args = rawArgs;
+  }
+  const modelName =
+    String(gi.modelName || gi.model || args?.Model || args?.model || '').trim() ||
+    'gemini-3.1-flash-image';
+  const prompt = String(gi.prompt || args?.Prompt || args?.prompt || '').trim();
+  const refImages = Array.isArray(args?.ImagePaths)
+    ? args.ImagePaths.length
+    : Array.isArray(args?.imagePaths)
+      ? args.imagePaths.length
+      : 0;
+  const inputTokens = estimatePromptTextTokens(prompt) + refImages * IMAGE_REF_INPUT_TOKENS;
+  const resolutionTier = resolveImageGenResolutionTier(gi, args);
+  const outputTokens = hasGeneratedResult
+    ? resolveImageGenOutputTokens(modelName, resolutionTier)
+    : 0;
+  const aspectRatio = String(gi.aspectRatio || args?.AspectRatio || args?.aspectRatio || '').trim();
+  const imageName = String(gi.imageName || args?.ImageName || args?.imageName || '').trim();
+  return {
+    modelName,
+    inputTokens,
+    outputTokens,
+    aspectRatio,
+    resolutionTier,
+    imageName,
+  };
+}
+
 export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
   const genByStep = new Map();
   const orchestratorExecModels = new Set();
@@ -1609,9 +2435,10 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
       return;
     }
 
-    const m = s?.metadata;
+    const m = s?.metadata || {};
     const u = m?.modelUsage || m?.retryInfos?.[0]?.usage;
-    if (!u) {
+    const isImageGen = !u && isGenerateImageStep(s);
+    if (!u && !isImageGen) {
       return;
     }
     const stepPendingErrors = pendingErrorSteps;
@@ -1642,6 +2469,92 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
     }
 
     const stepIndex = m.sourceTrajectoryStepInfo?.stepIndex ?? index;
+    if (isImageGen) {
+      const isClearedImg = s.status === 'CORTEX_STEP_STATUS_CLEARED';
+      const explicitlyIncompleteImg = Boolean(
+        s.status && s.status !== 'CORTEX_STEP_STATUS_DONE' && !isClearedImg
+      );
+      const startIsoImg = m.startedAt || m.createdAt || null;
+      const startMsImg = parseIsoMs(m.createdAt || m.startedAt);
+      const measuredImgDuration = requestDuration(
+        startIsoImg,
+        isClearedImg ? null : m.completedAt
+      );
+      const completeImg = !explicitlyIncompleteImg && measuredImgDuration !== null;
+      const hasGeneratedMedia = Boolean(
+        s?.generateImage?.generatedMedia?.uri ||
+          (completeImg &&
+            s.status !== 'CORTEX_STEP_STATUS_ERROR' &&
+            s.status !== 'CORTEX_STEP_STATUS_CANCELED')
+      );
+      const imgUsage = estimateImageGenStepUsage(s, hasGeneratedMedia);
+      const totalDurationSecImg = completeImg ? measuredImgDuration : null;
+
+      let imgTimingReason = null;
+      if (s.status === 'CORTEX_STEP_STATUS_CANCELED') {
+        imgTimingReason = 'canceled';
+      } else if (s.status === 'CORTEX_STEP_STATUS_ERROR') {
+        imgTimingReason = 'error';
+      } else if (s.status === 'CORTEX_STEP_STATUS_INTERRUPTED') {
+        imgTimingReason = 'interrupted';
+      } else if (!completeImg || !(totalDurationSecImg > 0)) {
+        imgTimingReason = 'incomplete_or_invalid_timing';
+      } else if (!(imgUsage.outputTokens > 0)) {
+        imgTimingReason = 'invalid_output_tokens';
+      } else if (totalDurationSecImg < MIN_SPEED_DURATION_SECONDS) {
+        imgTimingReason = 'short_timing';
+      }
+
+      const imgTokPerSec =
+        imgTimingReason === null ? imgUsage.outputTokens / totalDurationSecImg : null;
+      const anomalyRecImg = buildStepAnomalyRecord(s, m, null, stepPendingErrors);
+
+      result.push({
+        stepIndex,
+        isCompactionStep: false,
+        isImageGenStep: true,
+        modelKey: imgUsage.modelName,
+        modelSource: 'generateImage.modelName',
+        responseModel: imgUsage.modelName,
+        modelIdentityVersion: MODEL_IDENTITY_VERSION,
+        modelDisplayName: '',
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        createdAt: m.createdAt || m.startedAt || null,
+        createdAtMs: Math.floor(startMsImg),
+        hasVisibleText: false,
+        hasToolCalls: false,
+        inputTokens: imgUsage.inputTokens,
+        cacheReadTokens: 0,
+        outputTokens: imgUsage.outputTokens,
+        thinkingTokens: 0,
+        responseTokens: imgUsage.outputTokens,
+        estimatedContextTokens: 0,
+        maxContextBudgetTokens: 0,
+        contextBreakdown: null,
+        measurementVersion: MEASUREMENT_VERSION,
+        isComplete: completeImg,
+        nativeTtftSec: null,
+        nativeStreamSec: null,
+        viewableDelaySec: elapsed(startMsImg, parseIsoMs(m.viewableAt)),
+        ttftSec: null,
+        ttftSource: 'unavailable',
+        thinkingDurationSec: null,
+        totalDurationSec: totalDurationSecImg,
+        totalTokPerSec: imgTokPerSec,
+        speedBasis: imgTokPerSec === null ? 'unavailable' : 'request_total',
+        speedSampleEligible: false,
+        speedReason: imgTimingReason || 'image_gen',
+        ...(anomalyRecImg
+          ? { anomaly: anomalyRecImg.anomaly, anomalySig: anomalyRecImg.anomalySig }
+          : {}),
+        turnIndex: activeTurnIndex,
+        isTurnStart: stepIsTurnStart,
+        ...(stepIsTurnStart && stepTurnPrompt ? { turnPrompt: stepTurnPrompt } : {}),
+        ...(stepIsTurnStart && stepTurnPromptClean ? { turnPromptClean: stepTurnPromptClean } : {}),
+        ...(stepIsTurnStart ? { turnHasMedia: stepTurnHasMedia, turnMediaOnly: stepTurnMediaOnly } : {}),
+      });
+      return;
+    }
     if (Array.isArray(m.generatorMetadata)) {
       for (const g of m.generatorMetadata) {
         collectOrchestratorExecModel(g?.plannerConfig);
@@ -1897,11 +2810,46 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
 
     const anomalyRec = buildStepAnomalyRecord(s, m, chat, stepPendingErrors);
 
+    const rawSelectedModelCandidate = routeCleanStr(
+      chat?.selectedModel ||
+        rawDisplayName ||
+        gmPc?.modelName ||
+        turnMeta?.userPc?.modelName ||
+        ''
+    );
+    const selectedModel =
+      rawSelectedModelCandidate && !/^MODEL_(?:PLACEHOLDER|UNSPECIFIED|UNKNOWN)/i.test(rawSelectedModelCandidate)
+        ? rawSelectedModelCandidate
+        : routeIdentifyModel(rawSelectedModelCandidate)?.key
+          ? routeIdentifyModel(rawSelectedModelCandidate).display
+          : '';
+    const routedModel = routeCleanStr(
+      chat?.responseModelFull ||
+        rawResponseModel ||
+        chat?.customMetadata?.model_enum ||
+        chat?.modelEnum ||
+        ''
+    );
+    const routeMismatch =
+      !orchestratorRole &&
+      !isCompactionStep &&
+      detectRouteMismatch({
+        selectedModel,
+        routedModel,
+        modelEnum: chat?.customMetadata?.model_enum || chat?.modelEnum || null,
+        knownModelEnums: null,
+        customMetadata: chat?.customMetadata || null,
+        apiProvider: u.apiProvider || chat?.usage?.apiProvider || null,
+      });
+
     result.push({
       stepIndex,
       isCompactionStep,
       orchestratorRole,
       ...(orchestratorMeta ? { orchestratorMeta } : {}),
+      ...(selectedModel ? { selectedModel } : {}),
+      ...(routedModel ? { routedModel } : {}),
+      ...(routeMismatch ? { routeMismatch: true } : {}),
       stepStatus,
       ...(toolProfile ? { toolProfile } : {}),
       thinkingLevel,
@@ -2007,6 +2955,7 @@ export function inferCompactionStepModels(steps) {
   const isExplicitDonor = (step) =>
     Boolean(
       step &&
+        !step.isImageGenStep &&
         step.modelKey &&
         step.modelKey !== 'unknown' &&
         step.modelSource !== 'inferred_compaction' &&
@@ -2245,8 +3194,90 @@ export function speedMetric(step) {
     value: step.totalTokPerSec,
     tokens: step.outputTokens,
     seconds: step.totalDurationSec,
-    eligible: step.speedSampleEligible === true && !step.isCompactionStep,
+    eligible:
+      step.speedSampleEligible === true &&
+      !step.isCompactionStep &&
+      !step.isImageGenStep,
     reason: step.speedReason,
+  };
+}
+
+/**
+ * 提取单个步骤的首字后流式输出速度（`outputTokens / nativeStreamSec`）。
+ * 仅作可选单步辅助指标展示，不影响全请求 TPS 与会话加权均速；
+ * 复用 `MIN_SPEED_DURATION_SECONDS` (0.5s) 物理时长下限过滤缓冲整包返回的畸高样本。
+ *
+ * @param {object} step 标准化步骤对象
+ * @returns {{ value: number | null, tokens: number, thinkingTokens: number, seconds: number, bufferedHint: boolean, reason: string | null }}
+ */
+export function streamSpeedMetric(step) {
+  const missing = (reason) => ({
+    value: null,
+    tokens: 0,
+    thinkingTokens: 0,
+    seconds: 0,
+    bufferedHint: false,
+    reason,
+  });
+
+  if (!step || step.measurementVersion !== MEASUREMENT_VERSION) {
+    return missing('legacy_cache');
+  }
+  if (step.isImageGenStep) {
+    return missing('stream_timing_unavailable');
+  }
+  const hardReason = step.speedReason;
+  if (
+    hardReason === 'canceled' ||
+    hardReason === 'error' ||
+    hardReason === 'interrupted' ||
+    hardReason === 'invalid_output_tokens' ||
+    hardReason === 'inconsistent_timing'
+  ) {
+    return missing(hardReason);
+  }
+  if (!step.isComplete || !Number.isFinite(step.totalDurationSec) || !(step.totalDurationSec > 0)) {
+    const reason = hardReason || 'incomplete_or_invalid_timing';
+    return missing(
+      step.isCompactionStep && reason === 'incomplete_or_invalid_timing'
+        ? 'compaction_timing_unavailable'
+        : reason
+    );
+  }
+  if (!validCount(step.outputTokens)) {
+    return missing('invalid_output_tokens');
+  }
+  const streamSec = step.nativeStreamSec;
+  if (streamSec === null || streamSec === undefined || !Number.isFinite(streamSec) || streamSec < 0) {
+    return missing('stream_timing_unavailable');
+  }
+  if (streamSec < MIN_SPEED_DURATION_SECONDS) {
+    return missing('short_stream_timing');
+  }
+  if (
+    streamSec > step.totalDurationSec + 0.01 ||
+    (step.nativeTtftSec !== null &&
+      Number.isFinite(step.nativeTtftSec) &&
+      step.nativeTtftSec > step.totalDurationSec + 0.01)
+  ) {
+    return missing('inconsistent_timing');
+  }
+
+  const thinkingTokens = validCount(step.thinkingTokens) ? Number(step.thinkingTokens) : 0;
+  const bufferedHint = Boolean(
+    step.hasToolCalls &&
+      thinkingTokens > 0 &&
+      Number.isFinite(step.thinkingDurationSec) &&
+      step.thinkingDurationSec > streamSec + 0.5
+  );
+
+  return {
+    value: step.outputTokens / streamSec,
+    tokens: step.outputTokens,
+    thinkingTokens,
+    seconds: streamSec,
+    bufferedHint,
+    reason: null,
   };
 }
 
@@ -2272,7 +3303,7 @@ export function createSpeedAccumulator() {
  * @param {object} step 标准化步骤对象
  */
 export function accumulateSpeed(acc, step) {
-  if (step.isCompactionStep) {
+  if (step.isCompactionStep || step.isImageGenStep) {
     return;
   }
   const metric = speedMetric(step);
@@ -2326,6 +3357,7 @@ export function summarizeTtft(steps) {
     .filter(
       (s) =>
         !s.isCompactionStep &&
+        !s.isImageGenStep &&
         s.measurementVersion === MEASUREMENT_VERSION &&
         s.isComplete &&
         Number.isFinite(s.totalDurationSec) &&
@@ -2644,6 +3676,8 @@ export function summarizeToolCall(rawToolCall, fallbackStep = null) {
       rawName = 'find_by_name';
     } else if (stepType.includes('SEARCH_WEB') || fallbackStep?.searchWeb) {
       rawName = 'search_web';
+    } else if (stepType.includes('GENERATE_IMAGE') || fallbackStep?.generateImage) {
+      rawName = 'generate_image';
     }
   }
 
@@ -2819,6 +3853,23 @@ export function summarizeToolCall(rawToolCall, fallbackStep = null) {
       isAskUser: false,
       label: isUrl ? 'Read Web' : 'Web Search',
       detail: cleanSingleLineSnippet(target, 52) || '',
+    };
+  }
+
+  if (nameLower === 'generate_image') {
+    const imgName =
+      pickField(['ImageName', 'imageName']) ||
+      String(fallbackStep?.generateImage?.imageName || '').trim();
+    const ratio =
+      pickField(['AspectRatio', 'aspectRatio']) ||
+      String(fallbackStep?.generateImage?.aspectRatio || '').trim();
+    const detail = imgName && ratio ? `${imgName} (${ratio})` : imgName || ratio || '';
+    return {
+      toolName: nameLower,
+      actionKey: 'generate_image',
+      isAskUser: false,
+      label: '生成图片',
+      detail,
     };
   }
 

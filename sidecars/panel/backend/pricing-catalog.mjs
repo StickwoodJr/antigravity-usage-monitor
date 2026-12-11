@@ -216,6 +216,12 @@ function isValidPricingRateTriplet(entry) {
   return true;
 }
 
+function sanitizeOptionalImageOutputRate(val) {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+  if (val <= 0 || val > 10000) return null;
+  return val;
+}
+
 /**
  * 校验并归一化单个时间阶段单价配置（左闭右开 `[fromMs, untilMs)`）。
  * 至少需声明合法的 `from` 或 `until` ISO 时间戳，且若同时声明须满足 `fromMs < untilMs`。
@@ -242,12 +248,14 @@ function sanitizePricingPhase(rawPhase) {
   }
   if (from === null && until === null) return null;
   if (fromMs >= untilMs) return null;
+  const imageOutput = sanitizeOptionalImageOutputRate(rawPhase.imageOutput);
   return {
     ...(from !== null ? { from, fromMs } : {}),
     ...(until !== null ? { until, untilMs } : {}),
     input: rawPhase.input,
     cache: rawPhase.cache,
     output: rawPhase.output,
+    ...(imageOutput !== null ? { imageOutput } : {}),
   };
 }
 
@@ -296,10 +304,12 @@ export function sanitizeCatalogPayload(raw) {
           phases = cleanedPhases;
         }
       }
+      const imageOutput = sanitizeOptionalImageOutputRate(v.imageOutput);
       pricing[key] = {
         input: v.input,
         cache: v.cache,
         output: v.output,
+        ...(imageOutput !== null ? { imageOutput } : {}),
         short: String(v.short).trim(),
         family: normalizeModelFamily(v.family),
         ...(phases ? { phases } : {}),
@@ -401,7 +411,13 @@ export function rebuildActiveCatalog() {
   const archiveFallbackUrl = '';
 
   for (const { kind, cat } of layers) {
-    Object.assign(nextPricing, cat.pricing);
+    for (const [pk, pv] of Object.entries(cat.pricing)) {
+      const prevImgOut = nextPricing[pk]?.imageOutput;
+      nextPricing[pk] =
+        prevImgOut !== undefined && pv.imageOutput === undefined
+          ? { ...pv, imageOutput: prevImgOut }
+          : pv;
+    }
     Object.assign(nextPlaceholders, cat.placeholders);
     if (kind === 'remote' || cat.catalogVersion || cat.updatedAt) {
       activeSource = kind;

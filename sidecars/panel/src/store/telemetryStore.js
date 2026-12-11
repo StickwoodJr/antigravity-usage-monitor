@@ -53,6 +53,8 @@ import {
   normalizePluginUpdateMode,
   normalizePopoverWidth,
   normalizePopoverWidthMode,
+  normalizeQuotaPaceMarker,
+  normalizeQuotaResetTimeFormat,
   normalizeStepTableColumns,
   normalizeStepTokenComboFormat,
   normalizeTopbarCapsuleSlots,
@@ -199,6 +201,8 @@ const TELEMETRY_RECOMPUTE_SETTING_KEYS = new Set([
   'weeklyCostBudget',
   'windowMountMode',
   'enableWindowOverlay',
+  'detectExternalQuotaUsage',
+  'showStepSafetyReview',
 ]);
 
 function makeConsumptionRangeCacheKey(range, customStartMs = 0, customEndMs = 0) {
@@ -387,6 +391,7 @@ function recordConsumptionSliceToCache(
     sourcesBreakdown: Array.isArray(cons.sourcesBreakdown) ? cons.sourcesBreakdown : [],
     topConversations: Array.isArray(cons.topConversations) ? cons.topConversations : [],
     topWorkspaces: Array.isArray(cons.topWorkspaces) ? cons.topWorkspaces : [],
+    safetyRange: cons.safetyRange ?? null,
     modelBreakdown: Array.isArray(modelBreakdown) ? modelBreakdown : [],
   });
 }
@@ -408,6 +413,11 @@ function applyCachedConsumptionSlice(baseTelemetry, cachedEntry, targetRevision 
         ? cachedEntry.topConversations
         : [],
       topWorkspaces: Array.isArray(cachedEntry.topWorkspaces) ? cachedEntry.topWorkspaces : [],
+      ...(cachedEntry.safetyRange !== undefined
+        ? { safetyRange: cachedEntry.safetyRange }
+        : prevCons.safetyRange !== undefined
+          ? { safetyRange: prevCons.safetyRange }
+          : {}),
     },
     modelBreakdown: cachedEntry.modelBreakdown,
   };
@@ -534,6 +544,40 @@ export function isEquivalentTelemetry(prev, next) {
   if (!prev || !next) return false;
   if (prev === next) return true;
 
+  const sameDetailList = (a, b) => {
+    if (a === b) return true;
+    const la = Array.isArray(a) ? a : null;
+    const lb = Array.isArray(b) ? b : null;
+    if (!la || !lb) return (!la || la.length === 0) && (!lb || lb.length === 0);
+    if (la.length !== lb.length) return false;
+    for (let i = 0; i < la.length; i += 1) {
+      const ia = la[i];
+      const ib = lb[i];
+      if (
+        ia?.name !== ib?.name ||
+        ia?.tokens !== ib?.tokens ||
+        ia?.scope !== ib?.scope ||
+        ia?.pluginName !== ib?.pluginName ||
+        ia?.toolCount !== ib?.toolCount ||
+        Boolean(ia?.exact) !== Boolean(ib?.exact)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const sameChannelDetails = (a, b) => {
+    if (a === b) return true;
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return (
+      sameDetailList(a.skills, b.skills) &&
+      sameDetailList(a.userRules, b.userRules) &&
+      sameDetailList(a.mcpTools, b.mcpTools) &&
+      sameDetailList(a.systemTools, b.systemTools) &&
+      sameDetailList(a.systemPrompt, b.systemPrompt)
+    );
+  };
   const sameArr = (a, b) => {
     if (a === b) return true;
     if (!Array.isArray(a) || !Array.isArray(b)) return false;
@@ -646,9 +690,40 @@ export function isEquivalentTelemetry(prev, next) {
   if (Boolean(pSet?.showStepFilterToolbar) !== Boolean(nSet?.showStepFilterToolbar)) {
     return false;
   }
+  if (Boolean(pSet?.showStepSafetyReview) !== Boolean(nSet?.showStepSafetyReview)) {
+    return false;
+  }
   if (
     normalizeClientExperimentalQuotaReservation(pSet?.experimentalQuotaReservation) !==
     normalizeClientExperimentalQuotaReservation(nSet?.experimentalQuotaReservation)
+  ) {
+    return false;
+  }
+  if (Boolean(pSet?.detectExternalQuotaUsage) !== Boolean(nSet?.detectExternalQuotaUsage)) {
+    return false;
+  }
+  if (
+    Boolean(pSet?.promptCacheAlertEnabled) !== Boolean(nSet?.promptCacheAlertEnabled) ||
+    Number(pSet?.promptCacheMinContextPct ?? 50) !== Number(nSet?.promptCacheMinContextPct ?? 50) ||
+    Number(pSet?.promptCacheWarnBeforeSec ?? 60) !== Number(nSet?.promptCacheWarnBeforeSec ?? 60) ||
+    (pSet?.promptCacheOverlayAlert !== false) !== (nSet?.promptCacheOverlayAlert !== false) ||
+    Boolean(pSet?.promptCacheDesktopNotify) !== Boolean(nSet?.promptCacheDesktopNotify) ||
+    JSON.stringify(pSet?.promptCacheFamilyTtlSec || null) !==
+      JSON.stringify(nSet?.promptCacheFamilyTtlSec || null) ||
+    JSON.stringify(pSet?.promptCacheModelTtlSec || null) !==
+      JSON.stringify(nSet?.promptCacheModelTtlSec || null)
+  ) {
+    return false;
+  }
+  if (
+    normalizeQuotaResetTimeFormat(pSet?.quotaResetTimeFormat) !==
+    normalizeQuotaResetTimeFormat(nSet?.quotaResetTimeFormat)
+  ) {
+    return false;
+  }
+  if (
+    normalizeQuotaPaceMarker(pSet?.quotaPaceMarker) !==
+    normalizeQuotaPaceMarker(nSet?.quotaPaceMarker)
   ) {
     return false;
   }
@@ -701,6 +776,59 @@ export function isEquivalentTelemetry(prev, next) {
     return false;
   }
 
+  const pSm = prev.safetyMonitor;
+  const nSm = next.safetyMonitor;
+  if (Boolean(pSm) !== Boolean(nSm)) {
+    return false;
+  }
+  if (pSm && nSm) {
+    const p5 = pSm.window5h;
+    const n5 = nSm.window5h;
+    const p24 = pSm.window24h;
+    const n24 = nSm.window24h;
+    if (
+      Number(pSm.sourceCount || 0) !== Number(nSm.sourceCount || 0) ||
+      Number(p5?.totalStreamGen || 0) !== Number(n5?.totalStreamGen || 0) ||
+      Number(p5?.hiddenStreamGen || 0) !== Number(n5?.hiddenStreamGen || 0) ||
+      Number(p5?.flashLiteCalls || 0) !== Number(n5?.flashLiteCalls || 0) ||
+      Number(p5?.heavyCalls || 0) !== Number(n5?.heavyCalls || 0) ||
+      Number(p5?.heavyTrajChars || 0) !== Number(n5?.heavyTrajChars || 0) ||
+      Number(p5?.blockedMs || 0) !== Number(n5?.blockedMs || 0) ||
+      Number(p5?.rateLimit429Count || 0) !== Number(n5?.rateLimit429Count || 0) ||
+      Number(p5?.fallbackCount || 0) !== Number(n5?.fallbackCount || 0) ||
+      Number(p24?.flashLiteCalls || 0) !== Number(n24?.flashLiteCalls || 0) ||
+      Number(p24?.heavyCalls || 0) !== Number(n24?.heavyCalls || 0) ||
+      Number(p24?.heavyTrajChars || 0) !== Number(n24?.heavyTrajChars || 0) ||
+      Boolean(pSm.alerts?.has429Fallback) !== Boolean(nSm.alerts?.has429Fallback) ||
+      Boolean(pSm.alerts?.hasHeavyBurst) !== Boolean(nSm.alerts?.hasHeavyBurst) ||
+      Boolean(pSm.alerts?.nearFlashLiteLimit) !== Boolean(nSm.alerts?.nearFlashLiteLimit)
+    ) {
+      return false;
+    }
+  }
+  const pSr = prev.consumption?.safetyRange;
+  const nSr = next.consumption?.safetyRange;
+  if (Boolean(pSr) !== Boolean(nSr)) {
+    return false;
+  }
+  if (pSr && nSr) {
+    if (
+      String(pSr.rangeKey || '') !== String(nSr.rangeKey || '') ||
+      Boolean(pSr.isRetentionCapped) !== Boolean(nSr.isRetentionCapped) ||
+      Number(pSr.totalStreamGen || 0) !== Number(nSr.totalStreamGen || 0) ||
+      Number(pSr.hiddenStreamGen || 0) !== Number(nSr.hiddenStreamGen || 0) ||
+      Number(pSr.flashLiteCalls || 0) !== Number(nSr.flashLiteCalls || 0) ||
+      Number(pSr.heavyCalls || 0) !== Number(nSr.heavyCalls || 0) ||
+      Number(pSr.heavyTriggered || 0) !== Number(nSr.heavyTriggered || 0) ||
+      Number(pSr.heavyTrajChars || 0) !== Number(nSr.heavyTrajChars || 0) ||
+      Number(pSr.blockedMs || 0) !== Number(nSr.blockedMs || 0) ||
+      Number(pSr.rateLimit429Count || 0) !== Number(nSr.rateLimit429Count || 0) ||
+      Number(pSr.fallbackCount || 0) !== Number(nSr.fallbackCount || 0)
+    ) {
+      return false;
+    }
+  }
+
   // 3. 比对活跃会话的实时测速指标
   if (pAct?.cascadeId !== nAct?.cascadeId) return false;
   if (pAct?.stepCount !== nAct?.stepCount) return false;
@@ -723,6 +851,27 @@ export function isEquivalentTelemetry(prev, next) {
   ) {
     return false;
   }
+  const pPc = pAct?.promptCache;
+  const nPc = nAct?.promptCache;
+  if (Boolean(pPc) !== Boolean(nPc)) {
+    return false;
+  }
+  if (pPc && nPc) {
+    if (
+      pPc.cascadeId !== nPc.cascadeId ||
+      pPc.isMainRunning !== nPc.isMainRunning ||
+      pPc.hasRunningSubagents !== nPc.hasRunningSubagents ||
+      pPc.waitingApproval !== nPc.waitingApproval ||
+      pPc.lastTouchMs !== nPc.lastTouchMs ||
+      pPc.lastStepIsCompaction !== nPc.lastStepIsCompaction ||
+      pPc.contextTokens !== nPc.contextTokens ||
+      pPc.contextPct !== nPc.contextPct ||
+      pPc.modelGroupId !== nPc.modelGroupId ||
+      pPc.modelFamily !== nPc.modelFamily
+    ) {
+      return false;
+    }
+  }
   if (pAct?.aggregated?.isRunning !== nAct?.aggregated?.isRunning) return false;
   if (
     pAct?.aggregated?.inputTokens !== nAct?.aggregated?.inputTokens ||
@@ -742,6 +891,7 @@ export function isEquivalentTelemetry(prev, next) {
   if (pAct?.aggregated?.activeAgentId !== nAct?.aggregated?.activeAgentId) return false;
   if (pAct?.aggregated?.activeAgentBadge !== nAct?.aggregated?.activeAgentBadge) return false;
   if (pAct?.aggregated?.latestTokPerSec !== nAct?.aggregated?.latestTokPerSec) return false;
+  if (pAct?.aggregated?.latestStreamTokPerSec !== nAct?.aggregated?.latestStreamTokPerSec) return false;
   if (pAct?.aggregated?.latestTtftSec !== nAct?.aggregated?.latestTtftSec) return false;
   if (pAct?.aggregated?.avgTokPerSec !== nAct?.aggregated?.avgTokPerSec) return false;
   if (pAct?.aggregated?.latestStepCostUsd !== nAct?.aggregated?.latestStepCostUsd) return false;
@@ -753,6 +903,7 @@ export function isEquivalentTelemetry(prev, next) {
   if (pAct?.aggregated?.latestCacheHitPct !== nAct?.aggregated?.latestCacheHitPct) return false;
   if (pAct?.aggregated?.latestSpeedReason !== nAct?.aggregated?.latestSpeedReason) return false;
   if (pAct?.latestTokPerSec !== nAct?.latestTokPerSec) return false;
+  if (pAct?.latestStreamTokPerSec !== nAct?.latestStreamTokPerSec) return false;
   if (pAct?.latestTtftSec !== nAct?.latestTtftSec) return false;
   if (pAct?.avgTokPerSec !== nAct?.avgTokPerSec) return false;
   if (pAct?.latestCacheHitPct !== nAct?.latestCacheHitPct) return false;
@@ -763,7 +914,8 @@ export function isEquivalentTelemetry(prev, next) {
   if (
     pAct?.activeModelShort !== nAct?.activeModelShort ||
     pAct?.activeModelLabel !== nAct?.activeModelLabel ||
-    pAct?.activeModelUpstream !== nAct?.activeModelUpstream
+    pAct?.activeModelUpstream !== nAct?.activeModelUpstream ||
+    Boolean(pAct?.activeRouteMismatch) !== Boolean(nAct?.activeRouteMismatch)
   ) {
     return false;
   }
@@ -801,6 +953,7 @@ export function isEquivalentTelemetry(prev, next) {
       pa?.sessionUnpricedCalls !== na?.sessionUnpricedCalls ||
       pa?.activeModelShort !== na?.activeModelShort ||
       pa?.activeModelUpstream !== na?.activeModelUpstream ||
+      Boolean(pa?.activeRouteMismatch) !== Boolean(na?.activeRouteMismatch) ||
       pa?.context?.totalTokens !== na?.context?.totalTokens ||
       pa?.context?.compactionLimitTokens !== na?.context?.compactionLimitTokens ||
       pa?.context?.limitTokens !== na?.context?.limitTokens ||
@@ -814,7 +967,8 @@ export function isEquivalentTelemetry(prev, next) {
       pa?.context?.mcpToolsTokens !== na?.context?.mcpToolsTokens ||
       pa?.context?.skillsTokens !== na?.context?.skillsTokens ||
       pa?.context?.systemPromptTokens !== na?.context?.systemPromptTokens ||
-      pa?.context?.userRulesTokens !== na?.context?.userRulesTokens
+      pa?.context?.userRulesTokens !== na?.context?.userRulesTokens ||
+      !sameChannelDetails(pa?.context?.channelDetails, na?.context?.channelDetails)
     ) {
       return false;
     }
@@ -838,9 +992,12 @@ export function isEquivalentTelemetry(prev, next) {
         bs?.modelLabel !== as?.modelLabel ||
         bs?.modelUpstream !== as?.modelUpstream ||
         bs?.responseModel !== as?.responseModel ||
+        Boolean(bs?.routeMismatch) !== Boolean(as?.routeMismatch) ||
+        bs?.routedModel !== as?.routedModel ||
         bs?.modelSource !== as?.modelSource ||
         bs?.costUsd !== as?.costUsd ||
         bs?.tokPerSec !== as?.tokPerSec ||
+        bs?.streamTokPerSec !== as?.streamTokPerSec ||
         bs?.ttftSec !== as?.ttftSec ||
         bs?.outputTokens !== as?.outputTokens ||
         bs?.thinkingTokens !== as?.thinkingTokens ||
@@ -851,6 +1008,7 @@ export function isEquivalentTelemetry(prev, next) {
         bs?.cacheHitPct !== as?.cacheHitPct ||
         bs?.selectedSpeedReason !== as?.selectedSpeedReason ||
         bs?.anomalySig !== as?.anomalySig ||
+        bs?.safetyReviewSig !== as?.safetyReviewSig ||
         bs?.turnIndex !== as?.turnIndex ||
         bs?.rootTurnIndex !== as?.rootTurnIndex ||
         bs?.isTurnStart !== as?.isTurnStart ||
@@ -882,6 +1040,7 @@ export function isEquivalentTelemetry(prev, next) {
   if (pCtx?.skillsTokens !== nCtx?.skillsTokens) return false;
   if (pCtx?.systemPromptTokens !== nCtx?.systemPromptTokens) return false;
   if (pCtx?.userRulesTokens !== nCtx?.userRulesTokens) return false;
+  if (!sameChannelDetails(pCtx?.channelDetails, nCtx?.channelDetails)) return false;
   if ((pAct?.recentSteps?.length || 0) !== (nAct?.recentSteps?.length || 0)) return false;
   for (let i = 0; pAct?.recentSteps !== nAct?.recentSteps && i < (pAct?.recentSteps?.length || 0); i++) {
     const before = pAct.recentSteps[i], after = nAct.recentSteps[i];
@@ -898,9 +1057,12 @@ export function isEquivalentTelemetry(prev, next) {
       before.modelLabel !== after.modelLabel ||
       before.modelUpstream !== after.modelUpstream ||
       before.responseModel !== after.responseModel ||
+      Boolean(before.routeMismatch) !== Boolean(after.routeMismatch) ||
+      before.routedModel !== after.routedModel ||
       before.modelSource !== after.modelSource ||
       before.costUsd !== after.costUsd ||
       before.tokPerSec !== after.tokPerSec ||
+      before.streamTokPerSec !== after.streamTokPerSec ||
       before.ttftSec !== after.ttftSec ||
       before.outputTokens !== after.outputTokens ||
       before.thinkingTokens !== after.thinkingTokens ||
@@ -911,6 +1073,7 @@ export function isEquivalentTelemetry(prev, next) {
       before.cacheHitPct !== after.cacheHitPct ||
       before.selectedSpeedReason !== after.selectedSpeedReason ||
       before.anomalySig !== after.anomalySig ||
+      before.safetyReviewSig !== after.safetyReviewSig ||
       before.turnIndex !== after.turnIndex ||
       before.rootTurnIndex !== after.rootTurnIndex ||
       before.isTurnStart !== after.isTurnStart ||
@@ -971,6 +1134,10 @@ export function isEquivalentTelemetry(prev, next) {
         (a[k]?.avgTokPerSec ?? null) !== (b[k]?.avgTokPerSec ?? null) ||
         (a[k]?.avgTtftSec ?? null) !== (b[k]?.avgTtftSec ?? null) ||
         (a[k]?.cacheHitPct ?? null) !== (b[k]?.cacheHitPct ?? null) ||
+        Boolean(a[k]?.isSafetyMonitor) !== Boolean(b[k]?.isSafetyMonitor) ||
+        Number(a[k]?.safetyBlockedMs || 0) !== Number(b[k]?.safetyBlockedMs || 0) ||
+        Number(a[k]?.estInputTokensUpper || 0) !== Number(b[k]?.estInputTokensUpper || 0) ||
+        Number(a[k]?.estOutputTokensUpper || 0) !== Number(b[k]?.estOutputTokensUpper || 0) ||
         Number(a[k]?.anomalyCount || 0) !== Number(b[k]?.anomalyCount || 0) ||
         Number(a[k]?.anomalySteps || 0) !== Number(b[k]?.anomalySteps || 0)
       ) {
@@ -1106,6 +1273,12 @@ export function isEquivalentTelemetry(prev, next) {
   if (prev.quotas?.weekly?.calls !== next.quotas?.weekly?.calls) return false;
   if (prev.quotas?.weekly?.unpricedCalls !== next.quotas?.weekly?.unpricedCalls) return false;
   if (prev.quotas?.weekly?.resetTime !== next.quotas?.weekly?.resetTime) return false;
+  if (
+    JSON.stringify(prev.quotas?.weeklyCapacityEstimate || null) !==
+    JSON.stringify(next.quotas?.weeklyCapacityEstimate || null)
+  ) {
+    return false;
+  }
 
   const pPools = prev.quotas?.pools || [];
   const nPools = next.quotas?.pools || [];
@@ -1118,11 +1291,13 @@ export function isEquivalentTelemetry(prev, next) {
       pPools[i]?.remainingPct !== nPools[i]?.remainingPct ||
       pPools[i]?.reservedPct !== nPools[i]?.reservedPct ||
       pPools[i]?.reservedLeaseCount !== nPools[i]?.reservedLeaseCount ||
+      pPools[i]?.externalUsedPct !== nPools[i]?.externalUsedPct ||
       pPools[i]?.resetTime !== nPools[i]?.resetTime ||
       pPools[i]?.weeklyUsedPct !== nPools[i]?.weeklyUsedPct ||
       pPools[i]?.weeklyRemainingPct !== nPools[i]?.weeklyRemainingPct ||
       pPools[i]?.weeklyReservedPct !== nPools[i]?.weeklyReservedPct ||
       pPools[i]?.weeklyReservedLeaseCount !== nPools[i]?.weeklyReservedLeaseCount ||
+      pPools[i]?.weeklyExternalUsedPct !== nPools[i]?.weeklyExternalUsedPct ||
       pPools[i]?.weeklyResetTime !== nPools[i]?.weeklyResetTime ||
       pPools[i]?.cycle5h?.tokens !== nPools[i]?.cycle5h?.tokens ||
       pPools[i]?.cycle5h?.costUsd !== nPools[i]?.cycle5h?.costUsd ||
@@ -1397,6 +1572,9 @@ async function requestTelemetry(params, force) {
             sourcesBreakdown: latestSt.telemetry.consumption.sourcesBreakdown,
             topConversations: latestSt.telemetry.consumption.topConversations,
             topWorkspaces: latestSt.telemetry.consumption.topWorkspaces,
+            ...(latestSt.telemetry.consumption.safetyRange !== undefined
+              ? { safetyRange: latestSt.telemetry.consumption.safetyRange }
+              : {}),
           },
           modelBreakdown: latestSt.telemetry.modelBreakdown,
         };
@@ -1918,10 +2096,22 @@ export async function saveSettingsPatch(patch) {
   if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepFilterToolbar')) {
     safePatch.showStepFilterToolbar = Boolean(safePatch.showStepFilterToolbar);
   }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepSafetyReview')) {
+    safePatch.showStepSafetyReview = Boolean(safePatch.showStepSafetyReview);
+  }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'experimentalQuotaReservation')) {
     safePatch.experimentalQuotaReservation = normalizeClientExperimentalQuotaReservation(
       safePatch.experimentalQuotaReservation
     );
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'detectExternalQuotaUsage')) {
+    safePatch.detectExternalQuotaUsage = Boolean(safePatch.detectExternalQuotaUsage);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaResetTimeFormat')) {
+    safePatch.quotaResetTimeFormat = normalizeQuotaResetTimeFormat(safePatch.quotaResetTimeFormat);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaPaceMarker')) {
+    safePatch.quotaPaceMarker = normalizeQuotaPaceMarker(safePatch.quotaPaceMarker);
   }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'topbarCapsuleSlots')) {
     safePatch.topbarCapsuleSlots = normalizeClientTopbarSlots(safePatch.topbarCapsuleSlots);
@@ -2081,6 +2271,8 @@ export async function saveSettingsPatch(patch) {
     Object.prototype.hasOwnProperty.call(safePatch, 'weeklyCostBudget')
   ) {
     clearConsumptionRangeCache();
+    clearConversationViewCache();
+  } else if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepSafetyReview')) {
     clearConversationViewCache();
   }
   if (needsTelemetryRecompute) {

@@ -783,11 +783,156 @@ test('experimentalQuotaReservation setting defaults true and round-trips through
   assert.equal(disabledParsed.patch.experimentalQuotaReservation, false);
 });
 
-test('backendHarness buildTelemetry populates reservedPct on pools across official quota jumps', async () => {
+test('backendHarness buildTelemetry populates reservedPct when local session is running and flags external_usage when idle', async () => {
+  // 0. Default OFF (detectExternalQuotaUsage=false): idle machine does NOT attribute pre-existing usage to externalUsedPct
+  const hIdleOff = backendHarness({
+    clock: () => T0,
+    userStatus: { email: 'family-idle-off@example.com', userTier: { name: 'Google AI Ultra' } },
+    quotaSummary: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            {
+              bucketId: 'gemini-5h',
+              window: '5h',
+              remainingFraction: 0.96,
+              resetTime: new Date(RESET_5H).toISOString(),
+            },
+            {
+              bucketId: 'gemini-weekly',
+              window: 'weekly',
+              remainingFraction: 0.85,
+              resetTime: new Date(RESET_WK).toISOString(),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const idleOffP = await hIdleOff.buildTelemetryPayloadInternal(null, true);
+  const idleOffG = idleOffP.quotas.pools.find((p) => p.poolKey === 'Gemini');
+  assert.equal(idleOffP.settings.detectExternalQuotaUsage, false);
+  assert.equal(idleOffG.externalUsedPct, 0);
+  assert.equal(idleOffG.weeklyExternalUsedPct, 0);
+  assert.equal(idleOffG.reservedPct, 0);
+
+  // 1. Idle machine with detectExternalQuotaUsage=true: external jump must be classified as external_usage (0% reserved)
+  let nowIdle = T0;
+  const hIdle = backendHarness({
+    clock: () => nowIdle,
+    settings: { detectExternalQuotaUsage: true },
+    userStatus: { email: 'family-idle@example.com', userTier: { name: 'Google AI Ultra' } },
+    quotaSummary: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            {
+              bucketId: 'gemini-5h',
+              window: '5h',
+              remainingFraction: 0.96,
+              resetTime: new Date(RESET_5H).toISOString(),
+            },
+            {
+              bucketId: 'gemini-weekly',
+              window: 'weekly',
+              remainingFraction: 0.85,
+              resetTime: new Date(RESET_WK).toISOString(),
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const idleP1 = await hIdle.buildTelemetryPayloadInternal(null, true);
+  const idleG1 = idleP1.quotas.pools.find((p) => p.poolKey === 'Gemini');
+  assert.equal(idleP1.settings.experimentalQuotaReservation, true);
+  assert.equal(idleG1.reservedPct, 0);
+  assert.equal(idleG1.weeklyReservedPct, 0);
+
+  nowIdle += 20_000;
+  hIdle.state.quotaSummary = {
+    groups: [
+      {
+        displayName: 'Gemini Models',
+        buckets: [
+          {
+            bucketId: 'gemini-5h',
+            window: '5h',
+            remainingFraction: 0.95,
+            resetTime: new Date(RESET_5H).toISOString(),
+          },
+          {
+            bucketId: 'gemini-weekly',
+            window: 'weekly',
+            remainingFraction: 0.845,
+            resetTime: new Date(RESET_WK).toISOString(),
+          },
+        ],
+      },
+    ],
+  };
+
+  const idleP2 = await hIdle.buildTelemetryPayloadInternal(null, true);
+  const idleG2 = idleP2.quotas.pools.find((p) => p.poolKey === 'Gemini');
+  assert.equal(idleG2.reservedPct, 0, 'idle external 5h jump must not create fake reservation');
+  assert.equal(idleG2.weeklyReservedPct, 0, 'idle external weekly jump must not create fake reservation');
+  assert.equal(idleG2.rateEstimate?.externalUsage?.detected, true);
+  assert.equal(idleG2.rateEstimate?.externalUsage?.activeRecently, true);
+  assert.equal(idleG2.externalUsedPct > 0, true);
+
+  const idleLogRes = await hIdle.dispatchBridgeApiRequest('/api/quota-reservation/log', 'GET');
+  assert.equal(idleLogRes.status, 200);
+  const idleLogJson = JSON.parse(idleLogRes.body);
+  assert.ok(
+    idleLogJson.events.some((e) => e.pool === 'Gemini' && e.win === '5h' && e.event === 'external_usage'),
+    'idle 5h jump logged as external_usage'
+  );
+
+  // 2. Active local running Gemini conversation: same quota jump cleanly triggers local reservation leases
   let now = T0;
   const h = backendHarness({
     clock: () => now,
     userStatus: { email: 'tester@example.com', userTier: { name: 'Google AI Ultra' } },
+    summaries: {
+      'conv-local-gem': {
+        summary: 'Local Gemini Session',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        stepCount: 1,
+        createdTime: new Date(T0 - 15_000).toISOString(),
+        lastModifiedTime: new Date(T0).toISOString(),
+      },
+    },
+    trajectories: {
+      'conv-local-gem': {
+        trajectory: {
+          generatorMetadata: [
+            {
+              stepIndices: [0],
+              chatModel: {
+                model: 'gemini-4-neon-xhigh',
+                usage: {
+                  inputTokens: 10000,
+                  cacheReadTokens: 0,
+                  outputTokens: 500,
+                },
+              },
+            },
+          ],
+          steps: [
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              metadata: {
+                createdAt: new Date(T0).toISOString(),
+                generatorModel: 'gemini-4-neon-xhigh',
+              },
+            },
+          ],
+        },
+      },
+    },
     quotaSummary: {
       groups: [
         {
@@ -813,11 +958,9 @@ test('backendHarness buildTelemetry populates reservedPct on pools across offici
 
   const p1 = await h.buildTelemetryPayloadInternal(null, true);
   const g1 = p1.quotas.pools.find((p) => p.poolKey === 'Gemini');
-  assert.equal(p1.settings.experimentalQuotaReservation, true);
   assert.equal(g1.reservedPct, 0);
   assert.equal(g1.weeklyReservedPct, 0);
 
-  // Advance clock beyond quota cache TTL and simulate a +1.0% 5h lease jump with no local cost change
   now += 20_000;
   h.state.quotaSummary = {
     groups: [
@@ -1489,4 +1632,171 @@ test('QuotaPoolsWidget renders circle-? hover popover for account-isolated model
     globalThis.document = origDocument;
     globalThis.window = origWindow;
   }
+});
+
+test('QuotaPoolsWidget & SettingsOtherTab gate non-self external segment & toggle behind detectExternalQuotaUsage', async () => {
+  const { document } = createMockDom();
+  const origDocument = globalThis.document;
+  const origWindow = globalThis.window;
+  const origFetch = globalThis.fetch;
+  const savedPatches = [];
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 960,
+    innerHeight: 720,
+    addEventListener() {},
+    removeEventListener() {},
+    location: { origin: 'http://127.0.0.1:0', href: 'http://127.0.0.1:0/' },
+  };
+  globalThis.fetch = async (url, opts = {}) => {
+    if (String(url).includes('/api/settings') && opts.method === 'POST') {
+      const patch = JSON.parse(opts.body);
+      savedPatches.push(patch);
+      return { ok: true, status: 200, json: async () => ({ ok: true, settings: patch }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    const [{ setI18nLanguage }, { QuotaPoolsWidget }, { SettingsOtherTab }] = await Promise.all([
+      import('../src/i18n/index.js'),
+      import('../src/components/widgets/QuotaPoolsWidget.js'),
+      import('../src/views/settings/SettingsOtherTab.js'),
+    ]);
+    setI18nLanguage('en-US');
+
+    const widget = QuotaPoolsWidget();
+    const sharedData = {
+      account: { email: 'family@example.com', tierName: 'Google AI Ultra' },
+      quotas: {
+        pools: [
+          {
+            poolKey: 'Gemini',
+            poolLabel: 'Gemini',
+            family: 'Gemini',
+            usedPct: 20,
+            remainingPct: 80,
+            externalUsedPct: 8,
+            reservedPct: 1,
+            reservedLeaseCount: 1,
+            resetTime: new Date(Date.now() + 2 * 3600_000).toISOString(),
+            weeklyUsedPct: 10,
+            weeklyRemainingPct: 90,
+            weeklyExternalUsedPct: 4,
+            weeklyResetTime: new Date(Date.now() + 5 * 86400_000).toISOString(),
+            rateEstimate: {
+              rate5hPctPerUsd: 2,
+              rateWeeklyPctPerUsd: 0.5,
+              eqFull5hUsd: 50,
+              eqFull5hTokens: 25_000_000,
+              eqFullWeeklyUsd: 200,
+              eqFullWeeklyTokens: 100_000_000,
+              sourceWeekly: 'cycle_ratio',
+              isPreliminaryWeekly: true,
+              externalUsage: {
+                detected: true,
+                activeRecently: true,
+                used5hPct: 8,
+                usedWeeklyPct: 4,
+              },
+              models: [],
+            },
+          },
+        ],
+        weekly: { isOfficial: true },
+      },
+    };
+
+    // Default OFF: external bar segment, legend entry, and popover external banner stay hidden
+    widget.refs.update({
+      data: { ...sharedData, settings: { detectExternalQuotaUsage: false, experimentalQuotaReservation: true } },
+      minuteTick: 1,
+    });
+    const extBars = widget.el.querySelectorAll('.progress-fill-external');
+    const extLegend = widget.el.querySelector('.quota-legend-item.is-external-item');
+    assert.equal(extBars[0].classList.contains('is-active'), false);
+    assert.equal(extLegend.hidden, true);
+    assert.equal(widget.refs.ratePopoverEl.querySelector('.quota-rate-ext-banner'), null);
+
+    // Opt-in ON: renders dashed external bar segment, legend entry, shared badge, and token capacity
+    widget.refs.update({
+      data: { ...sharedData, settings: { detectExternalQuotaUsage: true, experimentalQuotaReservation: true } },
+      minuteTick: 2,
+    });
+    assert.equal(extBars[0].classList.contains('is-active'), true);
+    assert.equal(extBars[0].style.getPropertyValue('--external-w'), '8%');
+    assert.equal(extLegend.hidden, false);
+    assert.ok(widget.refs.ratePopoverEl.querySelector('.quota-rate-shared-badge'));
+    assert.ok(widget.refs.ratePopoverEl.querySelector('.quota-rate-ext-banner.is-active'));
+    assert.match(widget.refs.ratePopoverEl.textContent, /100\.0M/);
+
+    // SettingsOtherTab renders detectExternalQuotaToggle (default off) and persists ON click
+    const othTab = SettingsOtherTab({ onLayoutChange: () => {} });
+    othTab.refs.renderSettings({ detectExternalQuotaUsage: false }, []);
+    const extBtns = othTab.refs.detectExternalQuotaToggle.el.querySelectorAll('.seg-btn');
+    assert.equal(extBtns.length, 2);
+    extBtns[0].dispatchEvent({ type: 'click', stopPropagation() {}, preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(
+      savedPatches.some((p) => p.detectExternalQuotaUsage === true),
+      true,
+      'toggling Detect Non-Self Quota Usage saves detectExternalQuotaUsage: true'
+    );
+
+    othTab.destroy();
+    widget.destroy();
+  } finally {
+    globalThis.document = origDocument;
+    globalThis.window = origWindow;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('attachStepAccountOwners attributes newer post-revert/retry steps to activeOwner even when stepIndex drops below maxPrevStepIndex', async () => {
+  const { attachStepAccountOwners } = await import('../backend/local-scanner.mjs');
+  const T0 = Date.parse('2026-12-05T17:38:56.844Z');
+  const prev = {
+    accountName: 'sjee@example.com',
+    steps: [
+      { stepIndex: 100, createdAtMs: T0 - 3_600_000, inputTokens: 1000, outputTokens: 200 },
+      {
+        stepIndex: 6648,
+        createdAtMs: T0,
+        inputTokens: 5000,
+        outputTokens: 300,
+        accountName: 'cloudshark@example.com',
+      },
+    ],
+  };
+  const nextSteps = [
+    // 1. Existing old step retains original entry owner (undefined === entryOwner)
+    { stepIndex: 100, createdAtMs: T0 - 3_600_000, inputTokens: 1000, outputTokens: 200 },
+    // 2. Genuine historical backfill (createdAtMs <= maxPrevCreatedAtMs) retains prevOwner
+    { stepIndex: 250, createdAtMs: T0 - 1_800_000, inputTokens: 2000, outputTokens: 250 },
+    // 3. New branch step after revert/429 retry: stepIndex dropped (6605 < 6648) BUT createdAtMs > T0!
+    { stepIndex: 6605, createdAtMs: T0 + 40_000, inputTokens: 3000, outputTokens: 400 },
+    { stepIndex: 6609, createdAtMs: T0 + 65_000, inputTokens: 3500, outputTokens: 420 },
+    // 4. Subsequent step past maxPrevStepIndex also belongs to activeOwner
+    { stepIndex: 6650, createdAtMs: T0 + 120_000, inputTokens: 4000, outputTokens: 450 },
+  ];
+
+  const owned = attachStepAccountOwners(
+    nextSteps,
+    prev,
+    'cloudshark@example.com',
+    'sjee@example.com'
+  );
+  assert.equal(owned[0].accountName, undefined, 'existing entry-owner step stays inherited');
+  assert.equal(owned[1].accountName, undefined, 'genuine older backfill retains prevOwner');
+  assert.equal(
+    owned[2].accountName,
+    'cloudshark@example.com',
+    'post-revert step with newer timestamp must belong to activeOwner, not prevOwner'
+  );
+  assert.equal(
+    owned[3].accountName,
+    'cloudshark@example.com',
+    'second post-revert branch step must belong to activeOwner'
+  );
+  assert.equal(owned[4].accountName, 'cloudshark@example.com');
 });

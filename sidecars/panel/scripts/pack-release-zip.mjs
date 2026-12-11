@@ -47,7 +47,7 @@ const RUNTIME_SUBDIRS = Object.freeze([
   'sidecars/panel/prism',
 ]);
 
-const ALLOWED_SUBDIR_EXT_RE = /\.(?:mjs|js|css|ps1|sh|json)$/i;
+const ALLOWED_SUBDIR_EXT_RE = /\.(?:mjs|cjs|js|css|ps1|sh|json)$/i;
 const FORBIDDEN_PATH_RE =
   /(?:^|\/)(?:\.git|\.data|node_modules|plan|dist|src|test|scripts)(?:\/|$)|\.png$|\.jpg$|\.jpeg$|\.webp$|\.log$|\.dpapi$/i;
 

@@ -206,6 +206,7 @@ function summarizeStepsForExport(list, displaySettings) {
 
     const validTps =
       !st.isCompactionStep &&
+      !st.isImageGenStep &&
       outTok >= 50 &&
       !st.selectedSpeedReason &&
       Number.isFinite(Number(st.tokPerSec)) &&
@@ -216,7 +217,11 @@ function summarizeStepsForExport(list, displaySettings) {
         : outTok / Number(st.tokPerSec)
       : 0;
     const validTtft =
-      !st.isCompactionStep && Number.isFinite(Number(st.ttftSec)) && Number(st.ttftSec) >= 0;
+      !st.isCompactionStep &&
+      !st.isImageGenStep &&
+      st.ttftSec != null &&
+      Number.isFinite(Number(st.ttftSec)) &&
+      Number(st.ttftSec) >= 0;
     if (validTps && stepSpeedSec > 0) {
       tpsTokSum += outTok;
       tpsSecSum += stepSpeedSec;
@@ -533,7 +538,11 @@ export function buildStepsXlsx(
         : null;
     const costVal =
       st.costUsd != null && Number.isFinite(Number(st.costUsd)) ? Number(st.costUsd) : null;
-    const typeLabel = st.isCompactionStep ? 'Compaction' : 'Normal';
+    const typeLabel = st.isCompactionStep
+      ? 'Compaction'
+      : st.isImageGenStep
+        ? 'Image Gen'
+        : 'Normal';
     const tone = anomCount > 0 ? 'danger' : st.isCompactionStep ? 'info' : '';
 
     stepRows.push({
@@ -819,6 +828,7 @@ export function buildConsumptionCsv(
   ];
 
   for (const m of models) {
+    const isEst = Boolean(m.isSafetyMonitor || m.isEstimated);
     rows.push(
       csvRow([
         'model',
@@ -828,9 +838,13 @@ export function buildConsumptionCsv(
         Number(m.cacheReadTokens || 0),
         Number(m.outputTokens || 0),
         Number(m.totalTokens || 0),
-        formatPctNumber(m.cacheHitPct || 0),
+        isEst ? '' : formatPctNumber(m.cacheHitPct || 0),
         Number(m.costUsd || 0).toFixed(4),
-        m.avgTokPerSec != null ? `avg_tps=${Number(m.avgTokPerSec).toFixed(1)}` : '',
+        isEst
+          ? 'estimated=true;safety_monitor=true'
+          : m.avgTokPerSec != null
+            ? `avg_tps=${Number(m.avgTokPerSec).toFixed(1)}`
+            : '',
       ])
     );
   }

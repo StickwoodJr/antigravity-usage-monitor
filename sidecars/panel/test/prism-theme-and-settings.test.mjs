@@ -236,7 +236,7 @@ test('settings-panel.js exposes only in-scope controls and expands with zero Ref
   assert.equal('autoUpdate' in panelMod.PRISM_SETTINGS_SCHEMA, false);
 
   panelMod.mountOrSyncSettingsSection({
-    version: '1.0.8-beta.3',
+    version: '1.0.9',
     getLang: () => 'en',
     uiText: () => ({}),
     isZh: () => false,

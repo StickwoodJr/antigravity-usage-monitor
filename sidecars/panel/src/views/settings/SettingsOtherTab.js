@@ -29,6 +29,7 @@ import {
 import { CustomSelect } from '../../components/ui/CustomSelect.js';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch.js';
 import { BridgeStatusNotice } from '../../components/settings/BridgeStatusNotice.js';
+import { PromptCacheAlertConfig } from '../../components/settings/PromptCacheAlertConfig.js';
 import { SessionMigrationCard } from '../../components/settings/SessionMigrationCard.js';
 
 function formatQuotaReservationLogForClipboard(snapshot) {
@@ -67,6 +68,7 @@ export const SettingsOtherTab = defineComponent({
   setup({ onCleanup, getProps }) {
     let draftModelDisplayMode = 'short';
     let draftOrchestratorIdMode = 'compact';
+    let draftDetectExternalQuotaUsage = false;
     let draftExperimentalQuotaReservation = true;
     let draftContextRiskAccepted = false;
     let acceptingContextRisk = false;
@@ -82,6 +84,7 @@ export const SettingsOtherTab = defineComponent({
     let savingContextWindow = false;
     let contextFeedback = '';
     let modelTimer = null;
+    let runtimeTimer = null;
     let expTimer = null;
     let maintTimer = null;
     let resetConfirmTimer = null;
@@ -90,6 +93,11 @@ export const SettingsOtherTab = defineComponent({
     let isResetting = false;
 
     const modelStatusText = h('span', {
+      className: 'text-muted',
+      style: 'font-size: var(--fs-md);',
+      text: '',
+    });
+    const runtimeStatusText = h('span', {
       className: 'text-muted',
       style: 'font-size: var(--fs-md);',
       text: '',
@@ -104,6 +112,20 @@ export const SettingsOtherTab = defineComponent({
       style: 'font-size: var(--fs-md);',
       text: '',
     });
+
+    function showRuntimeFeedback(text, autoClearMs = 1500) {
+      if (runtimeTimer) {
+        clearTimeout(runtimeTimer);
+        runtimeTimer = null;
+      }
+      patchText(runtimeStatusText, text);
+      if (text && autoClearMs > 0) {
+        runtimeTimer = setTimeout(() => {
+          runtimeTimer = null;
+          patchText(runtimeStatusText, '');
+        }, autoClearMs);
+      }
+    }
 
     function showExpFeedback(text, autoClearMs = 1500) {
       if (expTimer) {
@@ -209,6 +231,65 @@ export const SettingsOtherTab = defineComponent({
       ]),
       h('div', { className: 'form-row' }, [modelFormatLabelEl, stepModelSelect.el]),
       h('div', { className: 'form-row' }, [orchFormatLabelEl, orchestratorIdSelect.el]),
+    ]);
+
+    // --- Runtime Settings (opt-in external quota usage detection) ---
+    const runtimeTitleEl = h('span', { text: t('settings.oth.hostTitle') });
+    const detectExternalQuotaLabelEl = h('span', {
+      className: 'settings-action-title',
+      text: t('settings.oth.detectExternalQuotaLabel'),
+    });
+    const detectExternalQuotaDescEl = h('span', {
+      className: 'settings-action-desc',
+      text: t('settings.oth.detectExternalQuotaDesc'),
+    });
+    const detectExternalQuotaToggle = ToggleSwitch({
+      modelValue: 'off',
+      ariaLabelKey: 'settings.oth.detectExternalQuotaLabel',
+      preset: 'enable',
+      onUpdateModelValue: async (val) => {
+        const nextEnabled = val === 'on';
+        draftDetectExternalQuotaUsage = nextEnabled;
+        detectExternalQuotaToggle.setProps({ modelValue: nextEnabled ? 'on' : 'off' });
+        showRuntimeFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ detectExternalQuotaUsage: nextEnabled });
+          showRuntimeFeedback(t('settings.saved'), 1500);
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          showRuntimeFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+    const promptCacheConfig = PromptCacheAlertConfig({
+      onLayoutChange: () => getProps()?.onLayoutChange?.(),
+      onSavePatch: async (patch) => {
+        showRuntimeFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch(patch);
+          showRuntimeFeedback(t('settings.saved'), 1500);
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          showRuntimeFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+    const runtimePanel = h('section', { className: 'panel' }, [
+      h('div', { className: 'panel-header' }, [
+        h('span', { className: 'panel-title' }, [
+          createSvgIcon('bolt', { size: 13 }),
+          runtimeTitleEl,
+        ]),
+        runtimeStatusText,
+      ]),
+      h('div', { className: 'settings-action-block' }, [
+        h('div', { className: 'settings-action-info' }, [
+          detectExternalQuotaLabelEl,
+          detectExternalQuotaDescEl,
+        ]),
+        detectExternalQuotaToggle.el,
+      ]),
+      promptCacheConfig.el,
     ]);
 
     // --- Card 2: 试验性功能 ---
@@ -857,6 +938,7 @@ export const SettingsOtherTab = defineComponent({
 
     const rootEl = h('div', { className: 'settings-tab-stack' }, [
       modelPanel,
+      runtimePanel,
       experimentalPanel,
       baselinePanel,
       maintPanel,
@@ -881,6 +963,7 @@ export const SettingsOtherTab = defineComponent({
         settings.showUpstreamModel
       );
       draftOrchestratorIdMode = normalizeClientOrchestratorIdMode(settings.orchestratorIdMode);
+      draftDetectExternalQuotaUsage = settings.detectExternalQuotaUsage === true;
       draftExperimentalQuotaReservation = normalizeClientExperimentalQuotaReservation(
         settings.experimentalQuotaReservation
       );
@@ -899,6 +982,10 @@ export const SettingsOtherTab = defineComponent({
         modelValue: draftOrchestratorIdMode,
         options: getOrchestratorIdDisplayOptions(),
       });
+      detectExternalQuotaToggle.setProps({
+        modelValue: draftDetectExternalQuotaUsage ? 'on' : 'off',
+      });
+      promptCacheConfig.refs.update({ settings, models: contextWindowModels });
       quotaReserveToggle.setProps({
         modelValue: draftExperimentalQuotaReservation ? 'on' : 'off',
       });
@@ -910,6 +997,13 @@ export const SettingsOtherTab = defineComponent({
       patchText(modelCardTitleEl, t('settings.oth.modelTitle'));
       patchText(modelFormatLabelEl, t('settings.oth.modelFormat'));
       patchText(orchFormatLabelEl, t('settings.oth.orchFormat'));
+      patchText(runtimeTitleEl, t('settings.oth.hostTitle'));
+      patchText(detectExternalQuotaLabelEl, t('settings.oth.detectExternalQuotaLabel'));
+      patchText(detectExternalQuotaDescEl, t('settings.oth.detectExternalQuotaDesc'));
+      detectExternalQuotaToggle.setProps({
+        modelValue: draftDetectExternalQuotaUsage ? 'on' : 'off',
+      });
+      promptCacheConfig.refs.refreshLabels();
       patchText(expTitleEl, t('settings.oth.expTitle'));
       patchText(quotaReserveLabelEl, t('settings.oth.quotaReserveLabel'));
       patchText(quotaReserveBadgeEl, t('settings.oth.expBadge'));
@@ -955,11 +1049,14 @@ export const SettingsOtherTab = defineComponent({
 
     onCleanup(() => {
       if (modelTimer) clearTimeout(modelTimer);
+      if (runtimeTimer) clearTimeout(runtimeTimer);
       if (expTimer) clearTimeout(expTimer);
       if (maintTimer) clearTimeout(maintTimer);
       if (resetConfirmTimer) clearTimeout(resetConfirmTimer);
       stepModelSelect.destroy();
       orchestratorIdSelect.destroy();
+      detectExternalQuotaToggle.destroy();
+      promptCacheConfig.destroy();
       quotaReserveToggle.destroy();
       ctxBridgeNotice.destroy();
       ctxMainToggle.destroy();
@@ -974,6 +1071,8 @@ export const SettingsOtherTab = defineComponent({
       refs: {
         stepModelSelect,
         orchestratorIdSelect,
+        detectExternalQuotaToggle,
+        promptCacheConfig,
         quotaReserveToggle,
         exportReserveLogBtn,
         ctxBridgeNotice,

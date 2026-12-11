@@ -10,6 +10,7 @@ import {
   formatCachePct,
   formatMetric,
   formatSpeedMetric,
+  formatStreamSpeedHoverTip,
   formatTokens,
   formatUsd,
   getCacheToneClass,
@@ -171,7 +172,7 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     defaultSortDir: 'asc',
     sigPart: (st, ctx) => {
       const disp = resolveModelDisplayInfo(st, ctx.displaySettings, { fallback: '—' });
-      return `${disp.baseText}:${disp.title}`;
+      return `${disp.baseText}:${disp.title}:${st?.routeMismatch ? 1 : 0}:${st?.routedModel || ''}`;
     },
     sortValue: (st, ctx) => {
       const disp = resolveModelDisplayInfo(st, ctx?.displaySettings, { fallback: '' });
@@ -179,14 +180,31 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     },
     createCell: () => {
       const nameEl = h('span', { className: 'step-model-name' });
-      const wrapEl = h('span', { className: 'step-model-cell' }, [nameEl]);
+      const mismatchEl = h('span', {
+        className: 'step-route-mismatch-badge',
+        hidden: true,
+        text: '⚡',
+      });
+      const wrapEl = h('span', { className: 'step-model-cell' }, [nameEl, mismatchEl]);
       const td = h('td', {}, [wrapEl]);
-      return { td, refs: { td, wrapEl, nameEl } };
+      return { td, refs: { td, wrapEl, nameEl, mismatchEl } };
     },
     updateCell: (refs, st, ctx) => {
       const modelDisplay = resolveModelDisplayInfo(st, ctx.displaySettings, { fallback: '—' });
+      const isMismatch = Boolean(st?.routeMismatch);
       patchText(refs.nameEl, modelDisplay.baseText);
-      patchAttr(refs.td, 'title', modelDisplay.title);
+      patchAttr(refs.mismatchEl, 'hidden', !isMismatch);
+      if (isMismatch) {
+        const tip = t('step.routeMismatchTooltip', {
+          selected: st.selectedModel || modelDisplay.baseText,
+          routed: st.routedModel || st.responseModel || modelDisplay.baseText,
+        });
+        patchAttr(refs.mismatchEl, 'title', tip);
+        patchAttr(refs.td, 'title', modelDisplay.title ? `${modelDisplay.title}\n${tip}` : tip);
+      } else {
+        patchAttr(refs.mismatchEl, 'title', null);
+        patchAttr(refs.td, 'title', modelDisplay.title);
+      }
     },
   },
 
@@ -233,6 +251,50 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
         patchText(refs.speedReason, reason);
         patchAttr(refs.speedReason, 'hidden', !reason);
       }
+    },
+  },
+
+  stream_tps: {
+    key: 'stream_tps',
+    thLabel: () => t('stepCol.stream_tps.th'),
+    optLabel: () => t('stepCol.stream_tps.opt'),
+    sigPart: (st, ctx) =>
+      `${st.streamTokPerSec}:${st.streamSpeedReason || ''}:${st.streamBufferedHint ? 1 : 0}:${st.nativeStreamSec ?? ''}:${st.outputTokens ?? ''}:${st.thinkingTokens ?? ''}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
+    sortValue: (st) => finiteSortNum(st?.streamTokPerSec, { allowZero: false }),
+    createCell: () => {
+      const speedMain = h('strong', {
+        className: 'cell-value tone-muted',
+        style: 'font-size: var(--fs-base-sm);',
+      });
+      const wrapEl = h(
+        'span',
+        { style: 'display: inline-block; vertical-align: middle;' },
+        [speedMain]
+      );
+      const td = h('td', {}, [wrapEl]);
+      return { td, refs: { td, wrapEl, speedMain } };
+    },
+    updateCell: (refs, st, ctx) => {
+      patchText(refs.speedMain, formatSpeedMetric(st.streamTokPerSec, ' tok/s'));
+      const hasValidSpeed =
+        st.streamTokPerSec != null &&
+        Number.isFinite(Number(st.streamTokPerSec)) &&
+        Number(st.streamTokPerSec) > 0;
+      const toneCls =
+        ctx?.showStepSpeedColor === true
+          ? getSpeedToneClass(st.streamTokPerSec)
+          : hasValidSpeed
+            ? ''
+            : 'tone-muted';
+      patchAttr(refs.speedMain, 'class', toneCls ? `cell-value ${toneCls}` : 'cell-value');
+      const tip = formatStreamSpeedHoverTip({
+        outputTokens: st.outputTokens,
+        thinkingTokens: st.thinkingTokens,
+        streamSec: st.nativeStreamSec,
+        bufferedHint: Boolean(st.streamBufferedHint),
+        reason: hasValidSpeed ? null : st.streamSpeedReason,
+      });
+      patchAttr(refs.td, 'title', tip || null);
     },
   },
 

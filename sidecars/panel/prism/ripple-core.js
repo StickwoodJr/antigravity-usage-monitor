@@ -2219,11 +2219,13 @@ da = clamp(dA * (0.52 + 0.44 * sqrt(a)) * effPres, 0.0, 0.88);
 }
 float outAlpha = clamp(a + da * (1.0 - a), 0.0, 1.0);
 vec3 premulRgb = clamp(c, 0.0, 1.0) * a * (1.0 - da) + clamp(dc, 0.0, 1.0) * da;
-if (outAlpha > 0.0015) {
-vec2 dp = gl_FragCoord.xy + fract(t * 3.0) * vec2(37.0, 19.0);
-float tpdf = ign(dp) - ign(dp.yx + vec2(11.3, 27.1));
-premulRgb += (tpdf / 255.0) * min(1.0, outAlpha * 2.5);
-outAlpha = clamp(outAlpha + tpdf * (0.5 / 255.0), 0.0, 1.0);
+// 3-channel decorrelated triangular PDF dither to prevent 8-bit banding
+if (outAlpha > 0.0006) {
+vec2 dp = gl_FragCoord.xy + fract(t * 1.7) * vec2(37.0, 19.0);
+vec3 d3 = vec3(ign(dp) - ign(dp.yx + vec2(11.3, 27.1)), ign(dp + vec2(17.1, 31.7)) - ign(dp.yx + vec2(43.9, 7.3)), ign(dp + vec2(53.3, 13.9)) - ign(dp.yx + vec2(29.7, 61.1)));
+float dF = smoothstep(0.0006, 0.008, outAlpha);
+outAlpha = clamp(outAlpha + d3.x * (0.85 / 255.0) * dF, 0.0, 1.0);
+premulRgb = clamp(premulRgb + d3 * (1.15 / 255.0) * dF, vec3(0.0), vec3(outAlpha));
 }
 outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
 }`;

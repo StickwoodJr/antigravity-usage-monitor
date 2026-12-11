@@ -16,7 +16,10 @@ import {
 import {
   buildStepAnomalyDiagnostic,
   buildStepCompactionDiagnostic,
+  buildStepSafetyReviewDiagnostic,
+  buildStepSafetyReviewInlineRow,
   buildStepTimingDiagnostic,
+  hasStepSafetyReview,
   hasStepTimingData,
   resolveModelDisplayInfo,
   speedReasonText,
@@ -573,10 +576,12 @@ export const StepTableWidget = defineComponent({
         return;
       }
       hideTurnTip();
+      const rows = Array.isArray(diag.rows) ? diag.rows : [];
       patchClasses(anomalyTipEl, {
         'is-danger': diag.severity === 'danger',
         'is-compaction': diag.severity === 'compaction',
         'is-timing': diag.severity === 'timing',
+        'is-rich': Boolean(diag.rich || rows.some((r) => r?.expanded)),
       });
       patchText(anomalyTipTitleEl, diag.title);
       patchAttr(anomalyTipSubEl, 'hidden', !diag.sub);
@@ -585,7 +590,6 @@ export const StepTableWidget = defineComponent({
       while (anomalyTipListEl.firstChild) {
         anomalyTipListEl.removeChild(anomalyTipListEl.firstChild);
       }
-      const rows = Array.isArray(diag.rows) ? diag.rows : [];
       for (const row of rows) {
         const hasKvValue = row.value !== undefined && row.value !== null && row.value !== '';
         const lineEl = hasKvValue
@@ -606,12 +610,16 @@ export const StepTableWidget = defineComponent({
             });
         const itemChildren = [lineEl];
         if (row.detail) {
+          const detailCls = [
+            'step-anomaly-tip-detail',
+            row.mono === false ? '' : 'text-mono',
+            row.expanded ? 'is-expanded' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
           itemChildren.push(
             h('div', {
-              className:
-                row.mono === false
-                  ? 'step-anomaly-tip-detail'
-                  : 'step-anomaly-tip-detail text-mono',
+              className: detailCls,
               text: row.detail,
             })
           );
@@ -766,21 +774,43 @@ export const StepTableWidget = defineComponent({
       if (event?.target === badge) hideTurnTip();
     }
 
-    function buildStepRowDiagnostic(st, displaySettings, hasStepAnomaly, isCompactionRow) {
+    function buildStepRowDiagnostic(
+      st,
+      displaySettings,
+      hasStepAnomaly,
+      isCompactionRow,
+      hasSafetyReview
+    ) {
+      const appendSafetyRow = (diag) => {
+        if (!diag || !hasSafetyReview) return diag;
+        const safetyRow = buildStepSafetyReviewInlineRow(st);
+        if (!safetyRow) return diag;
+        return {
+          ...diag,
+          rows: [...(Array.isArray(diag.rows) ? diag.rows : []), safetyRow],
+        };
+      };
+
       if (hasStepAnomaly) {
         const diag = buildStepAnomalyDiagnostic(st);
-        if (diag && isCompactionRow) {
-          return {
-            ...diag,
-            hint: diag.hint
-              ? `${diag.hint} · ${t('steps.compactionAnomalyHint')}`
-              : t('steps.compactionAnomalyHint'),
-          };
+        if (diag) {
+          const merged = isCompactionRow
+            ? {
+                ...diag,
+                hint: diag.hint
+                  ? `${diag.hint} · ${t('steps.compactionAnomalyHint')}`
+                  : t('steps.compactionAnomalyHint'),
+              }
+            : diag;
+          return appendSafetyRow(merged);
         }
         return diag;
       }
       if (isCompactionRow) {
-        return buildStepCompactionDiagnostic(st, displaySettings);
+        return appendSafetyRow(buildStepCompactionDiagnostic(st, displaySettings));
+      }
+      if (hasSafetyReview) {
+        return buildStepSafetyReviewDiagnostic(st);
       }
       return null;
     }
@@ -1139,8 +1169,12 @@ export const StepTableWidget = defineComponent({
             : '';
           const stripeSig = isVirtualized ? (item.isStripeEven ? 'E' : 'O') : 'N';
           const anomalySig = st.anomalySig || '';
+          const safetySig = hasStepSafetyReview(st, cellCtx.showStepSafetyReview === true)
+            ? st.safetyReviewSig ||
+              `${st.safetyReview.tier}:${st.safetyReview.heavyCalls || 0}:${st.safetyReview.lightCalls || 0}:${st.safetyReview.blockedMs || 0}`
+            : '';
           const compactSig = isCompactionStepItem(st) ? 'C' : '';
-          return `${locale}:${colOrderSig}:${stripeSig}:${badgeSig}:${anomalySig}:${compactSig}:${railActive}:${item.hasTurn}:${item.hasUp}:${item.hasDown}:${item.isStart}:${item.isLatest}:${item.prompt}:${parts}`;
+          return `${locale}:${colOrderSig}:${stripeSig}:${badgeSig}:${anomalySig}:${safetySig}:${compactSig}:${railActive}:${item.hasTurn}:${item.hasUp}:${item.hasDown}:${item.isStart}:${item.isLatest}:${item.prompt}:${parts}`;
         },
         createRow: (item) => {
           if (item.isSizer) {
@@ -1389,14 +1423,29 @@ export const StepTableWidget = defineComponent({
           const isAnomalyDanger = Boolean(hasStepAnomaly && st.anomaly.severity === 'danger');
           const isAnomalyWarn = Boolean(hasStepAnomaly && !isAnomalyDanger);
           const isCompactionRow = isCompactionStepItem(st);
-          const hasRowTip = hasStepAnomaly || isCompactionRow;
+          const hasSafetyReview = hasStepSafetyReview(st, cellCtx.showStepSafetyReview === true);
+          const isSafetyHeavy = Boolean(
+            hasSafetyReview &&
+              (st.safetyReview?.tier === 'heavy' || Number(st.safetyReview?.heavyCalls) > 0)
+          );
+          const isSafetyLight = Boolean(hasSafetyReview && !isSafetyHeavy);
+          const hasRowTip = hasStepAnomaly || isCompactionRow || hasSafetyReview;
           const rowDiagGetter = hasRowTip
-            ? () => buildStepRowDiagnostic(st, cellCtx.displaySettings, hasStepAnomaly, isCompactionRow)
+            ? () =>
+                buildStepRowDiagnostic(
+                  st,
+                  cellCtx.displaySettings,
+                  hasStepAnomaly,
+                  isCompactionRow,
+                  hasSafetyReview
+                )
             : null;
           patchClasses(tr, {
             'is-compaction': isCompactionRow,
             'is-anomaly-warn': isAnomalyWarn,
             'is-anomaly-danger': isAnomalyDanger,
+            'is-safety-light': isSafetyLight,
+            'is-safety-heavy': isSafetyHeavy,
           });
           if (hasRowTip) {
             const anchorEl = firstTd || tr;
@@ -1491,6 +1540,8 @@ export const StepTableWidget = defineComponent({
               'is-compaction': false,
               'is-anomaly-warn': false,
               'is-anomaly-danger': false,
+              'is-safety-light': false,
+              'is-safety-heavy': false,
             });
             tr.onmouseenter = null;
             tr.onmouseleave = null;
@@ -1565,6 +1616,7 @@ export const StepTableWidget = defineComponent({
         showStepTurnRail = false,
         showStepAgentBadge = true,
         showStepSpeedColor = false,
+        showStepSafetyReview = false,
         stepTokenComboFormat = undefined,
         displaySettings = {},
         allConversationSteps = null,
@@ -1639,7 +1691,7 @@ export const StepTableWidget = defineComponent({
       const effectiveTurnRail = Boolean(showStepTurnRail && !isCustomSorted);
       const renderOptions = JSON.stringify([
         cascadeId, locale, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
-        effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, normTokenFmt,
+        effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, showStepSafetyReview, normTokenFmt,
         displaySettings.modelDisplayMode, displaySettings.showUpstreamModel,
         displaySettings.orchestratorIdMode, normSortKey, normSortDir,
       ]);
@@ -1669,6 +1721,7 @@ export const StepTableWidget = defineComponent({
         hasSubagents,
         showAgentBadge,
         showStepSpeedColor,
+        showStepSafetyReview: showStepSafetyReview === true,
         stepTokenComboFormat: normTokenFmt,
         effectiveScopes,
         scopeSigKey: effectiveScopes.join(','),

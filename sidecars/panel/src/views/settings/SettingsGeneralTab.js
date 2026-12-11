@@ -272,6 +272,8 @@ export const SettingsGeneralTab = defineComponent({
     let draftPrismLigatures = false;
     let draftPrismHomeRipple = true;
     let draftPrismSmoothCaret = true;
+    let draftPrismComposerDrafts = 'off';
+    let draftPrismHostPerf = 'off';
     let draftPrismEffortSlider = 'auto';
     let draftPrismWorkbench = 'on';
     let draftPrismHomeStudio = 'on';
@@ -499,6 +501,14 @@ export const SettingsGeneralTab = defineComponent({
       draftPrismSmoothCaret = on;
       void savePrismPatch({ prismSmoothCaret: on });
     });
+    const composerDraftsSwitch = mkOptSwitch('settings.prism.composerDrafts', (on) => {
+      draftPrismComposerDrafts = on ? 'on' : 'off';
+      void savePrismPatch({ prismComposerDrafts: draftPrismComposerDrafts });
+    });
+    const hostPerfSwitch = mkOptSwitch('settings.prism.hostPerf', (on) => {
+      draftPrismHostPerf = on ? 'on' : 'off';
+      void savePrismPatch({ prismHostPerf: draftPrismHostPerf });
+    });
     const effortSliderSwitch = mkOptSwitch('settings.prism.effortSlider', (on) => {
       draftPrismEffortSlider = on ? 'auto' : 'off';
       void savePrismPatch({ prismEffortSlider: draftPrismEffortSlider });
@@ -620,6 +630,14 @@ export const SettingsGeneralTab = defineComponent({
       h('div', { className: 'form-row' }, [
         h('span', { className: 'form-label', text: t('settings.prism.smoothCaret') }),
         smoothCaretSwitch.el,
+      ]),
+      h('div', { className: 'form-row' }, [
+        h('span', { className: 'form-label', text: t('settings.prism.composerDrafts') }),
+        composerDraftsSwitch.el,
+      ]),
+      h('div', { className: 'form-row' }, [
+        h('span', { className: 'form-label', text: t('settings.prism.hostPerf') }),
+        hostPerfSwitch.el,
       ]),
       h('div', { className: 'form-row' }, [
         h('span', { className: 'form-label', text: t('settings.prism.effortSlider') }),
@@ -826,6 +844,8 @@ export const SettingsGeneralTab = defineComponent({
       draftPrismLigatures = settings.prismCodeLigatures === true;
       draftPrismHomeRipple = settings.prismHomeRipple !== false;
       draftPrismSmoothCaret = settings.prismSmoothCaret !== false;
+      draftPrismComposerDrafts = settings.prismComposerDrafts === 'on' ? 'on' : 'off';
+      draftPrismHostPerf = settings.prismHostPerf === 'on' ? 'on' : 'off';
       draftPrismEffortSlider = settings.prismEffortSlider || 'auto';
       draftPrismWorkbench = settings.prismWorkbenchEnhancer === 'off' ? 'off' : 'on';
       draftPrismHomeStudio = settings.prismHomeStudio === 'off' ? 'off' : 'on';
@@ -863,6 +883,8 @@ export const SettingsGeneralTab = defineComponent({
       ligaturesSwitch.setValue(draftPrismLigatures ? 'on' : 'off');
       homeRippleSwitch.setValue(draftPrismHomeRipple ? 'on' : 'off');
       smoothCaretSwitch.setValue(draftPrismSmoothCaret ? 'on' : 'off');
+      composerDraftsSwitch.setValue(draftPrismComposerDrafts);
+      hostPerfSwitch.setValue(draftPrismHostPerf);
       effortSliderSwitch.setValue(draftPrismEffortSlider === 'off' ? 'off' : 'on');
       workbenchSwitch.setValue(draftPrismWorkbench);
       homeStudioSwitch.setValue(draftPrismHomeStudio);
@@ -991,6 +1013,8 @@ export const SettingsGeneralTab = defineComponent({
       ligaturesSwitch.destroy();
       homeRippleSwitch.destroy();
       smoothCaretSwitch.destroy();
+      composerDraftsSwitch.destroy();
+      hostPerfSwitch.destroy();
       effortSliderSwitch.destroy();
       workbenchSwitch.destroy();
       homeStudioSwitch.destroy();

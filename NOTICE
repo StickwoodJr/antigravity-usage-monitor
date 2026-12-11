@@ -2,9 +2,12 @@ Antigravity Usage & Speed Monitor (with Obsidian Prism Optical UI Suite)
 ================================================================================
 
 This distribution incorporates and adapts optical UI, motion, workbench,
-effort-slider, Omni viewer, Home Studio, wallpaper, and pixel-mascot modules
-from Obsidian Prism, alongside the security-hardened Usage & Speed Monitor
-telemetry engine.
+effort-slider, Omni viewer, Home Studio, wallpaper, pixel-mascot, Composer
+Drafts (Ch25), CSS Nesting flattener, 3-channel dithering, and opt-in Host
+Performance Accelerator (Ch26) modules from Obsidian Prism (`v1.0.9`), alongside
+the security-hardened Usage & Speed Monitor telemetry engine (incorporating
+selected features and fixes from upstream `yuhuan-dev/antigravity-usage-monitor`
+`v1.5.5`–`v1.6.2`).
 
   - Upstream Optical UI Project: Obsidian Prism (黑曜棱镜)
   - Upstream Author:           RMvdesi
@@ -37,7 +40,9 @@ Pursuant to Sections 4, 5, and 7 of the GNU General Public License v3.0:
 
   (c) Prominent Modification Marking & Non-Endorsement (Sections 5(a), 7(c)-(e)):
       Modified and adapted files carry notices stating that they were modified
-      for Antigravity Usage & Speed Monitor along with the modification date.
+      for Antigravity Usage & Speed Monitor along with the modification date
+      (`2026-11-26` and `2026-12-09` for the `v1.5.5`–`v1.6.2` & Obsidian Prism
+      `v1.0.9` merges).
       Neither "Obsidian Prism" nor "RMvdesi" may be used to endorse or promote
       derived distributions as official Obsidian Prism releases without prior
       written permission.

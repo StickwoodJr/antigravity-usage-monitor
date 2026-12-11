@@ -1672,6 +1672,20 @@
       if (!cid) continue;
       if (row.dataset && row.dataset.agPtRowId !== cid) row.dataset.agPtRowId = cid;
 
+      const hasStatus = Boolean(row.querySelector?.('.agy-row-status'));
+      const hasActions = Boolean(row.querySelector?.('.agy-row-actions'));
+      if (hasStatus) {
+        if (row.getAttribute?.('data-ag-pt-has-status') !== '1') row.setAttribute?.('data-ag-pt-has-status', '1');
+      } else if (row.getAttribute?.('data-ag-pt-has-status') !== null) {
+        row.removeAttribute?.('data-ag-pt-has-status');
+      }
+      if (hasActions) {
+        if (row.getAttribute?.('data-ag-pt-has-actions') !== '1') row.setAttribute?.('data-ag-pt-has-actions', '1');
+      } else if (row.getAttribute?.('data-ag-pt-has-actions') !== null) {
+        row.removeAttribute?.('data-ag-pt-has-actions');
+      }
+      if (row.getAttribute?.('data-ag-pt-has-star') !== '1') row.setAttribute?.('data-ag-pt-has-star', '1');
+
       const starred = cachedPinnedSet.has(cid);
       const cached = rowStarBtnCache.get(row);
       if (cached && cached.btn.parentNode === row && cached.starred === starred && cached.cid === cid) {
@@ -2308,11 +2322,19 @@
       try { D.getElementById?.(BAR_ID)?.remove?.(); } catch {}
       try { D.querySelectorAll?.('.ag-pt-star-btn').forEach((n) => n.remove()); } catch {}
       try { D.querySelectorAll?.('[data-ag-pt-active]').forEach((n) => n.removeAttribute('data-ag-pt-active')); } catch {}
+      try {
+        D.querySelectorAll?.('[data-ag-pt-has-star],[data-ag-pt-has-status],[data-ag-pt-has-actions]').forEach((n) => {
+          n.removeAttribute('data-ag-pt-has-star');
+          n.removeAttribute('data-ag-pt-has-status');
+          n.removeAttribute('data-ag-pt-has-actions');
+        });
+      } catch {}
     }
     tabNodeMap.clear();
     cachedBar = null;
     cachedTrackWrap = null;
     cachedTrack = null;
+    cachedNewTabBtn = null;
     cachedActions = null;
     cachedPinCurrentBtn = null;
     cachedTitlebar = null;

@@ -1,11 +1,11 @@
 /* Ported from Obsidian Prism (RMvdesi/obsidian-prism), GPL-3.0-only.
- * Modified on 2026-11-26 for antigravity-usage-monitor.
+ * Modified on 2026-12-09 for antigravity-usage-monitor.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-  const VERSION = '1.0.8-beta.3';
+  const VERSION = '1.0.9';
   const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
   const LEGACY_API_VERSION = 3;
   const CODE_HASH = initialConfig?.codeHash || '';

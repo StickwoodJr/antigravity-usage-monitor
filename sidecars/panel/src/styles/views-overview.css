@@ -455,12 +455,92 @@
 
 /* --- 3. 10 段上下文进度条与配额池填充条 (Context Segment Meter & Quota Progress Bars) --- */
 .progress-track {
+  position: relative;
   width: 100%;
   height: 6px;
   background: var(--surface-track);
   border-radius: var(--radius-xs);
   overflow: hidden;
   display: flex;
+}
+
+.progress-pace-marker {
+  position: absolute;
+  left: clamp(3px, var(--pace-x, 0%), calc(100% - 3px));
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--text-primary) 34%, transparent);
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    left var(--dur-normal) var(--ease-fast),
+    width var(--dur-fast) var(--ease-fast),
+    background-color var(--dur-fast) var(--ease-fast);
+}
+
+.progress-pace-marker[hidden] {
+  display: none;
+}
+
+.progress-pace-marker.is-on-fill {
+  background: color-mix(in srgb, var(--surface-panel) 84%, transparent);
+}
+
+.progress-pace-marker.is-over-pace {
+  width: 2px;
+  background: color-mix(in srgb, var(--metric-warn) 88%, var(--text-primary) 12%);
+}
+
+.progress-pace-marker.is-over-pace.is-on-fill {
+  background: color-mix(in srgb, var(--metric-warn) 92%, var(--surface-panel) 8%);
+}
+
+.progress-fill.tone-warn ~ .progress-pace-marker.is-over-pace.is-on-fill,
+.progress-fill.tone-danger ~ .progress-pace-marker.is-over-pace.is-on-fill {
+  background: color-mix(in srgb, var(--surface-panel) 92%, transparent);
+}
+
+.progress-track:hover .progress-pace-marker {
+  background: color-mix(in srgb, var(--text-primary) 64%, transparent);
+}
+
+.progress-track:hover .progress-pace-marker.is-on-fill {
+  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
+}
+
+.progress-track:hover .progress-pace-marker.is-over-pace {
+  background: var(--metric-warn);
+}
+
+.progress-track:hover .progress-fill.tone-warn ~ .progress-pace-marker.is-over-pace.is-on-fill,
+.progress-track:hover .progress-fill.tone-danger ~ .progress-pace-marker.is-over-pace.is-on-fill {
+  background: var(--surface-panel);
+}
+
+:root[data-color-scheme="light"] .progress-pace-marker,
+:host([data-color-scheme="light"]) .progress-pace-marker,
+[data-color-scheme="light"] .progress-pace-marker {
+  background: color-mix(in srgb, var(--text-primary) 28%, transparent);
+}
+
+:root[data-color-scheme="light"] .progress-track:hover .progress-pace-marker,
+:host([data-color-scheme="light"]) .progress-track:hover .progress-pace-marker,
+[data-color-scheme="light"] .progress-track:hover .progress-pace-marker {
+  background: color-mix(in srgb, var(--text-primary) 54%, transparent);
+}
+
+:root[data-color-scheme="light"] .progress-pace-marker.is-on-fill,
+:host([data-color-scheme="light"]) .progress-pace-marker.is-on-fill,
+[data-color-scheme="light"] .progress-pace-marker.is-on-fill {
+  background: color-mix(in srgb, var(--surface-panel) 88%, transparent);
+}
+
+:root[data-color-scheme="light"] .progress-pace-marker.is-over-pace,
+:host([data-color-scheme="light"]) .progress-pace-marker.is-over-pace,
+[data-color-scheme="light"] .progress-pace-marker.is-over-pace {
+  background: color-mix(in srgb, var(--metric-warn) 92%, var(--text-primary) 8%);
 }
 
 .progress-seg {
@@ -567,6 +647,7 @@
   width: var(--fill-w, 0%);
   background: var(--accent-primary);
   transition: width var(--dur-normal) var(--ease-fast);
+  order: 1;
 }
 
 .progress-fill.tone-warn {
@@ -575,6 +656,56 @@
 
 .progress-fill.tone-danger {
   background: var(--metric-danger);
+}
+
+.progress-fill-safety {
+  height: 100%;
+  width: var(--safety-w, 0%);
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--quota-safety) 92%, transparent) 0 2px,
+    color-mix(in srgb, var(--quota-safety) 16%, transparent) 2px 4px
+  );
+  transition:
+    width var(--dur-normal) var(--ease-fast),
+    margin-left var(--dur-fast) var(--ease-fast);
+  flex-shrink: 0;
+  order: 2;
+}
+
+.progress-fill.tone-warn ~ .progress-fill-safety {
+  --quota-safety: var(--metric-warn);
+}
+
+.progress-fill.tone-danger ~ .progress-fill-safety {
+  --quota-safety: var(--metric-danger);
+}
+
+.progress-fill-safety.is-active {
+  min-width: 2px;
+}
+
+.progress-fill-safety.is-active.has-sep {
+  margin-left: 1px;
+}
+
+.progress-fill-external {
+  height: 100%;
+  width: var(--external-w, 0%);
+  background: color-mix(in srgb, var(--accent-primary) 34%, transparent);
+  transition:
+    width var(--dur-normal) var(--ease-fast),
+    margin-left var(--dur-fast) var(--ease-fast);
+  flex-shrink: 0;
+  order: 3;
+}
+
+.progress-fill-external.is-active {
+  min-width: 2px;
+}
+
+.progress-fill-external.is-active.has-sep {
+  margin-left: 1px;
 }
 
 .progress-fill-reserved {
@@ -589,20 +720,48 @@
     width var(--dur-normal) var(--ease-fast),
     margin-left var(--dur-fast) var(--ease-fast);
   flex-shrink: 0;
+  order: 4;
 }
 
 .progress-fill-reserved.is-active {
-  min-width: 5px;
+  min-width: 4px;
 }
 
 .progress-fill-reserved.is-active.has-sep {
   margin-left: 1px;
 }
 
+.progress-track.is-remaining-mode .progress-fill-reserved {
+  order: 2;
+}
+
+.progress-track.is-remaining-mode .progress-fill-safety {
+  order: 3;
+}
+
+.progress-track.is-remaining-mode .progress-fill-external {
+  order: 4;
+}
+
+.progress-track.is-remaining-mode .progress-fill-safety.is-active,
+.progress-track.is-remaining-mode .progress-fill-safety:not(.is-active) ~ .progress-fill-external.is-active {
+  margin-left: auto;
+}
+
+.quota-win-meta.is-clickable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.quota-win-meta.is-clickable:hover {
+  color: var(--text-primary);
+}
+
 .quota-reserve-legend {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-top: 2px;
   padding-top: 2px;
   font-size: var(--fs-xs);
@@ -617,14 +776,20 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  line-height: 1.2;
   white-space: nowrap;
+}
+
+.quota-legend-item[hidden] {
+  display: none;
 }
 
 .quota-legend-line {
   display: inline-block;
   width: 14px;
-  height: 2px;
-  border-radius: 1px;
+  height: 4px;
+  border-radius: 1.5px;
+  transform: translateY(-1px);
   flex-shrink: 0;
 }
 
@@ -632,11 +797,23 @@
   background: var(--accent-primary);
 }
 
-.quota-legend-line.is-reserved {
+.quota-legend-line.is-safety {
   background: repeating-linear-gradient(
     90deg,
-    var(--quota-reserved) 0 4px,
-    transparent 4px 6.5px
+    color-mix(in srgb, var(--quota-safety) 92%, transparent) 0 2px,
+    transparent 2px 4px
+  );
+}
+
+.quota-legend-line.is-external {
+  background: color-mix(in srgb, var(--accent-primary) 34%, transparent);
+}
+
+.quota-legend-line.is-reserved {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--quota-reserved) 78%, transparent) 0 2px,
+    color-mix(in srgb, var(--quota-reserved) 24%, transparent) 2px 4.5px
   );
 }
 
@@ -676,7 +853,7 @@
   position: absolute;
   top: 38px;
   left: 12px;
-  width: min(332px, calc(100% - 24px));
+  width: min(352px, calc(100% - 24px));
   z-index: 45;
   display: flex;
   flex-direction: column;
@@ -725,6 +902,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: min(300px, 58vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .quota-rate-pool-group {
@@ -738,10 +919,49 @@
   border-top: 1px solid var(--border-hairline);
 }
 
+.quota-rate-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .quota-rate-pool-label {
   font-size: var(--fs-2xs);
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.quota-rate-shared-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--metric-warn);
+  background: color-mix(in srgb, var(--metric-warn) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--metric-warn) 28%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.quota-rate-ext-banner {
+  margin-top: 2px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: var(--fs-2xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--metric-warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--metric-warn) 22%, var(--border-hairline));
+}
+
+.quota-rate-ext-banner.is-active {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--metric-warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--metric-warn) 34%, var(--border-hairline));
 }
 
 .quota-rate-model-list {
@@ -816,9 +1036,11 @@
 
 .quota-rate-eq-grid {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  column-gap: 10px;
+  row-gap: 3px;
 }
 
 .quota-rate-eq-grid.is-single {
@@ -846,6 +1068,12 @@
   white-space: nowrap;
 }
 
+.quota-rate-eq-tok {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .quota-rate-pop-empty {
   font-size: var(--fs-sm);
   line-height: 1.5;
@@ -861,6 +1089,10 @@
 }
 
 /* --- 4. 上下文双列图例网格 (Context 10-Channel Legend Grid) --- */
+.ctx-panel {
+  position: relative;
+}
+
 .ctx-legend-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -885,6 +1117,164 @@
   gap: 5px;
   color: var(--text-secondary);
   white-space: nowrap;
+  min-width: 0;
+}
+
+.legend-label {
+  display: inline-block;
+  line-height: 1.25;
+}
+
+/* 仅当该上下文通道解析出实际注入项明细时，在下方文字呈现细腻点状虚线提示可悬停（严格仅文字本身触发） */
+.legend-label.has-detail {
+  border-bottom: 1px dotted color-mix(in srgb, var(--text-muted) 85%, transparent);
+  padding-bottom: 1px;
+  cursor: help;
+  transition:
+    color var(--dur-instant) var(--ease-fast),
+    border-color var(--dur-instant) var(--ease-fast);
+}
+
+.legend-label.has-detail.is-detail-hover,
+.legend-label.has-detail:hover {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent-primary);
+}
+
+/* 上下文通道与注入明细自定义悬浮浮窗 */
+.ctx-hover-popover {
+  min-width: 172px;
+  max-width: min(304px, calc(100% - 12px));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ctx-hover-popover.is-rich-detail {
+  min-width: 224px;
+  max-width: min(328px, calc(100% - 12px));
+  padding: 8px 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.ctx-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ctx-tip-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ctx-tip-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.ctx-tip-count {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+
+.ctx-tip-metric {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ctx-tip-summary {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  line-height: 1.38;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 196px;
+  overflow-y: auto;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.ctx-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ctx-detail-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ctx-detail-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ctx-detail-name {
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-detail-tag {
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ctx-detail-tok {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ctx-detail-sub {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 2px;
 }
 
 .swatch {
@@ -1043,4 +1433,64 @@
   .dual-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* --- Context Window Header: Main Session Prompt Cache TTL Pill --- */
+.ctx-cache-ttl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--modern-surface-subtle, var(--surface-subtle));
+  color: var(--text-secondary);
+}
+
+.ctx-cache-ttl-pill[hidden] {
+  display: none !important;
+}
+
+.ctx-cache-ttl-pill.is-warm {
+  background: color-mix(in srgb, var(--metric-ok) 13%, var(--modern-surface-subtle, var(--surface-subtle)));
+  color: var(--metric-ok);
+}
+
+.ctx-cache-ttl-pill.is-expiring {
+  background: color-mix(in srgb, var(--metric-warn) 16%, var(--modern-surface-subtle, var(--surface-subtle)));
+  color: var(--metric-warn);
+}
+
+.ctx-cache-ttl-pill.is-expired {
+  background: color-mix(in srgb, var(--metric-danger) 14%, var(--modern-surface-subtle, var(--surface-subtle)));
+  color: var(--metric-danger);
+}
+
+.ctx-cache-ttl-pill > .svg-icon {
+  flex-shrink: 0;
+}
+
+.ctx-route-mismatch-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs);
+  line-height: 1.3;
+  color: var(--metric-warn, #f59e0b);
+  background: color-mix(
+    in srgb,
+    var(--metric-warn, #f59e0b) 16%,
+    var(--modern-surface-subtle, var(--surface-subtle))
+  );
+  cursor: help;
+}
+
+.ctx-route-mismatch-badge[hidden] {
+  display: none !important;
 }

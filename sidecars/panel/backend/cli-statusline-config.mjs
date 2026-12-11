@@ -798,12 +798,65 @@ function cliBuildBarGauge(label, pct, { fillFg = SGR_FG_ACCENT, valFg = SGR_FG_B
   return `${SGR_FG_MUTED}${label} ${fillFg}${filledPart}${emptyPart ? `${SGR_FG_DIM}${emptyPart}` : ''} ${valFg}${valStr}${SGR_RESET}`;
 }
 
-function cliResolveQuotaSlotPrefix(metricKey) {
+function readCliQuotaNumber(raw) {
+  return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
+function resolveCliQuotaAutoWindow(quotas) {
+  if (!quotas || typeof quotas !== 'object') return 'unknown';
+  const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+  const activePool = quotas.activePool || null;
+  const weekly = quotas.weekly || null;
+  const candidates = [];
+
+  const pushPoolCandidates = (pool) => {
+    if (!pool || typeof pool !== 'object') return;
+    const p5h = readCliQuotaNumber(pool.remainingPct);
+    if (p5h != null) {
+      candidates.push({ pct: p5h, window: pool.windowUnknown ? 'unknown' : '5h' });
+    }
+    const pWk = readCliQuotaNumber(pool.weeklyRemainingPct ?? pool.remainingWeeklyPct);
+    if (pWk != null) {
+      candidates.push({ pct: pWk, window: 'weekly' });
+    }
+  };
+
+  pushPoolCandidates(activePool);
+  if (!candidates.length) {
+    const legacyWeekly = readCliQuotaNumber(weekly?.remainingPct);
+    if (legacyWeekly != null) {
+      candidates.push({ pct: legacyWeekly, window: 'weekly' });
+    }
+  }
+  if (!candidates.length && pools.length > 0) {
+    for (const p of pools) {
+      pushPoolCandidates(p);
+    }
+  }
+  if (!candidates.length) return 'unknown';
+
+  let tightest = candidates[0];
+  for (let i = 1; i < candidates.length; i += 1) {
+    const cur = candidates[i];
+    if (
+      cur.pct < tightest.pct ||
+      (cur.pct === tightest.pct && cur.window === 'weekly' && tightest.window !== 'weekly')
+    ) {
+      tightest = cur;
+    }
+  }
+  return tightest.window;
+}
+
+function cliResolveQuotaSlotPrefix(metricKey, quotas = null) {
   if (metricKey === 'gemini_5h') return 'G5h';
   if (metricKey === 'gemini_weekly') return 'Gw';
   if (metricKey === 'argon_weekly') return 'Aw';
   if (metricKey === 'claude_5h') return 'C5h';
   if (metricKey === 'claude_weekly') return 'Cw';
+  const autoWin = resolveCliQuotaAutoWindow(quotas);
+  if (autoWin === 'weekly') return 'Wk';
+  if (autoWin === 'unknown') return 'Q';
   return '5h';
 }
 
@@ -876,6 +929,20 @@ function cliRenderSingleSlot(
     return `${color}${textVal}${SGR_RESET}`;
   }
 
+  if (metricKey === 'stream_tps') {
+    const valid =
+      hasTelemetry && Number.isFinite(Number(slotCtx.streamTps)) && Number(slotCtx.streamTps) > 0;
+    const numVal = valid ? Number(slotCtx.streamTps) : 0;
+    const needPrefix = slotSet?.has('tps');
+    const prefix = needPrefix ? 'S ' : '';
+    const textVal = valid
+      ? `${prefix}${numVal >= 100 ? Math.round(numVal) : numVal.toFixed(1)} t/s`
+      : `${prefix}-- t/s`;
+    if (!useColor) return textVal;
+    const color = valid ? cliStatusSpeedSgr(numVal) : SGR_FG_MUTED;
+    return `${color}${textVal}${SGR_RESET}`;
+  }
+
   if (metricKey === 'avg_tps') {
     const valid =
       hasTelemetry && Number.isFinite(Number(slotCtx.avgTps)) && Number(slotCtx.avgTps) > 0;
@@ -943,7 +1010,7 @@ function cliRenderSingleSlot(
   }
 
   const quotaPct = hasTelemetry ? cliResolveQuotaPct(slotCtx.quotas, metricKey) : null;
-  const prefix = cliResolveQuotaSlotPrefix(metricKey, isEn);
+  const prefix = cliResolveQuotaSlotPrefix(metricKey, hasTelemetry ? slotCtx.quotas : null);
   const isDanger = quotaPct != null && quotaPct <= 15;
   const isWarn = !isDanger && quotaPct != null && quotaPct <= 30;
   const pctSgr = isDanger
@@ -1043,6 +1110,7 @@ const CLI_STATUS_SLOT_KEEP_PRIORITY = Object.freeze({
   quota_auto: 80,
   gemini_5h: 78,
   claude_5h: 76,
+  stream_tps: 74,
   ttft: 70,
   session_cost: 60,
   cost: 58,
@@ -1061,6 +1129,9 @@ function cliStatusHasRenderableValue(metricKey, slotCtx) {
   }
   if (metricKey === 'tps') {
     return Number.isFinite(Number(slotCtx.tps)) && Number(slotCtx.tps) > 0;
+  }
+  if (metricKey === 'stream_tps') {
+    return Number.isFinite(Number(slotCtx.streamTps)) && Number(slotCtx.streamTps) > 0;
   }
   if (metricKey === 'avg_tps') {
     return Number.isFinite(Number(slotCtx.avgTps)) && Number(slotCtx.avgTps) > 0;
@@ -1322,6 +1393,7 @@ export function buildCliJsonStatusOutput(
     },
     speed: {
       tps: slotCtx.tps ?? null,
+      streamTps: slotCtx.streamTps ?? null,
       avgTps: slotCtx.avgTps ?? null,
       ttftSec: slotCtx.ttft ?? null,
     },

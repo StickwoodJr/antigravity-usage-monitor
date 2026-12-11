@@ -130,12 +130,41 @@ const SPEED_REASON_LABELS = {
   invalid_output_tokens: 'fmt.speedInvalidOutput',
   inconsistent_timing: 'fmt.speedInconsistent',
   short_timing: 'fmt.speedShort',
+  stream_timing_unavailable: 'fmt.speedStreamUnavailable',
+  short_stream_timing: 'fmt.speedStreamShort',
   legacy_cache: 'fmt.speedLegacy',
 };
 
 export function speedReasonText(reason) {
   const label = SPEED_REASON_LABELS[reason];
   return label ? t(label) : '';
+}
+
+export function formatStreamSpeedHoverTip({
+  outputTokens = null,
+  thinkingTokens = 0,
+  streamSec = null,
+  bufferedHint = false,
+  reason = null,
+} = {}) {
+  const sec = finiteNonNegativeSec(streamSec);
+  const out = Number(outputTokens);
+  if (sec !== null && sec > 0 && Number.isFinite(out) && out >= 0 && !reason) {
+    const think = Math.max(0, Number(thinkingTokens) || 0);
+    const base =
+      think > 0
+        ? t('fmt.streamTipWithThink', {
+            out: formatTokens(out),
+            think: formatTokens(think),
+            sec: formatTimingDetailSec(sec),
+          })
+        : t('fmt.streamTipBasic', {
+            out: formatTokens(out),
+            sec: formatTimingDetailSec(sec),
+          });
+    return bufferedHint ? `${base} · ${t('fmt.streamTipBuffered')}` : base;
+  }
+  return speedReasonText(reason);
 }
 
 const ANOMALY_KIND_ORDER = Object.freeze([
@@ -275,6 +304,244 @@ export function buildStepCompactionDiagnostic(st, displaySettings = {}) {
     rows,
     hint: '',
     severity: 'compaction',
+  };
+}
+
+function formatStepSafetyDuration(rawMs) {
+  const ms = Math.max(0, Number(rawMs) || 0);
+  if (ms === 0) return '0s';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSec = ms / 1000;
+  if (totalSec < 60) return `${Number(totalSec.toFixed(1))}s`;
+  const mins = Math.floor(totalSec / 60);
+  const remSec = Math.round(totalSec % 60);
+  return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
+}
+
+function formatStepSafetyTriggerRule(rule) {
+  const clean = String(rule || '').trim();
+  if (!clean) return '';
+  if (clean === 'unquoted_shell_operators') return t('steps.safetyRuleShellOps');
+  if (clean === 'unknown_command') return t('steps.safetyRuleUnknownCmd');
+  if (clean === 'unallowed_subcommand_flag') return t('steps.safetyRuleUnallowedFlag');
+  return clean;
+}
+
+function extractInlineSafetySignals(text) {
+  const src = String(text || '');
+  if (!src) return [];
+  const out = [];
+  const seen = new Set();
+  const re = /\b(?:Risk\s+Signal|Signal)\s+([A-Z])\b/gi;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const tag = `Signal ${m[1].toUpperCase()}`;
+    if (!seen.has(tag)) {
+      seen.add(tag);
+      out.push(tag);
+      if (out.length >= 2) break;
+    }
+  }
+  return out;
+}
+
+function formatStepSafetyReasonRow(reason, sr) {
+  const text = String(reason?.text || '').trim();
+  if (!text) return null;
+  const kind = String(reason?.kind || 'cleared');
+  const tier = reason?.tier === 'heavy' ? 'heavy' : 'light';
+  const sev = Math.max(0, Math.min(10, Math.floor(Number(reason?.severity) || 0)));
+  const conf = Math.max(0, Math.min(10, Math.floor(Number(reason?.confidence) || 0)));
+
+  let label = t('steps.safetyReasonClearedLabel');
+  let value = t('steps.safetyOutcomeCleared');
+  let danger = false;
+
+  if (kind === 'triggered' || kind === 'escalated') {
+    label =
+      kind === 'triggered'
+        ? t('steps.safetyReasonTriggeredLabel')
+        : t('steps.safetyReasonEscalatedLabel');
+    danger = true;
+    const inlineSignals = extractInlineSafetySignals(text);
+    const signals =
+      inlineSignals.length > 0
+        ? inlineSignals
+        : Array.isArray(sr?.riskSignals)
+          ? sr.riskSignals.slice(0, 2)
+          : [];
+    const meta = [];
+    if (signals.length > 0) meta.push(signals.join('/'));
+    if (sev > 0 && conf > 0) meta.push(`S${sev}/C${conf}`);
+    else if (sev > 0) meta.push(`S${sev}`);
+    value =
+      meta.length > 0
+        ? meta.join(' · ')
+        : kind === 'triggered'
+          ? t('steps.safetyOutcomeFlagged')
+          : t('steps.safetyOutcomeEscalated');
+  } else if (kind === 'failed') {
+    label =
+      tier === 'heavy'
+        ? t('steps.safetyReasonHeavyFailedLabel')
+        : t('steps.safetyReasonLightFailedLabel');
+    danger = true;
+    value = /deadline exceeded|timeout/i.test(text)
+      ? t('steps.safetyOutcomeTimeout')
+      : t('steps.safetyOutcomeError');
+  }
+
+  return {
+    text: label,
+    value,
+    detail: text,
+    mono: false,
+    expanded: true,
+    danger,
+  };
+}
+
+function formatStepSafetyCountsText(sr) {
+  const light = Math.max(0, Number(sr?.lightCalls) || 0);
+  const heavy = Math.max(0, Number(sr?.heavyCalls) || 0);
+  const parts = [];
+  if (heavy > 0) parts.push(t('steps.safetyHeavyCount', { count: heavy }));
+  if (light > 0) parts.push(t('steps.safetyLightCount', { count: light }));
+  return parts.join(' · ');
+}
+
+export function hasStepSafetyReview(st, enabled = true) {
+  if (enabled !== true) return false;
+  const sr = st?.safetyReview;
+  return Boolean(sr && (Number(sr.lightCalls) > 0 || Number(sr.heavyCalls) > 0));
+}
+
+export function buildStepSafetyReviewDiagnostic(st) {
+  if (!hasStepSafetyReview(st, true)) return null;
+  const sr = st.safetyReview;
+  const isHeavy = sr.tier === 'heavy' || Number(sr.heavyCalls) > 0;
+  const stepNum = Number(st.stepIndex ?? 0);
+  const blockedMs = Math.max(0, Number(sr.blockedMs) || 0);
+  const rows = [
+    {
+      text: t('steps.safetyBreakdownLabel'),
+      value: formatStepSafetyCountsText(sr),
+      danger: isHeavy,
+    },
+  ];
+  const models = Array.isArray(sr.models) ? sr.models.filter(Boolean) : [];
+  if (models.length === 1) {
+    rows.push({
+      text: t('steps.safetyModelsLabel'),
+      value: models[0],
+    });
+  } else if (models.length > 1) {
+    rows.push({
+      text: t('steps.safetyModelsLabel'),
+      value: `×${models.length}`,
+      detail: models.join(' · '),
+      mono: true,
+      expanded: true,
+    });
+  }
+  const lowTok = Math.max(0, Number(sr.estInputTokensLower) || 0);
+  const highTok = Math.max(0, Number(sr.estInputTokensUpper) || 0);
+  if (isHeavy && highTok > 0) {
+    rows.push({
+      text: t('steps.safetyEstInputLabel'),
+      value: `~${formatTokens(lowTok)}–${formatTokens(highTok)}`,
+    });
+  }
+  const lightLowTok = Math.max(0, Number(sr.estLightInputTokensLower) || 0);
+  const lightHighTok = Math.max(0, Number(sr.estLightInputTokensUpper) || 0);
+  if (lightHighTok > 0) {
+    rows.push({
+      text: t('steps.safetyEstLightInputLabel'),
+      value: `~${formatTokens(lightLowTok)}–${formatTokens(lightHighTok)}`,
+    });
+  }
+  const outLowTok = Math.max(0, Number(sr.estOutputTokensLower) || 0);
+  const outHighTok = Math.max(0, Number(sr.estOutputTokensUpper) || 0);
+  if (outHighTok > 0) {
+    rows.push({
+      text: t('steps.safetyEstOutputLabel'),
+      value: `~${formatTokens(outLowTok)}–${formatTokens(outHighTok)}`,
+    });
+  }
+  const rules = Array.isArray(sr.triggerRules)
+    ? sr.triggerRules.map(formatStepSafetyTriggerRule).filter(Boolean)
+    : [];
+  if (rules.length > 0) {
+    rows.push({
+      text: t('steps.safetyTriggerLabel'),
+      value: rules.join(' · '),
+    });
+  }
+  const r429 = Math.max(0, Number(sr.rateLimit429Count) || 0);
+  const fb = Math.max(0, Number(sr.fallbackCount) || 0);
+  if (r429 > 0 || fb > 0) {
+    const statusParts = [];
+    if (r429 > 0) statusParts.push(`429 ×${r429}`);
+    if (fb > 0) statusParts.push(t('steps.safetyFallbackCount', { count: fb }));
+    rows.push({
+      text: t('steps.safetyThrottleLabel'),
+      value: statusParts.join(' · '),
+      danger: r429 > 0,
+    });
+  }
+  const reasonRows = Array.isArray(sr.reasons)
+    ? sr.reasons.map((r) => formatStepSafetyReasonRow(r, sr)).filter(Boolean)
+    : [];
+  for (const rRow of reasonRows) {
+    rows.push(rRow);
+  }
+  const hints = [];
+  if (reasonRows.length === 0) {
+    hints.push(t('steps.safetyNoDetailHint'));
+  }
+  if (sr.ambiguous) {
+    hints.push(t('steps.safetyAmbiguousHint'));
+  }
+  return {
+    title: isHeavy
+      ? t('steps.safetyStepHeavyTitle', { step: stepNum })
+      : t('steps.safetyStepLightTitle', { step: stepNum }),
+    sub: blockedMs > 0 ? t('steps.safetyBlockedSub', { dur: formatStepSafetyDuration(blockedMs) }) : '',
+    rows,
+    hint: hints.join(' · '),
+    severity: isHeavy ? 'danger' : 'warn',
+    rich: reasonRows.length > 0,
+  };
+}
+
+export function buildStepSafetyReviewInlineRow(st) {
+  if (!hasStepSafetyReview(st, true)) return null;
+  const sr = st.safetyReview;
+  const isHeavy = sr.tier === 'heavy' || Number(sr.heavyCalls) > 0;
+  const blockedMs = Math.max(0, Number(sr.blockedMs) || 0);
+  const countText = formatStepSafetyCountsText(sr);
+  const valParts = [countText];
+  if (blockedMs > 0) valParts.push(formatStepSafetyDuration(blockedMs));
+  const detailParts = [];
+  const lowTok = Math.max(0, Number(sr.estInputTokensLower) || 0);
+  const highTok = Math.max(0, Number(sr.estInputTokensUpper) || 0);
+  if (isHeavy && highTok > 0) {
+    detailParts.push(`~${formatTokens(lowTok)}–${formatTokens(highTok)}`);
+  }
+  const rules = Array.isArray(sr.triggerRules)
+    ? sr.triggerRules.map(formatStepSafetyTriggerRule).filter(Boolean)
+    : [];
+  if (rules.length > 0) detailParts.push(rules.join(' · '));
+  const primaryReason = Array.isArray(sr.reasons) ? String(sr.reasons[0]?.text || '').trim() : '';
+  if (primaryReason) detailParts.push(primaryReason);
+  if (sr.ambiguous) detailParts.push(t('steps.safetyAmbiguousShort'));
+  return {
+    text: t('steps.safetyInlineLabel'),
+    value: valParts.filter(Boolean).join(' · '),
+    detail: detailParts.join(' · '),
+    mono: false,
+    expanded: Boolean(primaryReason),
+    danger: isHeavy,
   };
 }
 
@@ -426,12 +693,36 @@ export function sampleSummary(summary) {
   return t('fmt.sampleSteps', { valid, total: valid + excluded });
 }
 
-export function formatCountdown(isoTime, nowMs = Date.now()) {
+function formatExactResetDate(targetDate) {
+  const month = EN_MONTH_SHORT[targetDate.getMonth()] || String(targetDate.getMonth() + 1);
+  return `${month} ${targetDate.getDate()}`;
+}
+
+export function formatCountdown(isoTime, nowMs = Date.now(), { format = 'relative' } = {}) {
   if (!isoTime) return t('fmt.resetUnknown');
   const targetMs = Date.parse(isoTime);
   if (!Number.isFinite(targetMs) || targetMs <= 0) return t('fmt.resetUnknown');
   const diffMs = targetMs - nowMs;
   if (diffMs <= 0) return t('fmt.resetSoon');
+
+  if (format === 'exact') {
+    const target = new Date(targetMs);
+    const now = new Date(nowMs);
+    const pad = (n) => String(n).padStart(2, '0');
+    const time = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
+    const isSameDay =
+      target.getFullYear() === now.getFullYear() &&
+      target.getMonth() === now.getMonth() &&
+      target.getDate() === now.getDate();
+    if (isSameDay) {
+      return t('fmt.resetAtTime', { time });
+    }
+    return t('fmt.resetAtDateTime', {
+      date: formatExactResetDate(target),
+      time,
+    });
+  }
+
   if (diffMs < 60_000) return t('fmt.resetUnder1m');
 
   const totalMinutes = Math.floor(diffMs / 60000);
@@ -442,6 +733,15 @@ export function formatCountdown(isoTime, nowMs = Date.now()) {
   if (days > 0) return t('fmt.resetDaysHours', { d: days, h: hours });
   if (hours > 0) return t('fmt.resetHoursMins', { h: hours, m: minutes });
   return t('fmt.resetMins', { m: minutes });
+}
+
+export function formatAlternateResetTime(isoTime, currentFormat = 'relative', nowMs = Date.now()) {
+  if (!isoTime) return '';
+  const targetMs = Date.parse(isoTime);
+  if (!Number.isFinite(targetMs) || targetMs <= nowMs) return '';
+  return formatCountdown(isoTime, nowMs, {
+    format: currentFormat === 'exact' ? 'relative' : 'exact',
+  });
 }
 
 export function formatCompactDateTime(ms) {
@@ -462,6 +762,26 @@ export function formatElapsedSec(seconds) {
   const h = Math.floor(m / 60);
   const remM = m % 60;
   return `${h}h ${remM}m`;
+}
+
+/**
+ * 将毫秒时长格式化为紧凑的跨语言可读间隔（如 `<1m`、`28m`、`3h 15m`、`2d 10h`），
+ * 供配额速率预测与提前耗尽时长提示复用。
+ *
+ * @param {number} durationMs
+ * @returns {string}
+ */
+export function formatCompactDurationMs(durationMs) {
+  const ms = Number(durationMs);
+  if (!Number.isFinite(ms) || ms <= 0) return '<1m';
+  const totalMinutes = Math.round(ms / 60_000);
+  if (totalMinutes < 1) return '<1m';
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
 }
 
 export { normalizeModelDisplayMode };
@@ -890,6 +1210,13 @@ export function mergeModelsByDisplayName(models = [], settings = {}, options = {
         anomalyTotalDelaySec: Math.max(0, Number(m.anomalyTotalDelaySec || 0)),
         anomalyByKind:
           m.anomalyByKind && typeof m.anomalyByKind === 'object' ? { ...m.anomalyByKind } : {},
+        isSafetyMonitor: Boolean(m.isSafetyMonitor),
+        isEstimated: Boolean(m.isEstimated || m.isSafetyMonitor),
+        safetyBlockedMs: Math.max(0, Number(m.safetyBlockedMs || 0)),
+        estInputTokensLower: Math.max(0, Number(m.estInputTokensLower || 0)),
+        estInputTokensUpper: Math.max(0, Number(m.estInputTokensUpper || 0)),
+        estOutputTokensLower: Math.max(0, Number(m.estOutputTokensLower || 0)),
+        estOutputTokensUpper: Math.max(0, Number(m.estOutputTokensUpper || 0)),
       };
       if (m.upstreamName) acc.upstreamSet.add(m.upstreamName);
       byDisplay.set(key, acc);
@@ -917,6 +1244,13 @@ export function mergeModelsByDisplayName(models = [], settings = {}, options = {
     acc.totalTokens += totTok;
     acc.costUsd += costUsd;
     acc.unpricedCalls += unpricedCalls;
+    acc.isSafetyMonitor = acc.isSafetyMonitor && Boolean(m.isSafetyMonitor);
+    acc.isEstimated = acc.isEstimated || Boolean(m.isEstimated || m.isSafetyMonitor);
+    acc.safetyBlockedMs += Math.max(0, Number(m.safetyBlockedMs || 0));
+    acc.estInputTokensLower += Math.max(0, Number(m.estInputTokensLower || 0));
+    acc.estInputTokensUpper += Math.max(0, Number(m.estInputTokensUpper || 0));
+    acc.estOutputTokensLower += Math.max(0, Number(m.estOutputTokensLower || 0));
+    acc.estOutputTokensUpper += Math.max(0, Number(m.estOutputTokensUpper || 0));
 
     acc.anomalySteps += Math.max(0, Number(m.anomalySteps || 0));
     acc.anomalyCount += Math.max(0, Number(m.anomalyCount || 0));
@@ -965,7 +1299,11 @@ export function mergeModelsByDisplayName(models = [], settings = {}, options = {
       };
     }
     const promptTok = acc.inputTokens + acc.cacheReadTokens;
-    const cacheHitPct = promptTok > 0 ? +((acc.cacheReadTokens / promptTok) * 100).toFixed(1) : 0;
+    const cacheHitPct = acc.isEstimated
+      ? null
+      : promptTok > 0
+        ? +((acc.cacheReadTokens / promptTok) * 100).toFixed(1)
+        : 0;
     const rawAvgTps =
       acc.allSpeedExact && acc.speedSeconds > 0
         ? acc.speedTokens / acc.speedSeconds
@@ -996,6 +1334,18 @@ export function mergeModelsByDisplayName(models = [], settings = {}, options = {
       avgTokPerSec,
       avgTtftSec,
       ttftSampleCount: acc.ttftSampleCount,
+      ...(acc.isEstimated
+        ? {
+            isSafetyMonitor: acc.isSafetyMonitor,
+            isEstimated: true,
+            safetyBlockedMs: acc.safetyBlockedMs,
+            safetyAvgMs: acc.calls > 0 ? Math.round(acc.safetyBlockedMs / acc.calls) : 0,
+            estInputTokensLower: acc.estInputTokensLower,
+            estInputTokensUpper: acc.estInputTokensUpper,
+            estOutputTokensLower: acc.estOutputTokensLower,
+            estOutputTokensUpper: acc.estOutputTokensUpper,
+          }
+        : {}),
       ...(acc.anomalyCount > 0
         ? {
             anomalySteps: acc.anomalySteps,

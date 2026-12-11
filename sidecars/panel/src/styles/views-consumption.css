@@ -2409,3 +2409,138 @@
     transition: none;
   }
 }
+
+/* --- 6. Background Safety Review Card (aligned with ConsumptionView 3+3 matrix & bottom bar) --- */
+.safety-monitor-panel {
+  position: relative;
+}
+
+.safety-monitor-panel[hidden] {
+  display: none;
+}
+
+.safety-monitor-head {
+  gap: 8px;
+}
+
+.safety-monitor-title {
+  gap: 6px;
+}
+
+.safety-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-left: -1px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: help;
+  flex-shrink: 0;
+  transition:
+    color var(--dur-instant) var(--ease-fast),
+    background-color var(--dur-instant) var(--ease-fast);
+}
+
+.safety-help-btn:hover,
+.safety-help-btn:focus-visible,
+.safety-help-btn.is-open {
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  outline: none;
+}
+
+.safety-help-popover {
+  position: absolute;
+  top: 38px;
+  left: 12px;
+  width: min(352px, calc(100% - 24px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+}
+
+.safety-monitor-panel.is-empty .safety-help-popover {
+  top: auto;
+  bottom: calc(100% - 4px);
+}
+
+.safety-help-popover[hidden] {
+  display: none;
+}
+
+.safety-help-pop-text {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.safety-help-pop-meta {
+  margin: 0;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.safety-help-pop-meta[hidden] {
+  display: none;
+}
+
+.safety-monitor-panel .status-tag[hidden],
+.safety-monitor-panel .cons-unified-matrix[hidden] {
+  display: none;
+}
+
+.safety-monitor-panel .status-tag.state-danger {
+  color: var(--metric-danger);
+  background: var(--metric-danger-soft);
+  border-color: color-mix(in srgb, var(--metric-danger) 28%, transparent);
+}
+
+.safety-scope-badge {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.safety-dot-normal,
+.safety-seg-normal {
+  background: var(--metric-ok);
+}
+
+.safety-dot-precheck,
+.safety-seg-precheck {
+  background: var(--metric-warn);
+}
+
+.safety-dot-heavy,
+.safety-seg-heavy {
+  background: var(--metric-danger);
+}
+
+.safety-empty-state {
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+  padding: 2px 0;
+}
+
+.safety-empty-state[hidden] {
+  display: none;
+}

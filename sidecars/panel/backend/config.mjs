@@ -36,6 +36,8 @@ export {
   DEFAULT_OVERVIEW_METRICS,
   DEFAULT_OVERVIEW_MODULES,
   DEFAULT_POPOVER_WIDTH,
+  DEFAULT_QUOTA_PACE_MARKER,
+  DEFAULT_QUOTA_RESET_TIME_FORMAT,
   DEFAULT_SETTINGS_SCHEMA,
   DEFAULT_STEP_TABLE_COLUMNS,
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
@@ -49,6 +51,8 @@ export {
   MIN_TOPBAR_SLOTS,
   OVERVIEW_METRIC_KEYS,
   OVERVIEW_MODULE_KEYS,
+  QUOTA_PACE_MARKER_MODES,
+  QUOTA_RESET_TIME_FORMATS,
   STEP_TABLE_COLUMN_KEYS,
   SUPPORTED_LANGUAGES,
   THEME_ACCENT_KEYS,
@@ -69,6 +73,8 @@ export {
   normalizePluginUpdateMode,
   normalizePopoverWidth,
   normalizePopoverWidthMode,
+  normalizeQuotaPaceMarker,
+  normalizeQuotaResetTimeFormat,
   normalizeStandalonePort,
   normalizeStepTableColumns,
   normalizeStepTokenComboFormat,
@@ -174,6 +180,7 @@ export const CLI_STATUS_SNAPSHOT_FILE = join(DATA_DIR, 'cli-status-snapshot.json
 export const TELEMETRY_STARTUP_SNAPSHOT_FILE = join(DATA_DIR, 'telemetry-startup-snapshot.json');
 export const QUOTA_RESERVATION_STATE_FILE = join(DATA_DIR, 'quota_reservation_state.json');
 export const QUOTA_EFFICIENCY_LEDGER_FILE = join(DATA_DIR, 'quota-efficiency-ledger.json');
+export const SAFETY_MONITOR_STATE_FILE = join(DATA_DIR, 'safety_monitor_state.json');
 
 /**
  * 本地对话记录目录、脑图日志目录、守护发现目录与跨端深层统计缓存路径候选列表（联合覆盖 Desktop / CLI / IDE）。

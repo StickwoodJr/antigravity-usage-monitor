@@ -10,14 +10,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from '../backend/config.mjs';
 import { compactCssText, compactJs } from '../shared/js-compactor.mjs';
 
+const require = createRequire(import.meta.url);
+const { flattenNestedCss, expandTopLevelIsCss } = require('./css-flatten.cjs');
+
 const PRISM_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STYLE_ID = 'ag-prism-css';
-const PRISM_VERSION = '1.0.8-beta.3';
-const BUNDLE_CACHE_SCHEMA_VERSION = 2;
+const PRISM_VERSION = '1.0.9';
+const BUNDLE_CACHE_SCHEMA_VERSION = 3;
 const DEFAULT_CACHE_FILENAME = '.prism-bundle-cache.json';
 
 const CHANNEL1_JS_PARTS = Object.freeze([
@@ -69,7 +73,8 @@ export function verifyCompiledExpression(expr, label = 'prism-expr') {
  * and `calc(...)` spacing.
  */
 export function compactCss(rawCss) {
-  return compactCssText(rawCss);
+  const compacted = compactCssText(rawCss);
+  return expandTopLevelIsCss(flattenNestedCss(compacted));
 }
 
 function getFileSig(filePath) {
@@ -704,5 +709,178 @@ export function buildPrismMascotExpression(runtimeCfg = {}) {
     return { ok: true, status: 'mounted', codeHash: targetHash };
   })()`;
   if (!fromCache) verifyCompiledExpression(expr, 'mascot');
+  return expr;
+}
+
+const COMPOSER_DRAFTS_CLEANUP_SNIPPET = `
+  try { ((typeof window !== 'undefined' && window.__agPrismComposerDraftsPending) || globalThis.__agPrismComposerDraftsPending)?.(); } catch {}
+  try { ((typeof window !== 'undefined' && window.__agPrismComposerDrafts) || globalThis.__agPrismComposerDrafts)?.destroy?.(); } catch {}
+  try { ((typeof window !== 'undefined' && window.__agPrismComposerDraftsBridge) || globalThis.__agPrismComposerDraftsBridge)?.dispose?.(); } catch {}
+  for (const k of [
+    '__agPrismComposerDrafts',
+    '__agPrismComposerDraftsFactory',
+    '__agPrismComposerDraftsDom',
+    '__agPrismComposerDraftsBridge',
+    '__agPrismComposerDraftsResolve',
+    '__agPrismComposerDraftsPending',
+  ]) {
+    try { if (typeof window !== 'undefined') delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  }
+`;
+
+export const COMPOSER_DRAFTS_REMOVE_EXPRESSION = `(() => {${COMPOSER_DRAFTS_CLEANUP_SNIPPET}
+  return { ok: true, status: 'off' };
+})()`;
+
+export function buildPrismComposerDraftsExpression(runtimeCfg = {}) {
+  const enabled = runtimeCfg?.composerDrafts === 'on' || runtimeCfg?.composerDrafts === true;
+  if (!enabled) return '';
+  const { code, codeHash, fromCache } = getLazyPartCached('composerDrafts', [
+    'composer-drafts/composer-drafts-dom.js',
+    'composer-drafts/composer-drafts-client.js',
+  ]);
+  const hashJson = JSON.stringify(codeHash);
+  const lang = String(runtimeCfg?.language || runtimeCfg?.lang || 'auto');
+  const bootCfgJson = JSON.stringify({
+    composerDrafts: 'on',
+    language: lang,
+    lang,
+  });
+  const expr = `(() => {
+    ${buildHostGuardSnippet()}
+    const targetHash = ${hashJson};
+    const bootCfg = ${bootCfgJson};
+    const cleanup = () => {${COMPOSER_DRAFTS_CLEANUP_SNIPPET}};
+    let liveCfg = null;
+    try {
+      const api = (typeof window !== 'undefined' && (window.__agPrism || window.__agClaudeStyle)) || globalThis.__agPrism || globalThis.__agClaudeStyle;
+      const st = api?.getState?.();
+      if (st && st.cfg && typeof st.cfg === 'object') liveCfg = st.cfg;
+    } catch {}
+    const effectiveCfg = liveCfg ? Object.assign({}, bootCfg, liveCfg) : bootCfg;
+    if (liveCfg && !(effectiveCfg.composerDrafts === 'on' || effectiveCfg.composerDrafts === true)) {
+      cleanup();
+      return { ok: true, status: 'off', skippedByLiveCfg: true };
+    }
+    const resolvedLang = effectiveCfg.language || effectiveCfg.lang || 'auto';
+    const syncOpts = Object.assign({}, effectiveCfg, { enabled: true, lang: resolvedLang, language: resolvedLang });
+    const existing = (typeof window !== 'undefined' && window.__agPrismComposerDrafts) || globalThis.__agPrismComposerDrafts;
+    if (existing && !existing.getDebugState?.()?.destroyed && existing.getStatus?.()?.status !== 'destroyed' && existing.__prismCodeHash === targetHash) {
+      try { existing.sync?.(syncOpts); } catch { return { ok: false, status: 'reuse-sync-failed', codeHash: targetHash }; }
+      try { existing.retryPendingLoad?.(); } catch {}
+      return { ok: true, reused: true, codeHash: targetHash };
+    }
+    cleanup();
+    ${code};
+    let mounted = (typeof window !== 'undefined' && window.__agPrismComposerDrafts) || globalThis.__agPrismComposerDrafts;
+    const factory = (typeof window !== 'undefined' && window.__agPrismComposerDraftsFactory) || globalThis.__agPrismComposerDraftsFactory;
+    if (!mounted && typeof factory === 'function') {
+      try {
+        const rootWin = typeof window !== 'undefined' ? window : globalThis;
+        mounted = factory(Object.assign({}, syncOpts, { window: rootWin, document, root: rootWin, doc: document, win: rootWin, config: syncOpts, syncOpts }));
+      } catch {
+        mounted = null;
+      }
+    }
+    if (!mounted || typeof mounted !== 'object') {
+      cleanup();
+      return { ok: false, status: 'mount-failed', codeHash: targetHash };
+    }
+    mounted.__prismCodeHash = targetHash;
+    try { if (typeof window !== 'undefined') window.__agPrismComposerDrafts = mounted; } catch {}
+    try { globalThis.__agPrismComposerDrafts = mounted; } catch {}
+    try { mounted.sync?.(syncOpts); } catch {
+      cleanup();
+      return { ok: false, status: 'sync-failed', codeHash: targetHash };
+    }
+    return { ok: true, status: 'mounted', codeHash: targetHash };
+  })()`;
+  if (!fromCache) verifyCompiledExpression(expr, 'composerDrafts');
+  return expr;
+}
+
+const HOST_PERF_CLEANUP_SNIPPET = `
+  try { ((typeof window !== 'undefined' && window.__agPrismHostPerfPending) || globalThis.__agPrismHostPerfPending)?.(); } catch {}
+  try { ((typeof window !== 'undefined' && window.__agPrismHostPerf) || globalThis.__agPrismHostPerf)?.destroy?.(); } catch {}
+  try { document.getElementById?.('ag-prism-host-perf-css')?.remove?.(); } catch {}
+  try {
+    const rootEl = document.documentElement;
+    rootEl?.removeAttribute?.('data-ag-cs-host-perf');
+    rootEl?.removeAttribute?.('data-ag-host-perf');
+    rootEl?.removeAttribute?.('data-ag-hp-streaming');
+    rootEl?.removeAttribute?.('data-ag-hp-blur');
+    document.querySelectorAll?.('[data-ag-hp-offscreen],[data-ag-hp-hist],[data-ag-hp-streaming]')?.forEach?.((n) => {
+      n?.removeAttribute?.('data-ag-hp-offscreen');
+      n?.removeAttribute?.('data-ag-hp-hist');
+      n?.removeAttribute?.('data-ag-hp-streaming');
+    });
+  } catch {}
+  for (const k of ['__agPrismHostPerf', '__agPrismHostPerfFactory', '__agPrismHostPerfPending']) {
+    try { if (typeof window !== 'undefined') delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  }
+`;
+
+export const HOST_PERF_REMOVE_EXPRESSION = `(() => {${HOST_PERF_CLEANUP_SNIPPET}
+  return { ok: true, status: 'off' };
+})()`;
+
+export function buildPrismHostPerfExpression(runtimeCfg = {}) {
+  const enabled = runtimeCfg?.hostPerf === 'on' || runtimeCfg?.hostPerf === true;
+  if (!enabled) return '';
+  const { code, codeHash, fromCache } = getLazyPartCached('hostPerf', [
+    'host-perf-accelerator.js',
+  ]);
+  const hashJson = JSON.stringify(codeHash);
+  const bootCfgJson = JSON.stringify({
+    hostPerf: 'on',
+    motionLevel: String(runtimeCfg?.motionLevel || 'ultra'),
+    performanceMode: String(runtimeCfg?.performanceMode || 'balanced'),
+  });
+  const expr = `(() => {
+    ${buildHostGuardSnippet()}
+    const targetHash = ${hashJson};
+    const bootCfg = ${bootCfgJson};
+    const cleanup = () => {${HOST_PERF_CLEANUP_SNIPPET}};
+    let liveCfg = null;
+    try {
+      const api = (typeof window !== 'undefined' && (window.__agPrism || window.__agClaudeStyle)) || globalThis.__agPrism || globalThis.__agClaudeStyle;
+      const st = api?.getState?.();
+      if (st && st.cfg && typeof st.cfg === 'object') liveCfg = st.cfg;
+    } catch {}
+    const effectiveCfg = liveCfg ? Object.assign({}, bootCfg, liveCfg) : bootCfg;
+    if (liveCfg && !(effectiveCfg.hostPerf === 'on' || effectiveCfg.hostPerf === true)) {
+      cleanup();
+      return { ok: true, status: 'off', skippedByLiveCfg: true };
+    }
+    const syncOpts = Object.assign({}, effectiveCfg, { hostPerf: 'on' });
+    const existing = (typeof window !== 'undefined' && window.__agPrismHostPerf) || globalThis.__agPrismHostPerf;
+    if (existing && !existing.getDebugState?.()?.destroyed && existing.getStatus?.()?.status !== 'destroyed' && existing.__prismCodeHash === targetHash) {
+      try { existing.sync?.(syncOpts); } catch { return { ok: false, status: 'reuse-sync-failed', codeHash: targetHash }; }
+      return { ok: true, reused: true, codeHash: targetHash };
+    }
+    cleanup();
+    ${code};
+    let mounted = (typeof window !== 'undefined' && window.__agPrismHostPerf) || globalThis.__agPrismHostPerf;
+    const factory = (typeof window !== 'undefined' && window.__agPrismHostPerfFactory) || globalThis.__agPrismHostPerfFactory;
+    if (!mounted && factory && typeof factory.mountHostPerfAccelerator === 'function') {
+      try {
+        const rootWin = typeof window !== 'undefined' ? window : globalThis;
+        mounted = factory.mountHostPerfAccelerator({ doc: document, root: rootWin, win: rootWin, config: syncOpts });
+      } catch {
+        mounted = null;
+      }
+    }
+    if (!mounted || typeof mounted !== 'object') {
+      cleanup();
+      return { ok: false, status: 'mount-failed', codeHash: targetHash };
+    }
+    mounted.__prismCodeHash = targetHash;
+    try { if (typeof window !== 'undefined') window.__agPrismHostPerf = mounted; } catch {}
+    try { globalThis.__agPrismHostPerf = mounted; } catch {}
+    return { ok: true, status: 'mounted', codeHash: targetHash };
+  })()`;
+  if (!fromCache) verifyCompiledExpression(expr, 'hostPerf');
   return expr;
 }

@@ -78,6 +78,7 @@ import { CustomScrollbar } from '../components/ui/CustomScrollbar.js';
 import { createFourSegmentBar } from '../components/ui/FourSegmentBar.js';
 import { createConsumptionBreakdownContent } from '../components/ui/ConsumptionTooltipContent.js';
 import { SegmentedControl } from '../components/ui/SegmentedControl.js';
+import { SafetyMonitorCard } from '../components/widgets/SafetyMonitorCard.js';
 
 /** 消耗统计顶栏支持的时间范围预设项 */
 function getConsumptionTimeRangeOptions() {
@@ -1002,6 +1003,8 @@ export const ConsumptionView = defineComponent({
       ),
     ]);
 
+    const safetyMonitorCard = SafetyMonitorCard();
+
     const scrollInner = h(
       'div',
       {
@@ -1013,6 +1016,7 @@ export const ConsumptionView = defineComponent({
         rankingPanel,
         sourcesPanel,
         monthlyPanel,
+        safetyMonitorCard.el,
       ]
     );
 
@@ -1242,6 +1246,13 @@ export const ConsumptionView = defineComponent({
       };
     }
 
+    function formatSafetyAvgDuration(rawMs) {
+      const ms = Math.max(0, Number(rawMs) || 0);
+      if (ms <= 0) return '';
+      if (ms < 1000) return `${Math.round(ms)}ms`;
+      return `${Number((ms / 1000).toFixed(1))}s`;
+    }
+
     /**
      * 增量更新模型排行单行：
      * - `tokens` 模式展示完整四段 Token 构成及效率副行；
@@ -1249,8 +1260,29 @@ export const ConsumptionView = defineComponent({
      */
     function updateBreakdownItemRow(refs, item, totalsCtx, sortMode = 'tokens') {
       const displayLabel = item.label || item.name || item.shortName || '—';
+      const isEst = Boolean(item.isSafetyMonitor || item.isEstimated);
+      const estLowIn = Math.max(0, Number(item.estInputTokensLower) || 0);
+      const estHighIn = Math.max(0, Number(item.estInputTokensUpper) || 0);
+      const estRangeText =
+        isEst && estHighIn > 0
+          ? t('cons.safetyModelInRange', {
+              low: formatTokensPrecise(estLowIn),
+              high: formatTokensPrecise(estHighIn),
+            })
+          : '';
+      const safetyAvgDur = isEst ? formatSafetyAvgDuration(item.safetyAvgMs) : '';
+      const rowTitle = isEst
+        ? [
+            item.title || displayLabel,
+            estRangeText,
+            safetyAvgDur ? t('cons.safetyModelAvgDur', { dur: safetyAvgDur }) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : item.title || displayLabel;
+
       patchText(refs.nameTextEl, displayLabel);
-      patchAttr(refs.nameEl, 'title', item.title || displayLabel);
+      patchAttr(refs.nameEl, 'title', rowTitle);
 
       const total = Number(item.totalTokens || 0);
       const costVal = Number(item.costUsd || 0);
@@ -1260,6 +1292,7 @@ export const ConsumptionView = defineComponent({
       const costText = formatUsd(isAllUnpriced ? null : costVal, {
         precise: costVal > 0 && costVal < 0.1,
       });
+      const fmtTok = (n) => (isEst ? `~${formatTokensPrecise(n)}` : formatTokensPrecise(n));
 
       const avgTps =
         item.avgTokPerSec != null &&
@@ -1317,11 +1350,13 @@ export const ConsumptionView = defineComponent({
                 cost: formatUsd(effCostPer1M, { precise: effCostPer1M < 0.1 }),
               })
             : '';
-        const cachePart = t('cons.topConvCacheMeta', { pct: cachePctStr });
+        const cachePart = isEst
+          ? t('cons.safetyModelCacheUnknown')
+          : t('cons.topConvCacheMeta', { pct: cachePctStr });
         patchText(refs.focusLeftEl, unitPart ? `${unitPart} · ${cachePart}` : cachePart);
         patchText(
           refs.focusRightEl,
-          `${formatTokensPrecise(total)} · ${t('cons.callsCount', { calls: callsCount })}`
+          `${fmtTok(total)} · ${t('cons.callsCount', { calls: callsCount })}`
         );
         return;
       }
@@ -1335,7 +1370,11 @@ export const ConsumptionView = defineComponent({
         patchText(refs.pctBadge, avgTps !== null ? `${Math.round(speedPct)}%` : '');
         patchText(
           refs.totalTokEl,
-          avgTtft !== null ? t('cons.focusTtft', { ttft: formatMetric(avgTtft, 's') }) : ''
+          avgTtft !== null
+            ? t('cons.focusTtft', { ttft: formatMetric(avgTtft, 's') })
+            : safetyAvgDur
+              ? t('cons.safetyModelAvgDur', { dur: safetyAvgDur })
+              : ''
         );
         patchText(refs.costEl, formatSpeedMetric(avgTps, ' tok/s'));
 
@@ -1353,11 +1392,15 @@ export const ConsumptionView = defineComponent({
         patchAttr(refs.focusFootEl, 'hidden', false);
         patchText(
           refs.focusLeftEl,
-          t('cons.focusSpeedMeta', {
-            ttft: formatMetric(avgTtft, 's'),
-            cache: cachePctStr,
-            out: formatTokensPrecise(outTok),
-          })
+          isEst
+            ? safetyAvgDur
+              ? t('cons.safetyModelAvgDur', { dur: safetyAvgDur })
+              : t('cons.safetyModelCacheUnknown')
+            : t('cons.focusSpeedMeta', {
+                ttft: formatMetric(avgTtft, 's'),
+                cache: cachePctStr,
+                out: formatTokensPrecise(outTok),
+              })
         );
         patchText(refs.focusRightEl, t('cons.callsCount', { calls: callsCount }));
         return;
@@ -1371,7 +1414,7 @@ export const ConsumptionView = defineComponent({
         patchAttr(refs.pctBadge, 'hidden', false);
         patchAttr(refs.pctBadge, 'title', null);
         patchText(refs.pctBadge, formatPctNumber(callsShare, { withSymbol: true }));
-        patchText(refs.totalTokEl, formatTokensPrecise(total));
+        patchText(refs.totalTokEl, fmtTok(total));
         patchText(refs.costEl, t('cons.callsCount', { calls: callsCount }));
 
         patchAttr(refs.segBar.el, 'hidden', true);
@@ -1390,11 +1433,18 @@ export const ConsumptionView = defineComponent({
         patchText(
           refs.focusLeftEl,
           t('cons.focusCallsMeta', {
-            avgTok: formatTokensPrecise(avgPerCall),
+            avgTok: fmtTok(avgPerCall),
             cost: costText,
           })
         );
-        patchText(refs.focusRightEl, t('cons.topConvCacheMeta', { pct: cachePctStr }));
+        patchText(
+          refs.focusRightEl,
+          isEst
+            ? safetyAvgDur
+              ? t('cons.safetyModelAvgDur', { dur: safetyAvgDur })
+              : t('cons.safetyModelCacheUnknown')
+            : t('cons.topConvCacheMeta', { pct: cachePctStr })
+        );
         return;
       }
 
@@ -1411,7 +1461,7 @@ export const ConsumptionView = defineComponent({
       patchAttr(refs.pctBadge, 'hidden', false);
       patchAttr(refs.pctBadge, 'title', null);
       patchText(refs.pctBadge, formatPctNumber(share, { withSymbol: true }));
-      patchText(refs.totalTokEl, formatTokensPrecise(total));
+      patchText(refs.totalTokEl, fmtTok(total));
       patchText(refs.costEl, costText);
 
       const responseTok =
@@ -1432,36 +1482,58 @@ export const ConsumptionView = defineComponent({
 
       patchAttr(refs.tokenFootEl, 'hidden', false);
       patchAttr(refs.focusFootEl, 'hidden', true);
-      patchText(refs.inVal, formatTokensPrecise(item.inputTokens || 0));
-      patchText(refs.cacheVal, formatTokensPrecise(item.cacheReadTokens || 0));
-      patchText(refs.outVal, formatTokensPrecise(responseTok));
-      patchText(refs.thinkVal, formatTokensPrecise(thinkingTok));
+      patchText(refs.inVal, fmtTok(item.inputTokens || 0));
+      patchText(refs.cacheVal, isEst ? '—' : formatTokensPrecise(item.cacheReadTokens || 0));
+      patchText(refs.outVal, fmtTok(responseTok));
+      patchText(refs.thinkVal, isEst ? '—' : formatTokensPrecise(thinkingTok));
       patchText(refs.callsVal, String(callsCount));
 
-      const hasPerfMeta = avgTps !== null || avgTtft !== null || effCostPer1M !== null;
-      patchAttr(refs.perfFootEl, 'hidden', !hasPerfMeta);
-      if (hasPerfMeta) {
-        if (avgTps !== null || avgTtft !== null) {
-          patchText(
-            refs.perfMainEl,
-            t('steps.modelPerfFoot', {
-              tps: formatSpeedMetric(avgTps, ' tok/s'),
-              ttft: formatMetric(avgTtft, 's'),
-              cache: cachePctStr,
+      if (isEst) {
+        const estParts = [];
+        if (safetyAvgDur) estParts.push(t('cons.safetyModelAvgDur', { dur: safetyAvgDur }));
+        if (
+          Number(item.estInputTokensLower || 0) > 0 &&
+          Number(item.estInputTokensUpper || 0) > Number(item.estInputTokensLower || 0)
+        ) {
+          estParts.push(
+            t('cons.safetyModelInRange', {
+              low: formatTokensPrecise(item.estInputTokensLower),
+              high: formatTokensPrecise(item.estInputTokensUpper),
             })
           );
-        } else {
-          patchText(refs.perfMainEl, t('cons.topConvCacheMeta', { pct: cachePctStr }));
         }
-        patchAttr(refs.perfUnitCostEl, 'hidden', effCostPer1M === null);
-        patchText(
-          refs.perfUnitCostEl,
-          effCostPer1M !== null
-            ? t('cons.modelUnitCost', {
-                cost: formatUsd(effCostPer1M, { precise: effCostPer1M < 0.1 }),
+        patchAttr(refs.perfFootEl, 'hidden', estParts.length === 0);
+        if (estParts.length > 0) {
+          patchText(refs.perfMainEl, estParts.join(' · '));
+          patchAttr(refs.perfUnitCostEl, 'hidden', true);
+          patchText(refs.perfUnitCostEl, '');
+        }
+      } else {
+        const hasPerfMeta = avgTps !== null || avgTtft !== null || effCostPer1M !== null;
+        patchAttr(refs.perfFootEl, 'hidden', !hasPerfMeta);
+        if (hasPerfMeta) {
+          if (avgTps !== null || avgTtft !== null) {
+            patchText(
+              refs.perfMainEl,
+              t('steps.modelPerfFoot', {
+                tps: formatSpeedMetric(avgTps, ' tok/s'),
+                ttft: formatMetric(avgTtft, 's'),
+                cache: cachePctStr,
               })
-            : ''
-        );
+            );
+          } else {
+            patchText(refs.perfMainEl, t('cons.topConvCacheMeta', { pct: cachePctStr }));
+          }
+          patchAttr(refs.perfUnitCostEl, 'hidden', effCostPer1M === null);
+          patchText(
+            refs.perfUnitCostEl,
+            effCostPer1M !== null
+              ? t('cons.modelUnitCost', {
+                  cost: formatUsd(effCostPer1M, { precise: effCostPer1M < 0.1 }),
+                })
+              : ''
+          );
+        }
       }
     }
 
@@ -2020,6 +2092,13 @@ export const ConsumptionView = defineComponent({
       if (!slice) return;
       const cons = slice.consumption || {};
       const rangeInfo = cons.selectedRange || {};
+      if (slice.isRemote === true) {
+        safetyMonitorCard.refs.update({
+          enabled: false,
+          safetyMonitor: null,
+          safetyRange: null,
+        });
+      }
 
       // 始终在 0ms 同步顶部时间段滑块与自定义日期条显隐，给予即刻交互反馈
       timeFilterSwitch.setValue(slice.range);
@@ -2036,12 +2115,23 @@ export const ConsumptionView = defineComponent({
         return;
       }
 
+      const dateSpan = formatDateSpanBadge(rangeInfo.startMs, rangeInfo.endMs);
+      if (slice.isRemote !== true) {
+        safetyMonitorCard.refs.update({
+          enabled: true,
+          safetyMonitor: slice.safetyMonitor || null,
+          safetyRange: cons.safetyRange || null,
+          rangeKey: rangeInfo.key || slice.range || '',
+          rangeLabel: rangeInfo.label || '',
+          dateSpan,
+        });
+      }
+
       const preset =
         slice.range !== 'custom' && cons.presets?.[slice.range]
           ? cons.presets[slice.range]
           : null;
       const acct = cons.account || preset?.account || {};
-      const dateSpan = formatDateSpanBadge(rangeInfo.startMs, rangeInfo.endMs);
       const now = new Date();
       const currentMonthIdx = now.getMonth();
       const monthlyYear = cons.monthlyYear || now.getFullYear();
@@ -2761,6 +2851,8 @@ export const ConsumptionView = defineComponent({
         orchestratorIdMode: normalizeOrchestratorIdDisplayMode(
           st.telemetry?.settings?.orchestratorIdMode
         ),
+        isRemote: Boolean(st.telemetry?.endpoint?.isRemote),
+        safetyMonitor: st.telemetry?.safetyMonitor || null,
       }),
       (slice) => {
         latestSlice = slice;
@@ -2904,6 +2996,7 @@ export const ConsumptionView = defineComponent({
       for (let i = 0; i < 12; i++) {
         patchText(monthlyCols[i].monthLabel, t('cons.monthLabel', { m: i + 1 }));
       }
+      safetyMonitorCard.refs.refreshLabels();
       renderEfficiencyUi();
     }
 
@@ -2939,6 +3032,7 @@ export const ConsumptionView = defineComponent({
       timeFilterSwitch.destroy();
       startPicker.destroy();
       endPicker.destroy();
+      safetyMonitorCard.destroy();
       viewScrollbar.destroy();
     });
 
@@ -2951,6 +3045,7 @@ export const ConsumptionView = defineComponent({
         viewScrollbar,
         breakdownPopoverEl,
         consExportMenu,
+        safetyMonitorCard,
       },
     };
   },

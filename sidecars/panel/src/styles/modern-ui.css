@@ -256,6 +256,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"] .status-tag.state-running,
 [data-modern-ui="true"] .status-tag.state-synced,
 [data-modern-ui="true"] .status-tag.state-warn,
+[data-modern-ui="true"] .safety-monitor-panel .status-tag.state-danger,
 [data-modern-ui="true"] .endpoint-ssh-badge,
 [data-modern-ui="true"] .update-badge-btn,
 [data-modern-ui="true"] .wm-update-btn,
@@ -417,6 +418,40 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"] .progress-track {
   border-radius: var(--radius-pill);
   background: var(--modern-progress-track);
+}
+
+[data-modern-ui="true"] .progress-pace-marker.is-on-fill,
+:host([data-modern-ui="true"]) .progress-pace-marker.is-on-fill {
+  background: color-mix(in srgb, var(--modern-surface-card, var(--surface-panel)) 88%, transparent);
+}
+
+[data-modern-ui="true"] .progress-pace-marker.is-over-pace.is-on-fill,
+:host([data-modern-ui="true"]) .progress-pace-marker.is-over-pace.is-on-fill {
+  background: color-mix(in srgb, var(--metric-warn) 92%, var(--modern-surface-card, var(--surface-panel)) 8%);
+}
+
+[data-modern-ui="true"] .progress-fill.tone-warn ~ .progress-pace-marker.is-over-pace.is-on-fill,
+[data-modern-ui="true"] .progress-fill.tone-danger ~ .progress-pace-marker.is-over-pace.is-on-fill,
+:host([data-modern-ui="true"]) .progress-fill.tone-warn ~ .progress-pace-marker.is-over-pace.is-on-fill,
+:host([data-modern-ui="true"]) .progress-fill.tone-danger ~ .progress-pace-marker.is-over-pace.is-on-fill {
+  background: color-mix(in srgb, var(--modern-surface-card, var(--surface-panel)) 92%, transparent);
+}
+
+[data-modern-ui="true"] .progress-track:hover .progress-pace-marker.is-on-fill,
+:host([data-modern-ui="true"]) .progress-track:hover .progress-pace-marker.is-on-fill {
+  background: color-mix(in srgb, var(--modern-surface-card, var(--surface-panel)) 96%, transparent);
+}
+
+[data-modern-ui="true"] .progress-track:hover .progress-pace-marker.is-over-pace.is-on-fill,
+:host([data-modern-ui="true"]) .progress-track:hover .progress-pace-marker.is-over-pace.is-on-fill {
+  background: var(--metric-warn);
+}
+
+[data-modern-ui="true"] .progress-track:hover .progress-fill.tone-warn ~ .progress-pace-marker.is-over-pace.is-on-fill,
+[data-modern-ui="true"] .progress-track:hover .progress-fill.tone-danger ~ .progress-pace-marker.is-over-pace.is-on-fill,
+:host([data-modern-ui="true"]) .progress-track:hover .progress-fill.tone-warn ~ .progress-pace-marker.is-over-pace.is-on-fill,
+:host([data-modern-ui="true"]) .progress-track:hover .progress-fill.tone-danger ~ .progress-pace-marker.is-over-pace.is-on-fill {
+  background: var(--modern-surface-card, var(--surface-panel));
 }
 
 [data-modern-ui="true"] .progress-track.ctx-segment-meter {
@@ -815,15 +850,36 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"] .turn-prompt-tip,
 [data-modern-ui="true"] .step-anomaly-tip,
 [data-modern-ui="true"] .quota-rate-popover,
-:host([data-modern-ui="true"]) .quota-rate-popover {
+:host([data-modern-ui="true"]) .quota-rate-popover,
+[data-modern-ui="true"] .safety-help-popover {
   border: none;
   background: var(--modern-surface-card);
   box-shadow: var(--shadow-popover);
   animation: anim-modern-tip-fade 150ms var(--ease-modern);
 }
 
+[data-modern-ui="true"] .ui-hover-popover,
+:host([data-modern-ui="true"]) .ui-hover-popover {
+  border: none;
+  background: var(--modern-surface-card);
+  box-shadow: var(--shadow-popover);
+  transition:
+    opacity 170ms var(--ease-modern),
+    transform 195ms var(--ease-modern);
+}
+
+[data-modern-ui="true"] .ui-hover-popover.is-open.is-tracking,
+:host([data-modern-ui="true"]) .ui-hover-popover.is-open.is-tracking {
+  transition:
+    opacity 170ms var(--ease-modern),
+    transform 195ms var(--ease-modern),
+    left 125ms var(--ease-modern),
+    top 125ms var(--ease-modern);
+}
+
 [data-modern-ui="true"] .step-anomaly-tip-list,
 [data-modern-ui="true"] .step-anomaly-tip-hint,
+[data-modern-ui="true"] .ctx-detail-list,
 [data-modern-ui="true"] .quota-rate-pop-head,
 [data-modern-ui="true"] .quota-rate-pool-group + .quota-rate-pool-group,
 [data-modern-ui="true"] .quota-rate-model-row + .quota-rate-model-row,
@@ -833,6 +889,11 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 :host([data-modern-ui="true"]) .quota-rate-model-row + .quota-rate-model-row,
 :host([data-modern-ui="true"]) .quota-rate-pop-note {
   border-color: var(--modern-surface-hover);
+}
+
+[data-modern-ui="true"] .ctx-tip-count,
+[data-modern-ui="true"] .ctx-detail-tag {
+  background: var(--modern-surface-subtle);
 }
 
 [data-modern-ui="true"] .trend-tooltip:not(.is-hm-top):not(.is-hm-bottom):not(.is-rich-breakdown) {

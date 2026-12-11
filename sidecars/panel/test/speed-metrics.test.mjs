@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {extractContextBreakdown, extractLiveActivity, extractModelSteps, normalizeCachedStep, speedMetric, summarizeSpeed, summarizeTtft} from '../trajectory-metrics.mjs';
+import {extractContextBreakdown, extractLiveActivity, extractModelSteps, normalizeCachedStep, speedMetric, streamSpeedMetric, summarizeSpeed, summarizeTtft} from '../trajectory-metrics.mjs';
 
 function sample({total=12,ttft='2s',stream='10s',output=1100,thinking=100,response=1000,
   thinkingDuration='4s',tools=false,text=true,status='CORTEX_STEP_STATUS_DONE'}={}) {
@@ -405,4 +405,216 @@ test('extractContextBreakdown parses split top-level SKILLS, RULES, SUBAGENTS, a
   assert.equal(breakdown.toolResultsTokens, 105867);
   assert.equal(breakdown.messagesTokens, 126431);
   assert.equal(breakdown.totalTokens, 148852);
+});
+
+test('Issue #98: streamSpeedMetric computes outputTokens / nativeStreamSec while preserving full-request TPS and rejecting <0.5s buffered bursts', () => {
+  const carbon = parse({
+    total: 24.727,
+    ttft: '16.612s',
+    stream: '8.115s',
+    output: 750,
+    thinking: 65,
+    response: 685,
+    thinkingDuration: '1.2s',
+  });
+  assert.ok(Math.abs(speedMetric(carbon).value - 750 / 24.727) < 1e-9);
+  assert.ok(Math.abs(summarizeSpeed([carbon]).avgTokPerSec - 750 / 24.727) < 1e-9);
+
+  const sm = streamSpeedMetric(carbon);
+  assert.ok(Math.abs(sm.value - 750 / 8.115) < 1e-9);
+  assert.equal(sm.tokens, 750);
+  assert.equal(sm.thinkingTokens, 65);
+  assert.equal(sm.seconds, 8.115);
+  assert.equal(sm.bufferedHint, false);
+  assert.equal(sm.reason, null);
+
+  for (const stream of ['0.001s', '0.0045919s', '0.01s', '0.118s', '0.499s']) {
+    const burst = parse({
+      total: 10,
+      ttft: '9.5s',
+      stream,
+      output: 300,
+      thinking: 120,
+      response: 180,
+      tools: true,
+      text: false,
+    });
+    assert.equal(speedMetric(burst).value, 30);
+    const burstSm = streamSpeedMetric(burst);
+    assert.equal(burstSm.value, null, `stream=${stream} must be withheld`);
+    assert.equal(burstSm.reason, 'short_stream_timing');
+  }
+
+  const boundary = parse({ total: 2, ttft: '1.5s', stream: '0.5s', output: 100, thinking: 0, response: 100 });
+  assert.equal(streamSpeedMetric(boundary).value, 200);
+
+  const { s: noStreamStep, gm: noStreamGm } = sample();
+  delete noStreamGm.chatModel.streamingDuration;
+  const parsedNoStream = extractModelSteps([noStreamStep], [noStreamGm])[0];
+  assert.equal(streamSpeedMetric(parsedNoStream).value, null);
+  assert.equal(streamSpeedMetric(parsedNoStream).reason, 'stream_timing_unavailable');
+
+  const badStream = parse({ total: 5, ttft: '1s', stream: '6s', output: 300 });
+  assert.equal(streamSpeedMetric(badStream).value, null);
+  assert.equal(streamSpeedMetric(badStream).reason, 'inconsistent_timing');
+
+  const badTtft = parse({ total: 5, ttft: '9s', stream: '2s', output: 300 });
+  assert.equal(streamSpeedMetric(badTtft).value, null);
+  assert.equal(streamSpeedMetric(badTtft).reason, 'inconsistent_timing');
+
+  assert.equal(streamSpeedMetric(parse({ status: 'CORTEX_STEP_STATUS_CANCELED' })).value, null);
+  assert.equal(streamSpeedMetric(parse({ status: 'CORTEX_STEP_STATUS_GENERATING' })).value, null);
+  assert.equal(
+    streamSpeedMetric(normalizeCachedStep({ measurementVersion: 3, outputTokens: 500, nativeStreamSec: 5 })).value,
+    null
+  );
+
+  const bufferedTool = parse({
+    total: 10,
+    ttft: '8.5s',
+    stream: '1.0s',
+    output: 500,
+    thinking: 400,
+    response: 100,
+    thinkingDuration: '8.0s',
+    tools: true,
+    text: false,
+  });
+  const bufferedSm = streamSpeedMetric(bufferedTool);
+  assert.equal(bufferedSm.value, 500);
+  assert.equal(bufferedSm.bufferedHint, true);
+});
+
+test('Issue #98 & #111: stream_tps stays default-off across all 4 surfaces and stdin multi-bucket quotas merge per pool', async () => {
+  const [
+    normMod,
+    i18nMod,
+    metricRegMod,
+    stepColMod,
+    cliCfgMod,
+    cliMod,
+  ] = await Promise.all([
+    import('../shared/settings-normalization.mjs'),
+    import('../src/i18n/index.js'),
+    import('../src/registries/metricRegistry.js'),
+    import('../src/registries/stepColumnRegistry.js'),
+    import('../backend/cli-statusline-config.mjs'),
+    import('../cli-statusline.mjs'),
+  ]);
+
+  assert.equal(normMod.OVERVIEW_METRIC_KEYS.includes('stream_tps'), true);
+  assert.equal(normMod.TOPBAR_SLOT_KEYS.includes('stream_tps'), true);
+  assert.equal(normMod.STEP_TABLE_COLUMN_KEYS.includes('stream_tps'), true);
+  assert.equal(normMod.DEFAULT_OVERVIEW_METRICS.includes('stream_tps'), false);
+  assert.equal(normMod.DEFAULT_TOPBAR_SLOTS.includes('stream_tps'), false);
+  assert.equal(normMod.DEFAULT_STEP_TABLE_COLUMNS.includes('stream_tps'), false);
+
+  i18nMod.setI18nLanguage('en-US');
+  const cell = metricRegMod.resolveOverviewMetricCell('stream_tps', {
+    active: {
+      stepCount: 3,
+      isRunning: false,
+      latestStreamTokPerSec: 92.4,
+      latestStreamSec: 8.115,
+      latestOutputTokens: 750,
+      latestThinkingTokens: 65,
+      latestStreamBufferedHint: false,
+      activeModelShort: 'carbon-4-medium',
+    },
+  });
+  assert.equal(cell.valueText, '92.4 tok/s');
+  assert.equal(cell.subText, '750 / 8.12s');
+  assert.match(cell.tooltip, /750 tok.*65.*8\.12s/);
+
+  const missingCell = metricRegMod.resolveOverviewMetricCell('stream_tps', {
+    active: {
+      stepCount: 3,
+      latestStreamTokPerSec: null,
+      latestStreamSpeedReason: 'short_stream_timing',
+      activeModelShort: 'carbon-4-medium',
+    },
+  });
+  assert.equal(missingCell.valueText, '—');
+  assert.match(missingCell.tooltip, /<0\.5s/);
+
+  const capPres = metricRegMod.resolveCapsuleMetricPresentation(
+    'stream_tps',
+    { hasTelemetry: true, streamTps: 92.4 },
+    100
+  );
+  assert.equal(capPres.metric, 'stream_tps');
+  assert.equal(capPres.prefix, 'S');
+  assert.equal(capPres.text, '92.4 t/s');
+
+  assert.equal(stepColMod.STEP_COLUMN_REGISTRY.stream_tps.sortValue({ streamTokPerSec: 92.4 }), 92.4);
+  assert.equal(stepColMod.STEP_COLUMN_REGISTRY.stream_tps.sortValue({ streamTokPerSec: null }), null);
+
+  const cliLineEn = cliCfgMod.formatCliStatusLineCapsule(
+    { hasTelemetry: true, tps: 30.3, streamTps: 92.4, ttft: 16.6 },
+    { slots: ['tps', 'stream_tps', 'ttft'], language: 'en-US', color: false }
+  );
+  assert.match(cliLineEn, /30\.3 t\/s/);
+  assert.match(cliLineEn, /S 92\.4 t\/s/);
+
+  const cliLineSolo = cliCfgMod.formatCliStatusLineCapsule(
+    { hasTelemetry: true, streamTps: 92.4, ttft: 16.6 },
+    { slots: ['stream_tps', 'ttft'], language: 'en-US', color: false }
+  );
+  assert.match(cliLineSolo, /92\.4 t\/s/);
+  assert.doesNotMatch(cliLineSolo, /S 92\.4 t\/s/);
+
+  const cliJson = cliCfgMod.buildCliJsonStatusOutput({
+    hasTelemetry: true,
+    tps: 30.3,
+    streamTps: 92.4,
+    avgTps: 45.1,
+    ttft: 16.6,
+  });
+  assert.equal(cliJson.speed.tps, 30.3);
+  assert.equal(cliJson.speed.streamTps, 92.4);
+
+  // Issue #111: multi-bucket stdin.quota splits 5h/weekly per pool & filters epoch-zero placeholders
+  const multiBucketCtx = cliMod.buildMergedCliCapsuleContext({
+    nowMs: Date.parse('2026-12-05T12:00:00Z'),
+    stdinData: {
+      agent_state: 'idle',
+      model: { id: 'Gemini 4 Neon (XHigh)', display_name: 'Gemini 4 Neon (XHigh)' },
+      context_window: { used_percentage: 27 },
+      quota: {
+        '3p-5h': { remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z', reset_in_seconds: 0 },
+        '3p-weekly': { remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z', reset_in_seconds: 0 },
+        'gemini-5h': { remaining_fraction: 0.9878, reset_time: '2026-12-05T15:27:29Z', reset_in_seconds: 12481 },
+        'gemini-weekly': { remaining_fraction: 0.9481, reset_time: '2026-12-11T06:13:15Z', reset_in_seconds: 497627 },
+      },
+    },
+    snapshot: null,
+  });
+  assert.equal(multiBucketCtx.quotas?.pools?.length, 2);
+  assert.equal(multiBucketCtx.quotas?.activePool?.poolKey, 'Gemini');
+  assert.equal(multiBucketCtx.quotas?.activePool?.remainingPct, 99);
+  assert.equal(multiBucketCtx.quotas?.activePool?.weeklyRemainingPct, 95);
+  assert.equal(multiBucketCtx.quotas?.activePool?.resetTime, '2026-12-05T15:27:29Z');
+  assert.equal(multiBucketCtx.quotas?.activePool?.weeklyResetTime, '2026-12-11T06:13:15Z');
+  assert.equal(multiBucketCtx.quotas?.activePool?.windowUnknown, false);
+  const claudePool = multiBucketCtx.quotas.pools.find((p) => p.poolKey === 'Claude & GPT');
+  assert.equal(claudePool?.resetTime, null);
+  assert.equal(claudePool?.weeklyResetTime, null);
+  assert.equal(
+    cliCfgMod.formatCliStatusLineCapsule(multiBucketCtx, {
+      slots: ['gemini_5h', 'gemini_weekly', 'claude_5h', 'claude_weekly', 'context'],
+      showMultiSession: false,
+      language: 'en-US',
+      color: false,
+    }),
+    'G5h 99% | Gw 95% | C5h 100% | Cw 100% | Ctx 27%'
+  );
+  assert.equal(
+    cliCfgMod.formatCliStatusLineCapsule(multiBucketCtx, {
+      slots: ['quota_auto'],
+      showMultiSession: false,
+      language: 'en-US',
+      color: false,
+    }),
+    'Wk 95%'
+  );
 });
