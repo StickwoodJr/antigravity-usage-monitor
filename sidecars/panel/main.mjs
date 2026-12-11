@@ -17,6 +17,7 @@ import { isLocalHostRequest, readLocalAsync } from './backend/http-helpers.mjs';
 const app = new SidecarApp();
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
+const VERSIONED_ASSET_HEADERS = { 'Cache-Control': 'private, max-age=86400' };
 
 const isTestHarnessEnv =
   String(process?.env?.ANTIGRAVITY_LS_ADDRESS || '').trim() === 'test.invalid' ||
@@ -210,7 +211,7 @@ app.page(
   async () =>
     new Response(await readLocalAsync('app.js'), {
       contentType: 'application/javascript; charset=utf-8',
-      headers: NO_STORE_HEADERS,
+      headers: VERSIONED_ASSET_HEADERS,
     })
 );
 
@@ -219,7 +220,7 @@ app.page(
   async () =>
     new Response(await readLocalAsync('styles.css'), {
       contentType: 'text/css; charset=utf-8',
-      headers: NO_STORE_HEADERS,
+      headers: VERSIONED_ASSET_HEADERS,
     })
 );
 

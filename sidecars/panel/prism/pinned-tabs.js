@@ -757,15 +757,28 @@
     }
   };
 
+  const emitHostCustomEvent = (name, detail) => {
+    try {
+      const W = winOf();
+      if (!W || typeof W.dispatchEvent !== 'function') return;
+      if (typeof W.CustomEvent === 'function') {
+        W.dispatchEvent(new W.CustomEvent(name, { detail }));
+      } else if (typeof CustomEvent === 'function') {
+        W.dispatchEvent(new CustomEvent(name, { detail }));
+      }
+    } catch {}
+  };
+
   const preloadConversationRoute = (id) => {
     const cid = String(id || '').trim();
     if (!cid || cid === DRAFT_TAB_ID || cid === lastActiveId || cid === pendingTargetId) return;
     const now = Date.now();
     if (cid === lastPreloadedId && now - lastPreloadedAt < 2000) return;
-    const router = getHostRouter();
-    if (!router || typeof router.preloadRoute !== 'function') return;
     lastPreloadedId = cid;
     lastPreloadedAt = now;
+    emitHostCustomEvent('ag-usage:preload-conversation', { cascadeId: cid });
+    const router = getHostRouter();
+    if (!router || typeof router.preloadRoute !== 'function') return;
     try {
       const nextSearch = buildRouterSearchObj();
       const target = nextSearch ? { to: `/c/${cid}`, search: nextSearch } : { to: `/c/${cid}` };
@@ -1032,6 +1045,7 @@
     }
 
     if (navigated) {
+      emitHostCustomEvent('ag-usage:route-change', { cascadeId: cid });
       // If navigation already updated activeId synchronously (e.g. row.click / pushState), clear pending guard
       if (getActiveConversationId() === cid) {
         pendingTargetId = '';

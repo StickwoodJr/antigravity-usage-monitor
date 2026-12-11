@@ -60,6 +60,7 @@ import {
   normalizeClientTopbarSlots,
   normalizeClientUpdateMode,
   normalizeClientWindowMountMode,
+  prefetchConversationView,
   resetTelemetryForEndpointSwitch,
   resolveHostRouteMatch,
   resolveOverlayCtxInspectorAgentId,
@@ -4242,9 +4243,13 @@ export function mountWindowOverlay() {
   );
 
   // --- 5. 宿主会话路由跟随与全局交互监听 ---
-  function syncHostRouteIfChanged() {
+  function syncHostRouteIfChanged(overrideRouteId = undefined) {
     if (disposed) return;
-    const currentRouteId = extractHostRouteCascadeId();
+    const explicitId =
+      typeof overrideRouteId === 'string' && overrideRouteId.trim()
+        ? overrideRouteId.trim()
+        : '';
+    const currentRouteId = explicitId || extractHostRouteCascadeId();
     if (currentRouteId === lastObservedRouteId) return;
     lastObservedRouteId = currentRouteId;
     const st = telemetryStore.getState();
@@ -4306,6 +4311,18 @@ export function mountWindowOverlay() {
     updateResponsiveLayout();
   };
   const onPopState = () => syncHostRouteIfChanged();
+  const onHostRouteChangeEvent = (e) => {
+    if (disposed) return;
+    const cid = String(e?.detail?.cascadeId || '').trim();
+    syncHostRouteIfChanged(cid || undefined);
+  };
+  const onPreloadConversationEvent = (e) => {
+    if (disposed) return;
+    const cid = String(e?.detail?.cascadeId || '').trim();
+    if (cid) {
+      void prefetchConversationView(cid);
+    }
+  };
   const onOpenMonitorRequest = () => {
     if (disposed) return;
     if (!openSidebarExtension(capsuleHost)) {
@@ -4430,7 +4447,10 @@ export function mountWindowOverlay() {
   function flushHostDomMutationCheck() {
     if (disposed) return;
     const nowMs = Date.now();
-    const shouldCheckRouteAndTurns = hostRouteDirty || nowMs - lastHostRouteCheckAt >= 250;
+    const pathnameMatch = String(window?.location?.pathname || '').match(/^\/c\/([a-f0-9-]{36})(?:\/|$)/i);
+    const routeChangedSinceLast = Boolean(pathnameMatch && pathnameMatch[1] !== lastObservedRouteId);
+    const shouldCheckRouteAndTurns =
+      hostRouteDirty || routeChangedSinceLast || nowMs - lastHostRouteCheckAt >= 250;
     if (shouldCheckRouteAndTurns) {
       lastHostRouteCheckAt = nowMs;
       hostRouteDirty = false;
@@ -4565,6 +4585,8 @@ export function mountWindowOverlay() {
   window.addEventListener?.('blur', onWindowBlur);
   window.addEventListener?.('resize', onWindowResize);
   window.addEventListener?.('popstate', onPopState);
+  window.addEventListener?.('ag-usage:route-change', onHostRouteChangeEvent);
+  window.addEventListener?.('ag-usage:preload-conversation', onPreloadConversationEvent);
   window.addEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
   if (typeof navigator !== 'undefined') {
     navigator.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
@@ -4821,6 +4843,8 @@ export function mountWindowOverlay() {
       window.removeEventListener?.('blur', onWindowBlur);
       window.removeEventListener?.('resize', onWindowResize);
       window.removeEventListener?.('popstate', onPopState);
+      window.removeEventListener?.('ag-usage:route-change', onHostRouteChangeEvent);
+      window.removeEventListener?.('ag-usage:preload-conversation', onPreloadConversationEvent);
       window.removeEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
       if (typeof navigator !== 'undefined') {
         navigator.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);

@@ -9100,7 +9100,7 @@ return ok;
 }
 return { revealExportedFile, exportTextFileWithFeedback, exportBinaryFileWithFeedback, copyTextWithFeedback };
 })();
-const { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, fetchConversationEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform } = (() => {
+const { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, prefetchConversationView, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, fetchConversationEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform } = (() => {
 const CASCADE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function extractHostRouteCascadeId() {
 if (typeof window === 'undefined' || !isWindowOverlayMode()) return '';
@@ -9196,10 +9196,12 @@ let inFlightPresetsPrefetch = null;
 let lastPrefetchedUsageRevision = 0;
 let consumptionCacheScopeSig = '';
 const MAX_CONSUMPTION_RANGE_CACHE = 12;
-const MAX_CONVERSATION_VIEW_CACHE = 12;
+const MAX_CONVERSATION_VIEW_CACHE = 32;
+const CONVERSATION_PREFETCH_TTL_MS = 10_000;
 const CONSUMPTION_PRESET_KEYS = ['cycle', 'today', '24h', '7d', '14d', '30d', 'all'];
 const consumptionRangeCache = new Map();
 const conversationViewCache = new Map();
+let inFlightConversationPrefetchId = '';
 let lastReceivedSteps = null;
 let loopActive = false;
 let loopIntervalMs = 2000;
@@ -10154,6 +10156,8 @@ abortSidecarApiKey('telemetry-force');
 abortSidecarApiKey('consumption-range');
 abortSidecarApiKey('consumption-presets');
 abortSidecarApiKey('conversation-switch');
+abortSidecarApiKey('conversation-prefetch');
+inFlightConversationPrefetchId = '';
 clearConsumptionRangeCache();
 clearConversationViewCache();
 if (feedbackTimer) {
@@ -10596,6 +10600,55 @@ return resolvedPayload;
 } catch (err) {
 if (err?.name === 'AbortError' || switchSeq !== latestConversationSwitchSeq) return null;
 return null;
+}
+}
+async function prefetchConversationView(convId) {
+const targetId = String(convId || '').trim();
+if (!targetId) return false;
+const st = telemetryStore.getState();
+const prevTelemetry = st.telemetry;
+if (!prevTelemetry) return false;
+const lower = targetId.toLowerCase();
+const activeLower = String(prevTelemetry.activeConversation?.cascadeId || '').trim().toLowerCase();
+if (lower === activeLower) return false;
+const lookupRootId = resolveCachedConversationRootId(prevTelemetry, targetId);
+const existing = lookupRootId ? conversationViewCache.get(lookupRootId) : null;
+if (existing && Date.now() - Number(existing.cachedAtMs || 0) < CONVERSATION_PREFETCH_TTL_MS) {
+return true;
+}
+if (inFlightConversationPrefetchId === lower) return false;
+const params = new URLSearchParams();
+params.set('conversationId', targetId);
+if (st.selectedTimeRange) params.set('range', st.selectedTimeRange);
+if (st.selectedTimeRange === 'custom') {
+if (st.customStartMs > 0) params.set('startMs', String(st.customStartMs));
+if (st.customEndMs > 0) params.set('endMs', String(st.customEndMs));
+}
+params.set('stepDetails', 'display');
+params.set('scope', 'conversation');
+const reqEpoch = endpointSwitchEpoch;
+inFlightConversationPrefetchId = lower;
+try {
+const payload = await callSidecarApi(`/api/telemetry?${params}`, {
+method: 'GET',
+abortKey: 'conversation-prefetch',
+});
+if (
+!payload ||
+typeof payload !== 'object' ||
+reqEpoch !== endpointSwitchEpoch ||
+!payload.activeConversation
+) {
+return false;
+}
+recordConversationViewToCache(payload);
+return true;
+} catch {
+return false;
+} finally {
+if (inFlightConversationPrefetchId === lower) {
+inFlightConversationPrefetchId = '';
+}
 }
 }
 function selectConsumptionTimeRange(
@@ -11546,7 +11599,7 @@ return /\b(?:mac|darwin)\b|macintosh|mac\s*os/i.test(ua);
 }
 return false;
 }
-return { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, fetchConversationEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform };
+return { extractHostRouteCascadeId, telemetryStore, clearEfficiencyCache, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientExperimentalQuotaReservation, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, prefetchConversationView, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, saveModelContextWindow, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, fetchSessionMigrationCatalog, fetchQuotaReservationLog, fetchEfficiency, fetchConversationEfficiency, executeSessionMigration, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform };
 })();
 const { TopLongPillNav } = (() => {
 const TopLongPillNav = defineComponent({
@@ -39560,9 +39613,13 @@ patchText(multiTitleTextEl, t('multi.title'));
 renderCapsuleTelemetry();
 }
 );
-function syncHostRouteIfChanged() {
+function syncHostRouteIfChanged(overrideRouteId = undefined) {
 if (disposed) return;
-const currentRouteId = extractHostRouteCascadeId();
+const explicitId =
+typeof overrideRouteId === 'string' && overrideRouteId.trim()
+? overrideRouteId.trim()
+: '';
+const currentRouteId = explicitId || extractHostRouteCascadeId();
 if (currentRouteId === lastObservedRouteId) return;
 lastObservedRouteId = currentRouteId;
 const st = telemetryStore.getState();
@@ -39621,6 +39678,18 @@ const onWindowResize = () => {
 updateResponsiveLayout();
 };
 const onPopState = () => syncHostRouteIfChanged();
+const onHostRouteChangeEvent = (e) => {
+if (disposed) return;
+const cid = String(e?.detail?.cascadeId || '').trim();
+syncHostRouteIfChanged(cid || undefined);
+};
+const onPreloadConversationEvent = (e) => {
+if (disposed) return;
+const cid = String(e?.detail?.cascadeId || '').trim();
+if (cid) {
+void prefetchConversationView(cid);
+}
+};
 const onOpenMonitorRequest = () => {
 if (disposed) return;
 if (!openSidebarExtension(capsuleHost)) {
@@ -39740,7 +39809,10 @@ syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
 function flushHostDomMutationCheck() {
 if (disposed) return;
 const nowMs = Date.now();
-const shouldCheckRouteAndTurns = hostRouteDirty || nowMs - lastHostRouteCheckAt >= 250;
+const pathnameMatch = String(window?.location?.pathname || '').match(/^\/c\/([a-f0-9-]{36})(?:\/|$)/i);
+const routeChangedSinceLast = Boolean(pathnameMatch && pathnameMatch[1] !== lastObservedRouteId);
+const shouldCheckRouteAndTurns =
+hostRouteDirty || routeChangedSinceLast || nowMs - lastHostRouteCheckAt >= 250;
 if (shouldCheckRouteAndTurns) {
 lastHostRouteCheckAt = nowMs;
 hostRouteDirty = false;
@@ -39873,6 +39945,8 @@ window.addEventListener?.('pointermove', onWindowPointerMove, { passive: true })
 window.addEventListener?.('blur', onWindowBlur);
 window.addEventListener?.('resize', onWindowResize);
 window.addEventListener?.('popstate', onPopState);
+window.addEventListener?.('ag-usage:route-change', onHostRouteChangeEvent);
+window.addEventListener?.('ag-usage:preload-conversation', onPreloadConversationEvent);
 window.addEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
 if (typeof navigator !== 'undefined') {
 navigator.windowControlsOverlay?.addEventListener?.('geometrychange', onWindowResize);
@@ -40125,6 +40199,8 @@ window.removeEventListener?.('pointermove', onWindowPointerMove);
 window.removeEventListener?.('blur', onWindowBlur);
 window.removeEventListener?.('resize', onWindowResize);
 window.removeEventListener?.('popstate', onPopState);
+window.removeEventListener?.('ag-usage:route-change', onHostRouteChangeEvent);
+window.removeEventListener?.('ag-usage:preload-conversation', onPreloadConversationEvent);
 window.removeEventListener?.('ag-usage:open-monitor', onOpenMonitorRequest);
 if (typeof navigator !== 'undefined') {
 navigator.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);

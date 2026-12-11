@@ -13,6 +13,7 @@ import {
   loadJson,
   lsRuntimeEndpoint,
   saveJson,
+  saveJsonAsync,
 } from './config.mjs';
 
 export const QUOTA_LEDGER_SCHEMA_VERSION = 1;
@@ -292,10 +293,34 @@ export function reconcileStepsWithLedger(steps, ledgerEntries, fallbackRateLooku
     arr.push(e);
   }
 
+  // 2.5 预先按 poolKey 分组并按 createdAtMs 升序排列，将区间匹配从 O(L×N) 降至 O((N+L)logN)
+  const stepsByPool = new Map();
+  for (let i = 0; i < n; i += 1) {
+    const st = steps[i];
+    if (!st || !st.poolKey) continue;
+    const tMs = Number(st.createdAtMs) || 0;
+    if (!(tMs > 0)) continue;
+    let bucket = stepsByPool.get(st.poolKey);
+    if (!bucket) {
+      bucket = [];
+      stepsByPool.set(st.poolKey, bucket);
+    }
+    bucket.push({
+      idx: i,
+      tMs,
+      cidLower: st.cascadeId ? String(st.cascadeId).toLowerCase() : '',
+    });
+  }
+  for (const bucket of stepsByPool.values()) {
+    bucket.sort((a, b) => a.tMs - b.tMs || a.idx - b.idx);
+  }
+
   // 3. 为每个 (pool, win) 的每个已结算区间将步骤缩放对账到实测 netDeltaPct
   for (const [key, list] of byPoolWin.entries()) {
     list.sort((a, b) => a.ts - b.ts);
     const [pool, win] = key.split('::');
+    const poolSteps = stepsByPool.get(pool);
+    if (!poolSteps || poolSteps.length === 0) continue;
     const observedBasis = win === 'weekly' ? 'weekly_observed' : '5h_observed';
 
     for (let j = 0; j < list.length; j += 1) {
@@ -317,17 +342,24 @@ export function reconcileStepsWithLedger(steps, ledgerEntries, fallbackRateLooku
           ? new Set(entry.cascadeIds.map((id) => String(id).toLowerCase()))
           : null;
 
+      // 二分定位首个 tMs > startTs 的步骤，再线性扫描至 tMs <= endTs
+      let lo = 0;
+      let hi = poolSteps.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (poolSteps[mid].tMs <= startTs) lo = mid + 1;
+        else hi = mid;
+      }
+
       // 优先匹配时间戳在 (startTs, endTs] 且命中 cascadeIds 的步骤；若无 cascadeIds 或未命中则按同池时间窗匹配
       const matchedIndices = [];
       const fallbackPoolIndices = [];
-      for (let i = 0; i < n; i += 1) {
-        const st = steps[i];
-        if (!st || st.poolKey !== pool) continue;
-        const tMs = Number(st.createdAtMs) || 0;
-        if (tMs <= startTs || tMs > endTs) continue;
-        fallbackPoolIndices.push(i);
-        if (cascadeSet && st.cascadeId && cascadeSet.has(String(st.cascadeId).toLowerCase())) {
-          matchedIndices.push(i);
+      for (let p = lo; p < poolSteps.length; p += 1) {
+        const rec = poolSteps[p];
+        if (rec.tMs > endTs) break;
+        fallbackPoolIndices.push(rec.idx);
+        if (cascadeSet && rec.cidLower && cascadeSet.has(rec.cidLower)) {
+          matchedIndices.push(rec.idx);
         }
       }
 
@@ -370,7 +402,11 @@ const defaultQuotaLedger = createQuotaLedger({
   },
   saveState: (payload) => {
     if (isLedgerTestRuntime()) return;
-    saveJson(QUOTA_EFFICIENCY_LEDGER_FILE, payload);
+    if (typeof saveJsonAsync === 'function') {
+      saveJsonAsync(QUOTA_EFFICIENCY_LEDGER_FILE, payload);
+    } else {
+      saveJson(QUOTA_EFFICIENCY_LEDGER_FILE, payload);
+    }
   },
 });
 

@@ -25,12 +25,16 @@ const PERF_RING_MAX = 100;
 const PERF_JSONL_MAX_LINES = 500;
 const PERF_JSONL_KEEP_LINES = 300;
 const PERF_JSONL_MAX_BYTES = 1.5 * 1024 * 1024;
+const PERF_JSONL_COMPACT_TARGET_BYTES = Math.floor(PERF_JSONL_MAX_BYTES * 0.75);
+const PERF_COMPACT_CHECK_INTERVAL = 25;
 const PERF_JSONL_FILENAME = 'perf-telemetry.jsonl';
 const PERF_LATEST_FILENAME = 'perf-telemetry-latest.json';
 
 const perfTelemetryRing = [];
 const perfLatestByHost = new Map();
 const backendPerfSpans = new Map();
+const perfJsonlWriteCountByPath = new Map();
+const perfJsonlCreatedDirs = new Set();
 
 function perfStoreNowMs() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -113,25 +117,29 @@ function appendPerfSnapshotToDisk(entry, baseDir = DATA_DIR) {
     return;
   }
   try {
-    mkdirSync(baseDir, { recursive: true });
+    if (!perfJsonlCreatedDirs.has(baseDir)) {
+      mkdirSync(baseDir, { recursive: true });
+      perfJsonlCreatedDirs.add(baseDir);
+    }
     const { jsonlPath, latestPath } = getPerfStorePaths(baseDir);
     const line = `${JSON.stringify(entry)}\n`;
     appendFileSync(jsonlPath, line, { encoding: 'utf8', mode: 0o600 });
 
-    try {
-      const st = statSync(jsonlPath);
-      if (st.size > PERF_JSONL_MAX_BYTES) {
-        compactPerfJsonlFile(jsonlPath);
-      } else {
-        const raw = readFileSync(jsonlPath, 'utf8');
-        const lines = raw.split('\n').filter(Boolean);
-        if (lines.length > PERF_JSONL_MAX_LINES) {
-          const kept = `${lines.slice(-PERF_JSONL_KEEP_LINES).join('\n')}\n`;
-          writeTextFileAtomicSync(jsonlPath, kept);
+    const nextCount = (perfJsonlWriteCountByPath.get(jsonlPath) || 0) + 1;
+    perfJsonlWriteCountByPath.set(jsonlPath, nextCount);
+
+    if (nextCount > PERF_JSONL_MAX_LINES || nextCount % PERF_COMPACT_CHECK_INTERVAL === 0) {
+      try {
+        const st = statSync(jsonlPath);
+        if (st.size > PERF_JSONL_MAX_BYTES || nextCount > PERF_JSONL_MAX_LINES) {
+          const keptCount = compactPerfJsonlFile(jsonlPath);
+          if (keptCount >= 0) {
+            perfJsonlWriteCountByPath.set(jsonlPath, keptCount);
+          }
         }
+      } catch {
+        // Compaction is best-effort
       }
-    } catch {
-      // Compaction is best-effort
     }
 
     const latestObj = {
@@ -147,6 +155,7 @@ function appendPerfSnapshotToDisk(entry, baseDir = DATA_DIR) {
     };
     writeJsonAtomicSync(latestPath, latestObj);
   } catch {
+    perfJsonlCreatedDirs.delete(baseDir);
     // Never fail runtime requests due to telemetry disk write errors
   }
 }
@@ -155,10 +164,29 @@ function compactPerfJsonlFile(jsonlPath) {
   try {
     const raw = readFileSync(jsonlPath, 'utf8');
     const lines = raw.split('\n').filter(Boolean);
-    const kept = `${lines.slice(-PERF_JSONL_KEEP_LINES).join('\n')}\n`;
-    writeTextFileAtomicSync(jsonlPath, kept);
+    if (
+      lines.length <= PERF_JSONL_MAX_LINES &&
+      Buffer.byteLength(raw, 'utf8') <= PERF_JSONL_MAX_BYTES
+    ) {
+      return lines.length;
+    }
+    const tail = lines.slice(-PERF_JSONL_KEEP_LINES);
+    const kept = [];
+    let totalBytes = 0;
+    for (let i = tail.length - 1; i >= 0; i -= 1) {
+      const lineBytes = Buffer.byteLength(tail[i], 'utf8') + 1;
+      if (kept.length > 0 && totalBytes + lineBytes > PERF_JSONL_COMPACT_TARGET_BYTES) {
+        break;
+      }
+      kept.push(tail[i]);
+      totalBytes += lineBytes;
+    }
+    kept.reverse();
+    writeTextFileAtomicSync(jsonlPath, kept.length > 0 ? `${kept.join('\n')}\n` : '');
+    return kept.length;
   } catch {
     // Non-fatal
+    return -1;
   }
 }
 
@@ -209,6 +237,7 @@ export function readPerfTelemetryStore(opts = {}) {
     perfTelemetryRing.length = 0;
     perfLatestByHost.clear();
     backendPerfSpans.clear();
+    perfJsonlWriteCountByPath.clear();
     if (targetDir && !(targetDir === DATA_DIR && isPerfStoreDiskDisabled())) {
       try {
         const { jsonlPath, latestPath } = getPerfStorePaths(targetDir);
@@ -286,4 +315,6 @@ export function resetPerfTelemetryStoreForTest() {
   perfTelemetryRing.length = 0;
   perfLatestByHost.clear();
   backendPerfSpans.clear();
+  perfJsonlWriteCountByPath.clear();
+  perfJsonlCreatedDirs.clear();
 }

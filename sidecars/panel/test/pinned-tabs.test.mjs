@@ -1882,3 +1882,99 @@ test('pinned-tabs + new-tab button opens draft New Conversation tab on /, preven
     api.destroy();
   }
 });
+
+test('pinned-tabs dispatches instant ag-usage:route-change on switch and ag-usage:preload-conversation on hover', () => {
+  const host = 'events-test:1234';
+  const idA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const idB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const locationObj = { host, pathname: `/c/${idA}`, search: '', href: `https://${host}/c/${idA}` };
+  const store = new Map();
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const { body, document } = createMockDom({
+    onCreateElement(node) {
+      node.dataset = {};
+    },
+  });
+  const hostCol = document.createElement('div');
+  const tbWrapper = document.createElement('div');
+  const titlebar = document.createElement('div');
+  titlebar.className = '@container/titlebar';
+  tbWrapper.appendChild(titlebar);
+  hostCol.appendChild(tbWrapper);
+  const convView = document.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', idA);
+  hostCol.appendChild(convView);
+  body.appendChild(hostCol);
+
+  const emitted = [];
+  const windowObj = {
+    document,
+    location: locationObj,
+    localStorage,
+    history: {
+      pushState(_s, _t, url) {
+        locationObj.pathname = String(url);
+        locationObj.href = `https://${host}${url}`;
+      },
+    },
+    CustomEvent: class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent(ev) {
+      emitted.push(ev);
+    },
+  };
+  const sandbox = {
+    globalThis: null,
+    window: windowObj,
+    document,
+    location: locationObj,
+    localStorage,
+    URLSearchParams,
+    CustomEvent: windowObj.CustomEvent,
+    PopStateEvent: class PopStateEvent { constructor(type) { this.type = type; } },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  sandbox.globalThis = sandbox;
+  windowObj.globalThis = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(PINNED_TABS_PATH, 'utf8'), sandbox, { filename: 'pinned-tabs.js' });
+  const api = sandbox.__agPrismPinnedTabs;
+  try {
+    api.sync({ pinnedTabs: 'on' });
+    api.pinTab({ id: idA, title: 'Tab A', project: 'Demo' });
+    api.pinTab({ id: idB, title: 'Tab B', project: 'Demo' });
+    api.refresh();
+
+    const bar = document.getElementById('ag-prism-pinned-tabs');
+    const tabB = bar.querySelector(`.ag-pt-tab[data-tab-id="${idB}"]`);
+    assert.ok(tabB);
+
+    tabB.dispatchEvent({ type: 'pointerenter' });
+    assert.ok(
+      emitted.some((e) => e.type === 'ag-usage:preload-conversation' && e.detail?.cascadeId === idB),
+      'Hovering a pinned tab must emit ag-usage:preload-conversation'
+    );
+
+    tabB.dispatchEvent({ type: 'mousedown', button: 0, target: tabB });
+    assert.ok(
+      emitted.some((e) => e.type === 'ag-usage:route-change' && e.detail?.cascadeId === idB),
+      'Switching to a pinned tab must immediately emit ag-usage:route-change'
+    );
+  } finally {
+    api.destroy();
+  }
+});

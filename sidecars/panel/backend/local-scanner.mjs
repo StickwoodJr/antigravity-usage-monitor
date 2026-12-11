@@ -32,6 +32,7 @@ import {
   DEEP_STATS_CACHE_CANDIDATES,
   externalDeepStatsMemo,
   loadJson,
+  lsRuntimeEndpoint,
 } from './config.mjs';
 import { getEndpointCacheStore, getRegisteredRemoteEndpoint } from './endpoint-registry.mjs';
 import {
@@ -48,6 +49,8 @@ import { PLACEHOLDER_MAP } from './pricing-catalog.mjs';
 const CONV_FILE_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(db|pb|db-wal)$/i;
 const TRANSCRIPT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const convDirListingMemo = new Map();
+const annotationDirListingMemo = new Map();
 const brainDirListingMemo = new Map();
 const knownExistingTranscriptPaths = new Set();
 let knownBrainCascadeSet = null;
@@ -68,13 +71,29 @@ function discoverLocalConversationFiles() {
   for (const dir of convDirs) {
     if (!dir || !existsSync(dir)) continue;
     try {
-      for (const rawName of readdirSync(dir)) {
-        const name = String(rawName || '');
-        const m = name.match(CONV_FILE_RE);
-        if (!m) continue;
-        const cascadeId = m[1].toLowerCase();
+      let dirMtimeMs = 0;
+      try {
+        dirMtimeMs = Math.floor(statSync(dir)?.mtimeMs || 0);
+      } catch {
+        dirMtimeMs = 0;
+      }
+      let cachedConvListing = dirMtimeMs > 0 ? convDirListingMemo.get(dir) : null;
+      if (!cachedConvListing || cachedConvListing.mtimeMs !== dirMtimeMs) {
+        const items = [];
+        for (const rawName of readdirSync(dir)) {
+          const name = String(rawName || '');
+          const m = name.match(CONV_FILE_RE);
+          if (!m) continue;
+          items.push({ cascadeId: m[1].toLowerCase(), fullPath: join(dir, name) });
+        }
+        cachedConvListing = { mtimeMs: dirMtimeMs, items };
+        if (dirMtimeMs > 0) {
+          convDirListingMemo.set(dir, cachedConvListing);
+        }
+      }
+      for (const { cascadeId, fullPath } of cachedConvListing.items) {
         if (!map.has(cascadeId)) map.set(cascadeId, []);
-        map.get(cascadeId).push(join(dir, name));
+        map.get(cascadeId).push(fullPath);
       }
     } catch {
       // 忽略目录读取异常
@@ -127,13 +146,29 @@ function discoverLocalConversationFiles() {
     for (const annDir of annotationDirs) {
       if (!annDir || !existsSync(annDir)) continue;
       try {
-        for (const rawName of readdirSync(annDir)) {
-          const name = String(rawName || '');
-          if (!name.toLowerCase().endsWith('.pbtxt')) continue;
-          const cascadeId = name.slice(0, -6).toLowerCase();
+        let annMtimeMs = 0;
+        try {
+          annMtimeMs = Math.floor(statSync(annDir)?.mtimeMs || 0);
+        } catch {
+          annMtimeMs = 0;
+        }
+        let cachedAnnListing = annMtimeMs > 0 ? annotationDirListingMemo.get(annDir) : null;
+        if (!cachedAnnListing || cachedAnnListing.mtimeMs !== annMtimeMs) {
+          const items = [];
+          for (const rawName of readdirSync(annDir)) {
+            const name = String(rawName || '');
+            if (!name.toLowerCase().endsWith('.pbtxt')) continue;
+            items.push({ cascadeId: name.slice(0, -6).toLowerCase(), fullPath: join(annDir, name) });
+          }
+          cachedAnnListing = { mtimeMs: annMtimeMs, items };
+          if (annMtimeMs > 0) {
+            annotationDirListingMemo.set(annDir, cachedAnnListing);
+          }
+        }
+        for (const { cascadeId, fullPath } of cachedAnnListing.items) {
           const fileList = map.get(cascadeId);
           if (fileList) {
-            fileList.push(join(annDir, name));
+            fileList.push(fullPath);
           }
         }
       } catch {
@@ -396,9 +431,12 @@ export function normalizeEmptyWalSqliteSig(sigStr) {
 const MAX_SUBAGENT_RECONCILE_DEPTH = 4;
 const FAILED_RPC_COOLDOWN_MS = 60_000;
 const ACTIVE_FAILED_RPC_COOLDOWN_MS = 15_000;
+const UNAVAILABLE_RPC_COOLDOWN_MS = 15 * 60_000;
 const REMOTE_FAILED_RPC_COOLDOWN_MS = 15 * 60_000;
 const REMOTE_ACTIVE_FAILED_RPC_COOLDOWN_MS = 30_000;
 const NOT_FOUND_RPC_COOLDOWN_MS = 30 * 60_000;
+const RUNNING_UNCHANGED_SELECTED_MIN_INTERVAL_MS = 1_800;
+const RUNNING_UNCHANGED_BG_MIN_INTERVAL_MS = 8_000;
 const REMOTE_TRAJECTORY_RPC_TIMEOUT_MS = 12_000;
 const REMOTE_POLL_TRAJECTORY_BUDGET_MS = 18_000;
 const REMOTE_MIN_REMAINING_BUDGET_MS = 2_500;
@@ -411,6 +449,8 @@ const failedFetchCooldownMap = new Map();
 const liveActivityMemo = new Map();
 const transcriptTailMemo = new Map();
 const swarmManifestMemo = new Map();
+const inFlightTrajectoryRpcByKey = new Map();
+const lastRunningFetchAtByKey = new Map();
 
 export function clearScannerRuntimeMemos(endpointId = null) {
   if (endpointId && endpointId !== 'local') {
@@ -419,15 +459,26 @@ export function clearScannerRuntimeMemos(endpointId = null) {
       ep.failedFetchCooldownMap.clear();
       ep.liveActivityMemo.clear();
     }
+    const prefix = `${String(endpointId)}::`;
+    for (const k of Array.from(inFlightTrajectoryRpcByKey.keys())) {
+      if (k.startsWith(prefix)) inFlightTrajectoryRpcByKey.delete(k);
+    }
+    for (const k of Array.from(lastRunningFetchAtByKey.keys())) {
+      if (k.startsWith(prefix)) lastRunningFetchAtByKey.delete(k);
+    }
     return;
   }
   failedFetchCooldownMap.clear();
   liveActivityMemo.clear();
   transcriptTailMemo.clear();
   swarmManifestMemo.clear();
+  convDirListingMemo.clear();
+  annotationDirListingMemo.clear();
   brainDirListingMemo.clear();
   knownExistingTranscriptPaths.clear();
   knownBrainCascadeSet = null;
+  inFlightTrajectoryRpcByKey.clear();
+  lastRunningFetchAtByKey.clear();
 }
 
 function findSwarmMembersPath(cascadeId) {
@@ -2042,12 +2093,26 @@ export async function enumerateAndSyncConversations({
                     Math.max(REMOTE_MIN_REMAINING_BUDGET_MS, getRemoteRemainingBudgetMs())
                   )
                 : 5000;
-              trajRes = await callLsRpc(
-                'GetCascadeTrajectory',
-                { cascadeId: conv.cascadeId },
-                rpcTimeoutMs,
-                endpoint
-              );
+              const rpcDedupKey = `${isRemote ? String(endpoint?.id || 'remote') : 'local'}::${cidLower}`;
+              let rpcPromise = inFlightTrajectoryRpcByKey.get(rpcDedupKey);
+              if (!rpcPromise) {
+                rpcPromise = callLsRpc(
+                  'GetCascadeTrajectory',
+                  { cascadeId: conv.cascadeId },
+                  rpcTimeoutMs,
+                  endpoint
+                ).finally(() => {
+                  if (inFlightTrajectoryRpcByKey.get(rpcDedupKey) === rpcPromise) {
+                    inFlightTrajectoryRpcByKey.delete(rpcDedupKey);
+                  }
+                });
+                inFlightTrajectoryRpcByKey.set(rpcDedupKey, rpcPromise);
+              }
+              trajRes = await rpcPromise;
+            }
+            if (isRunning) {
+              const runKey = `${isRemote ? String(endpoint?.id || 'remote') : 'local'}::${cidLower}`;
+              lastRunningFetchAtByKey.set(runKey, Date.now());
             }
             if (isRemote) {
               remoteConsecutiveTimeouts = 0;
@@ -2371,7 +2436,12 @@ export async function enumerateAndSyncConversations({
             }
             const errText = String(err?.message || '');
             const isNotFoundErr = /(?:\(404\)|\bnot_found\b)/i.test(errText);
+            const isUnavailableErr = /Trajectory steps unavailable/i.test(errText);
             const isTimeoutErr = /(?:timed\s*out|timeout|etimedout|aborted)/i.test(errText);
+            if (isRunning) {
+              const runKey = `${isRemote ? String(endpoint?.id || 'remote') : 'local'}::${conv.cascadeId.toLowerCase()}`;
+              lastRunningFetchAtByKey.set(runKey, Date.now());
+            }
             if (isRemote && isTimeoutErr) {
               remoteConsecutiveTimeouts += 1;
             }
@@ -2384,8 +2454,20 @@ export async function enumerateAndSyncConversations({
                     : REMOTE_FAILED_RPC_COOLDOWN_MS
                   : isRunning || isReq
                     ? ACTIVE_FAILED_RPC_COOLDOWN_MS
-                    : FAILED_RPC_COOLDOWN_MS;
+                    : isUnavailableErr
+                      ? UNAVAILABLE_RPC_COOLDOWN_MS
+                      : FAILED_RPC_COOLDOWN_MS;
               activeCooldownMap.set(cooldownKey, { failedAt: Date.now(), cooldownMs });
+            }
+            if (
+              !offlineRecovered &&
+              !isRunning &&
+              prev?.wasRunning &&
+              (isNotFoundErr || isUnavailableErr) &&
+              getEntry(conv.cascadeId) === prev
+            ) {
+              setEntry(conv.cascadeId, { ...prev, wasRunning: false });
+              cacheDirty = true;
             }
             const tailStepsOnErr =
               partialTailSteps.length > 0
@@ -2570,9 +2652,25 @@ export async function enumerateAndSyncConversations({
         cached.offlineTranscriptFallback ||
         missingSubagentRefs ||
         !sigMatches ||
-        isRunning ||
-        cached.wasRunning
+        cached.wasRunning && !isRunning
       ) {
+        return true;
+      }
+      if (isRunning) {
+        if (!forceRefresh && sigMatches && lsRuntimeEndpoint?.addr !== 'test.invalid') {
+          const runKey = `${isRemote ? String(endpoint?.id || 'remote') : 'local'}::${lowerCid}`;
+          const lastFetchAt = Number(lastRunningFetchAtByKey.get(runKey) || 0);
+          const minIntervalMs = isSelectedFamily
+            ? RUNNING_UNCHANGED_SELECTED_MIN_INTERVAL_MS
+            : RUNNING_UNCHANGED_BG_MIN_INTERVAL_MS;
+          if (lastFetchAt > 0 && nowPollMs - lastFetchAt < minIntervalMs) {
+            const prevLive = activeLiveActivityMemo.get(lowerCid);
+            if (prevLive) {
+              conv.liveActivity = prevLive;
+            }
+            return false;
+          }
+        }
         return true;
       }
     }

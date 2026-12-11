@@ -178,10 +178,12 @@ let inFlightPresetsPrefetch = null;
 let lastPrefetchedUsageRevision = 0;
 let consumptionCacheScopeSig = '';
 const MAX_CONSUMPTION_RANGE_CACHE = 12;
-const MAX_CONVERSATION_VIEW_CACHE = 12;
+const MAX_CONVERSATION_VIEW_CACHE = 32;
+const CONVERSATION_PREFETCH_TTL_MS = 10_000;
 const CONSUMPTION_PRESET_KEYS = ['cycle', 'today', '24h', '7d', '14d', '30d', 'all'];
 const consumptionRangeCache = new Map();
 const conversationViewCache = new Map();
+let inFlightConversationPrefetchId = '';
 let lastReceivedSteps = null;
 let loopActive = false;
 let loopIntervalMs = 2000;
@@ -1210,6 +1212,8 @@ export function resetTelemetryForEndpointSwitch() {
   abortSidecarApiKey('consumption-range');
   abortSidecarApiKey('consumption-presets');
   abortSidecarApiKey('conversation-switch');
+  abortSidecarApiKey('conversation-prefetch');
+  inFlightConversationPrefetchId = '';
   clearConsumptionRangeCache();
   clearConversationViewCache();
   if (feedbackTimer) {
@@ -1691,6 +1695,62 @@ export async function selectConversation(
   } catch (err) {
     if (err?.name === 'AbortError' || switchSeq !== latestConversationSwitchSeq) return null;
     return null;
+  }
+}
+
+/**
+ * 悬停预热置顶标签页会话快照到前端 `conversationViewCache`（轻量 `scope=conversation`，零 LS RPC），
+ * 点击切换时即可命中 0ms 乐观视图缓存。
+ */
+export async function prefetchConversationView(convId) {
+  const targetId = String(convId || '').trim();
+  if (!targetId) return false;
+  const st = telemetryStore.getState();
+  const prevTelemetry = st.telemetry;
+  if (!prevTelemetry) return false;
+  const lower = targetId.toLowerCase();
+  const activeLower = String(prevTelemetry.activeConversation?.cascadeId || '').trim().toLowerCase();
+  if (lower === activeLower) return false;
+  const lookupRootId = resolveCachedConversationRootId(prevTelemetry, targetId);
+  const existing = lookupRootId ? conversationViewCache.get(lookupRootId) : null;
+  if (existing && Date.now() - Number(existing.cachedAtMs || 0) < CONVERSATION_PREFETCH_TTL_MS) {
+    return true;
+  }
+  if (inFlightConversationPrefetchId === lower) return false;
+
+  const params = new URLSearchParams();
+  params.set('conversationId', targetId);
+  if (st.selectedTimeRange) params.set('range', st.selectedTimeRange);
+  if (st.selectedTimeRange === 'custom') {
+    if (st.customStartMs > 0) params.set('startMs', String(st.customStartMs));
+    if (st.customEndMs > 0) params.set('endMs', String(st.customEndMs));
+  }
+  params.set('stepDetails', 'display');
+  params.set('scope', 'conversation');
+
+  const reqEpoch = endpointSwitchEpoch;
+  inFlightConversationPrefetchId = lower;
+  try {
+    const payload = await callSidecarApi(`/api/telemetry?${params}`, {
+      method: 'GET',
+      abortKey: 'conversation-prefetch',
+    });
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      reqEpoch !== endpointSwitchEpoch ||
+      !payload.activeConversation
+    ) {
+      return false;
+    }
+    recordConversationViewToCache(payload);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (inFlightConversationPrefetchId === lower) {
+      inFlightConversationPrefetchId = '';
+    }
   }
 }
 

@@ -3512,3 +3512,123 @@ test('cli-statusline.mjs --install toggles enableCliStatusLine, --uninstall disa
     rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('warm snapshot SWR serves instant tab switches, dedupes concurrent multi-tab scans, and clears stale wasRunning on unavailable trajectories', async () => {
+  let clockMs = Date.parse('2026-12-10T15:00:00Z');
+  const mkStep = (idx, offsetMs, tok) => ({
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: {
+      createdAt: new Date(clockMs - offsetMs).toISOString(),
+      completedAt: new Date(clockMs - offsetMs + 1000).toISOString(),
+      sourceTrajectoryStepInfo: { stepIndex: idx },
+      modelUsage: {
+        model: 'MODEL_CLAUDE_4_5_SONNET',
+        inputTokens: String(tok),
+        cacheReadTokens: '0',
+        outputTokens: '50',
+      },
+    },
+    plannerResponse: { response: `step-${idx}` },
+  });
+
+  const h = backendHarness({
+    clock: () => clockMs,
+    cache: {
+      'conv-dead': {
+        signature: 'v10-model-identity:5:2026-12-06T00:00:00Z',
+        title: 'Old Dead Running',
+        lastModifiedMs: clockMs - 4 * 86400_000,
+        wasRunning: true,
+        turnRailTelemetry: true,
+        anomalyTelemetry: 1,
+        contextGroupsTelemetry: 2,
+        contextDetailsTelemetry: 1,
+        contextLimitTelemetry: true,
+        speedClearedTelemetry: true,
+        subagentRefs: [],
+        steps: [
+          {
+            stepIndex: 1,
+            createdAtMs: clockMs - 4 * 86400_000,
+            modelKey: 'claude-sonnet-4-5',
+            responseModel: 'claude-sonnet-4-5',
+            inputTokens: 100,
+            cacheReadTokens: 0,
+            outputTokens: 10,
+            contextBreakdown: { toolResultsTokens: 0 },
+            turnIndex: 1,
+          },
+        ],
+      },
+    },
+    trajectories: {
+      'conv-a': { trajectory: { steps: [mkStep(1, 60_000, 1200)] } },
+      'conv-b': { trajectory: { steps: [mkStep(1, 30_000, 2400)] } },
+      'conv-dead': { trajectory: {} }, // triggers "Trajectory steps unavailable"
+    },
+    summaries: {
+      'conv-a': {
+        stepCount: 1,
+        lastModifiedTime: new Date(clockMs - 60_000).toISOString(),
+        status: 'CASCADE_RUN_STATUS_IDLE',
+      },
+      'conv-b': {
+        stepCount: 1,
+        lastModifiedTime: new Date(clockMs - 30_000).toISOString(),
+        status: 'CASCADE_RUN_STATUS_IDLE',
+      },
+      'conv-dead': {
+        stepCount: 5,
+        lastModifiedTime: '2026-12-06T00:00:00Z',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+      },
+    },
+  });
+
+  // 1. Concurrent requests for different pinned tabs share ONE global trajectory scan
+  const [pA, pB] = await Promise.all([
+    h.buildTelemetryPayload('conv-a', false, { range: 'today' }),
+    h.buildTelemetryPayload('conv-b', false, { range: 'today' }),
+  ]);
+  assert.equal(pA.activeConversation.cascadeId, 'conv-a');
+  assert.equal(pB.activeConversation.cascadeId, 'conv-b');
+  const getAllCalls = h.state.calls.filter((c) => c.method === 'GetAllCascadeTrajectories').length;
+  assert.equal(getAllCalls, 1, 'Concurrent requests for different pinned tabs must share 1 GetAllCascadeTrajectories scan');
+  const convACalls = h.state.calls.filter(
+    (c) => c.method === 'GetCascadeTrajectory' && c.body?.cascadeId === 'conv-a'
+  ).length;
+  assert.equal(convACalls, 1, 'In-flight GetCascadeTrajectory must be deduplicated across concurrent tabs');
+
+  // 2. Stale wasRunning on an idle "Trajectory steps unavailable" conversation must be cleared
+  //    so subsequent polls after 2 minutes do not keep hammering RPC
+  const deadCallsAfterFirst = h.state.calls.filter(
+    (c) => c.method === 'GetCascadeTrajectory' && c.body?.cascadeId === 'conv-dead'
+  ).length;
+  assert.equal(deadCallsAfterFirst, 1);
+  clockMs += 120_000;
+  await h.buildTelemetryPayload('conv-a', false, { range: 'today' });
+  const deadCallsAfterTwoMin = h.state.calls.filter(
+    (c) => c.method === 'GetCascadeTrajectory' && c.body?.cascadeId === 'conv-dead'
+  ).length;
+  assert.equal(
+    deadCallsAfterTwoMin,
+    1,
+    'Idle conversation with Trajectory steps unavailable must clear stale wasRunning and stay cooled down past 2 minutes'
+  );
+
+  // 3. Warm snapshot SWR serves full payload for another pinned tab with zero LS RPCs
+  const callsBeforeWarmSwitch = h.state.calls.length;
+  const warmPayload = await h.buildTelemetryPayload('conv-b', false, {
+    range: 'today',
+    allowWarmSnapshot: true,
+  });
+  assert.equal(warmPayload.activeConversation.cascadeId, 'conv-b');
+  assert.ok(Array.isArray(warmPayload.conversations) && warmPayload.conversations.length >= 2);
+  assert.equal(warmPayload.consumption?.session?.inputTokens, 2400);
+  assert.equal(
+    h.state.calls.length,
+    callsBeforeWarmSwitch,
+    'Warm SWR tab switch must serve full payload synchronously without blocking on LS RPCs'
+  );
+});

@@ -23,8 +23,10 @@ export function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
+const localAssetMemo = new Map();
+
 /**
- * 异步读取 `sidecars/panel` 目录下的静态资源文件（兼容单元测试同步沙箱）。
+ * 异步读取 `sidecars/panel` 目录下的静态资源文件（兼容单元测试同步沙箱），按 `mtimeMs:size` 缓存。
  *
  * @param {string} relPath 相对路径
  * @returns {Promise<string>}
@@ -32,6 +34,21 @@ export function isPlainObject(v) {
 export const readLocalAsync = async (relPath) => {
   const fullPath = join(resolveHttpHelperPanelDir(), relPath);
   if (typeof fsPromises !== 'undefined' && fsPromises?.readFile) {
+    if (typeof fsPromises.stat === 'function') {
+      try {
+        const st = await fsPromises.stat(fullPath);
+        const sig = `${Math.floor(st?.mtimeMs || 0)}:${Number(st?.size || 0)}`;
+        const cached = localAssetMemo.get(fullPath);
+        if (cached && cached.sig === sig) {
+          return cached.content;
+        }
+        const content = await fsPromises.readFile(fullPath, 'utf8');
+        localAssetMemo.set(fullPath, { sig, content });
+        return content;
+      } catch {
+        localAssetMemo.delete(fullPath);
+      }
+    }
     return fsPromises.readFile(fullPath, 'utf8');
   }
   return readFileSync(fullPath, 'utf8');

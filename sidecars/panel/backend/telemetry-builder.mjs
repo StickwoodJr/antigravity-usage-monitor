@@ -63,13 +63,16 @@ import {
 } from './usage-aggregator.mjs';
 
 const MAX_RECENT_QUICK_STATS = 30;
-const MAX_CONVERSATION_ASSEMBLY_CACHE = 8;
+const MAX_CONVERSATION_ASSEMBLY_CACHE = 32;
 const MAX_TELEMETRY_SNAPSHOT_ENDPOINTS = 8;
 const BOOT_SNAPSHOT_MAX_AGE_MS = 24 * 3600 * 1000;
 const BOOT_SNAPSHOT_WRITE_INTERVAL_MS = 15_000;
+const WARM_SNAPSHOT_MAX_AGE_MS = 30_000;
+const WARM_SNAPSHOT_REFRESH_INTERVAL_MS = 1_500;
 const POOL_PRIORITY_ORDER = ['Gemini', 'Argon', 'Carbon', 'Claude & GPT'];
 const inFlightTelemetrySources = new Map();
 const inFlightAllTrajByEndpoint = new Map();
+const inFlightBackgroundRefreshByEndpoint = new Map();
 const trajectoryModelFacts = new WeakMap();
 let agentStepPrepCache = new WeakMap();
 const conversationAssemblyCache = new Map();
@@ -82,6 +85,7 @@ export function clearTelemetryBuilderMemo(endpointId = null) {
   if (endpointId) {
     const epKey = String(endpointId);
     lastCompletedTelemetrySnapshotsByEndpoint.delete(epKey);
+    inFlightBackgroundRefreshByEndpoint.delete(epKey);
     if (epKey === LOCAL_ENDPOINT_ID) {
       cachedBootStartupSnapshot = null;
       bootStartupSnapshotLoaded = false;
@@ -99,6 +103,7 @@ export function clearTelemetryBuilderMemo(endpointId = null) {
   agentStepPrepCache = new WeakMap();
   conversationAssemblyCache.clear();
   lastCompletedTelemetrySnapshotsByEndpoint.clear();
+  inFlightBackgroundRefreshByEndpoint.clear();
   cachedBootStartupSnapshot = null;
   bootStartupSnapshotLoaded = false;
   lastBootStartupSnapshotWriteAtMs = 0;
@@ -952,6 +957,34 @@ async function readTelemetrySources(
   return { officialQuotaInfo, contextModelCatalog, sessions };
 }
 
+function selectSessionsForRequestedConv(sessions, requestedConvId) {
+  if (!sessions || !Array.isArray(sessions.conversations)) return sessions;
+  const reqLower = String(requestedConvId || '').trim().toLowerCase();
+  const conversations = sessions.conversations;
+  const activeConvSummary =
+    (reqLower &&
+      (conversations.find((c) => String(c?.cascadeId || '').toLowerCase() === reqLower) ||
+        conversations.find((c) =>
+          (c?.subagents || []).some((s) => String(s?.cascadeId || '').toLowerCase() === reqLower)
+        ))) ||
+    conversations[0] ||
+    null;
+  const safeReqId =
+    requestedConvId && !/[\\/]|\.\./.test(String(requestedConvId)) ? requestedConvId : null;
+  const activeCascadeId = activeConvSummary?.cascadeId || safeReqId || null;
+  if (
+    activeConvSummary === sessions.activeConvSummary &&
+    activeCascadeId === sessions.activeCascadeId
+  ) {
+    return sessions;
+  }
+  return {
+    conversations,
+    activeConvSummary,
+    activeCascadeId,
+  };
+}
+
 function getTelemetrySources(
   requestedConvId,
   forceQuotaRefresh,
@@ -972,9 +1005,15 @@ function getTelemetrySources(
     prefetched
   );
   if (forceQuotaRefresh) return read();
-  const key = JSON.stringify([endpointKey, requestedConvId || '', accountScope, Boolean(userStatus)]);
+  const key = JSON.stringify([endpointKey, accountScope, Boolean(userStatus)]);
   const existing = inFlightTelemetrySources.get(key);
-  if (existing) return existing;
+  if (existing) {
+    return existing.then((res) => {
+      if (!res || !res.sessions) return res;
+      const nextSessions = selectSessionsForRequestedConv(res.sessions, requestedConvId);
+      return nextSessions === res.sessions ? res : { ...res, sessions: nextSessions };
+    });
+  }
   const pending = read().finally(() => {
     inFlightTelemetrySources.delete(key);
   });
@@ -2668,6 +2707,7 @@ export async function buildTelemetryPayloadInternal(
     endpointId,
     isRemote,
     endpointSig,
+    savedAtMs: Date.now(),
     weeklyLimitMode: settings.weeklyLimitMode,
     weeklyTokenBudget: settings.weeklyTokenBudget,
     weeklyCostBudget: settings.weeklyCostBudget,
@@ -2854,6 +2894,87 @@ function tryBuildFastConversationPayload(requestedConvId, filterOpts = {}) {
       sessionPresets: sessionUsage.sessionPresets,
     },
     needsBackgroundSync,
+  };
+}
+
+function tryBuildWarmFullTelemetryFromSnapshot(requestedConvId, filterOpts = {}) {
+  const endpoint = filterOpts?.endpoint && filterOpts.endpoint.isRemote ? filterOpts.endpoint : null;
+  const snap = resolveValidFastSnapshot(endpoint);
+  if (!snap || !snap.basePayload) return null;
+  const nowMs = Date.now();
+  const ageMs = nowMs - Number(snap.savedAtMs || 0);
+  if (ageMs > WARM_SNAPSHOT_MAX_AGE_MS) return null;
+
+  const convPayload = tryBuildFastConversationPayload(requestedConvId, filterOpts);
+  if (!convPayload || !convPayload.activeConversation) return null;
+
+  const base = snap.basePayload;
+  const reqRange = String(filterOpts?.range || 'all');
+  const reqStartMs = Number(filterOpts?.startMs || 0);
+  const reqEndMs = Number(filterOpts?.endMs || 0);
+  const baseRange = base.consumption?.selectedRange || null;
+  const rangeMatchesBase =
+    baseRange &&
+    baseRange.key === reqRange &&
+    (reqRange !== 'custom' ||
+      (Number(baseRange.startMs || 0) === reqStartMs && Number(baseRange.endMs || 0) === reqEndMs));
+
+  let baseConsumption = base.consumption || {};
+  let baseModelBreakdown = base.modelBreakdown;
+  if (!rangeMatchesBase) {
+    const rangeSlice = tryBuildFastConsumptionPayload(filterOpts);
+    if (!rangeSlice?.consumption) return null;
+    baseConsumption = {
+      ...baseConsumption,
+      ...rangeSlice.consumption,
+    };
+    baseModelBreakdown = rangeSlice.modelBreakdown;
+  }
+
+  let mergedPresets = baseConsumption.presets;
+  const sessionPresets = convPayload.consumption?.sessionPresets;
+  if (sessionPresets && baseConsumption.presets && typeof baseConsumption.presets === 'object') {
+    mergedPresets = {};
+    for (const [k, v] of Object.entries(baseConsumption.presets)) {
+      mergedPresets[k] = sessionPresets[k] ? { ...v, session: sessionPresets[k] } : v;
+    }
+  }
+
+  const activeCidLower = String(convPayload.activeCascadeId || '').toLowerCase();
+  const nextRunningConversations = Array.isArray(base.runningConversations)
+    ? base.runningConversations.map((rc) => {
+        const isSelected = String(rc?.cascadeId || '').toLowerCase() === activeCidLower;
+        return Boolean(rc?.isCurrentSelected) === isSelected
+          ? rc
+          : { ...rc, isCurrentSelected: isSelected };
+      })
+    : base.runningConversations;
+
+  const payload = {
+    ...base,
+    timestamp: new Date().toISOString(),
+    uiBundleVersion: computeRuntimeCodeVersion(),
+    settings: loadSettings(),
+    windowBridge: getDefaultWindowBridgeStatus(),
+    activeConversation: convPayload.activeConversation,
+    runningConversations: nextRunningConversations,
+    quotas: {
+      ...(base.quotas || {}),
+      activePool: convPayload.quotas?.activePool || base.quotas?.activePool || null,
+      weekly: convPayload.quotas?.weekly || base.quotas?.weekly || null,
+    },
+    consumption: {
+      ...baseConsumption,
+      ...(convPayload.consumption?.session ? { session: convPayload.consumption.session } : {}),
+      ...(mergedPresets ? { presets: mergedPresets } : {}),
+    },
+    modelBreakdown: baseModelBreakdown,
+  };
+
+  return {
+    payload,
+    needsRefresh:
+      Boolean(convPayload.needsBackgroundSync) || ageMs >= WARM_SNAPSHOT_REFRESH_INTERVAL_MS,
   };
 }
 
@@ -3098,6 +3219,40 @@ export function buildTelemetryPayload(
   }
   const rangeSig = `${filterOpts.range || 'all'}:${filterOpts.startMs || 0}:${filterOpts.endMs || 0}`;
   const key = `${endpointKey}::${requestedConvId || '__auto__'}::${forceQuotaRefresh ? 'force' : 'normal'}::${rangeSig}`;
+  if (
+    !forceQuotaRefresh &&
+    !filterOpts?.scope &&
+    !filterOpts?.waitForLive &&
+    (lsRuntimeEndpoint.addr !== 'test.invalid' || filterOpts?.allowWarmSnapshot === true) &&
+    lastCompletedTelemetrySnapshotsByEndpoint.has(endpointKey)
+  ) {
+    const warm = tryBuildWarmFullTelemetryFromSnapshot(requestedConvId, filterOpts);
+    if (warm?.payload) {
+      if (warm.needsRefresh && !inFlightBackgroundRefreshByEndpoint.has(endpointKey)) {
+        const bgRefreshOpts = { ...filterOpts, waitForLive: true };
+        let bgDone;
+        const bgPromise = new Promise((resolve) => {
+          bgDone = resolve;
+        });
+        inFlightBackgroundRefreshByEndpoint.set(endpointKey, bgPromise);
+        const kickRefresh = () => {
+          buildTelemetryPayloadInternal(requestedConvId, false, bgRefreshOpts)
+            .catch(() => null)
+            .finally(() => {
+              inFlightBackgroundRefreshByEndpoint.delete(endpointKey);
+              bgDone(null);
+            });
+        };
+        if (typeof setTimeout === 'function') {
+          const t = setTimeout(kickRefresh, 0);
+          if (t && typeof t.unref === 'function') t.unref();
+        } else {
+          Promise.resolve().then(kickRefresh);
+        }
+      }
+      return Promise.resolve(warm.payload);
+    }
+  }
   if (
     !forceQuotaRefresh &&
     endpointKey === LOCAL_ENDPOINT_ID &&

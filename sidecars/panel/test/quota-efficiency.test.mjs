@@ -2012,4 +2012,44 @@ test('efficiency-compare-bridge: multi-project flat sidebar resolves the clicked
   }
 });
 
+test('quota-ledger: indexed binary-search reconcileStepsWithLedger handles unsorted multi-pool steps and stays fast at scale', () => {
+  const baseTs = Date.parse('2026-12-01T00:00:00Z');
+  const steps = [];
+  const pools = ['Gemini', 'Claude & GPT'];
+  for (let i = 0; i < 8000; i += 1) {
+    // Deliberately reverse/interleave timestamps to verify sorting + original index preservation
+    const rev = 7999 - i;
+    steps.push({
+      createdAtMs: baseTs + rev * 5000,
+      poolKey: pools[i % 2],
+      cascadeId: `conv-${rev % 10}`,
+      apiCostUsd: 0.05 + (i % 4) * 0.02,
+      totalTokens: 1000,
+    });
+  }
+  const ledgerEntries = [];
+  for (let j = 1; j <= 400; j += 1) {
+    ledgerEntries.push({
+      ts: baseTs + j * 100_000,
+      prevTs: baseTs + (j - 1) * 100_000,
+      pool: pools[j % 2],
+      win: '5h',
+      netDeltaPct: 0.5,
+      cascadeIds: [`conv-${j % 10}`],
+    });
+  }
+  const t0 = performance.now();
+  const res = reconcileStepsWithLedger(steps, ledgerEntries, () => ({
+    ratePctPerUsd: 2.0,
+    win: '5h',
+    basis: '5h_calibrated',
+    isWeeklyOnly: false,
+  }));
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.length, steps.length);
+  const observedCount = res.filter((r) => r.quotaBasis === '5h_observed').length;
+  assert.ok(observedCount > 0, 'Expected observed ledger reconciliations');
+  assert.ok(elapsedMs < 250, `Expected O((N+L)logN) reconciliation < 250ms, got ${elapsedMs.toFixed(1)}ms`);
+});
+
 
