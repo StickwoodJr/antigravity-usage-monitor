@@ -560,6 +560,7 @@ ambientIntensity: normalizePrismAmbientIntensity(s.prismAmbientIntensity),
 darkAura: normalizePrismDarkAura(s.prismDarkAura),
 motionLevel: normalizePrismMotionLevel(s.prismMotionLevel),
 targetFps: normalizePrismTargetFps(s.prismTargetFps),
+idleSleep: normalizePrismBoolTrue(s.prismIdleSleep),
 homeLayout: homeStudio === 'on' ? 'studio' : 'off',
 homeMode: homeStudio === 'on' ? 'studio' : 'off',
 homeRipple,
@@ -611,6 +612,7 @@ if ('ambientIntensity' in prismPatch) out.prismAmbientIntensity = normalizePrism
 if ('darkAura' in prismPatch) out.prismDarkAura = normalizePrismDarkAura(prismPatch.darkAura);
 if ('motionLevel' in prismPatch) out.prismMotionLevel = normalizePrismMotionLevel(prismPatch.motionLevel);
 if ('targetFps' in prismPatch) out.prismTargetFps = normalizePrismTargetFps(prismPatch.targetFps);
+if ('idleSleep' in prismPatch) out.prismIdleSleep = normalizePrismBoolTrue(prismPatch.idleSleep);
 if ('homeRipple' in prismPatch || 'ripple' in prismPatch) {
 const raw = 'homeRipple' in prismPatch ? prismPatch.homeRipple : prismPatch.ripple;
 out.prismHomeRipple = normalizePrismBoolTrue(raw);
@@ -2701,6 +2703,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.prism.fontCascadia': 'Cascadia Code',
 'settings.prism.fontSfmono': 'SF Mono',
 'settings.prism.ligatures': 'Code Ligatures',
+'settings.prism.idleSleep': 'Pause Animations When Idle',
 'settings.prism.homeRipple': 'Home Ripple',
 'settings.prism.smoothCaret': 'Smooth Caret',
 'settings.prism.composerDrafts': 'Composer Draft Persistence',
@@ -3875,6 +3878,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.prism.fontCascadia': 'Cascadia Code',
 'settings.prism.fontSfmono': 'SF Mono',
 'settings.prism.ligatures': 'Code Ligatures',
+'settings.prism.idleSleep': 'Pause Animations When Idle',
 'settings.prism.homeRipple': 'Home Ripple',
 'settings.prism.smoothCaret': 'Smooth Caret',
 'settings.prism.composerDrafts': 'Composer Draft Persistence',
@@ -30362,6 +30366,7 @@ let draftPrismCorners = 'balanced';
 let draftPrismMotion = 'ultra';
 let draftPrismCodeFont = 'default';
 let draftPrismLigatures = false;
+let draftPrismIdleSleep = true;
 let draftPrismHomeRipple = true;
 let draftPrismSmoothCaret = true;
 let draftPrismComposerDrafts = 'off';
@@ -30571,6 +30576,10 @@ const ligaturesSwitch = mkOptSwitch('settings.prism.ligatures', (on) => {
 draftPrismLigatures = on;
 void savePrismPatch({ prismCodeLigatures: on });
 });
+const idleSleepSwitch = mkOptSwitch('settings.prism.idleSleep', (on) => {
+draftPrismIdleSleep = on;
+void savePrismPatch({ prismIdleSleep: on });
+});
 const homeRippleSwitch = mkOptSwitch('settings.prism.homeRipple', (on) => {
 draftPrismHomeRipple = on;
 void savePrismPatch({ prismHomeRipple: on });
@@ -30688,6 +30697,10 @@ prismCornersCtrl.el,
 h('div', { className: 'form-row' }, [
 h('span', { className: 'form-label', text: t('settings.prism.motion') }),
 prismMotionCtrl.el,
+]),
+h('div', { className: 'form-row' }, [
+h('span', { className: 'form-label', text: t('settings.prism.idleSleep') }),
+idleSleepSwitch.el,
 ]),
 h('div', { className: 'form-row' }, [
 h('span', { className: 'form-label', text: t('settings.prism.codeFont') }),
@@ -30906,6 +30919,7 @@ draftPrismCorners = settings.prismCornerStyle || 'balanced';
 draftPrismMotion = settings.prismMotionLevel || 'ultra';
 draftPrismCodeFont = settings.prismCodeFont || 'default';
 draftPrismLigatures = settings.prismCodeLigatures === true;
+draftPrismIdleSleep = settings.prismIdleSleep !== false;
 draftPrismHomeRipple = settings.prismHomeRipple !== false;
 draftPrismSmoothCaret = settings.prismSmoothCaret !== false;
 draftPrismComposerDrafts = settings.prismComposerDrafts === 'on' ? 'on' : 'off';
@@ -30943,6 +30957,7 @@ prismMascotSelect.setValue(
 ['off', 'crab', 'quad-minis'].includes(draftPrismMascot) ? draftPrismMascot : 'crab'
 );
 ligaturesSwitch.setValue(draftPrismLigatures ? 'on' : 'off');
+idleSleepSwitch.setValue(draftPrismIdleSleep ? 'on' : 'off');
 homeRippleSwitch.setValue(draftPrismHomeRipple ? 'on' : 'off');
 smoothCaretSwitch.setValue(draftPrismSmoothCaret ? 'on' : 'off');
 composerDraftsSwitch.setValue(draftPrismComposerDrafts);
@@ -31067,6 +31082,7 @@ prismMotionCtrl.destroy();
 prismCodeFontSelect.destroy();
 prismMascotSelect.destroy();
 ligaturesSwitch.destroy();
+idleSleepSwitch.destroy();
 homeRippleSwitch.destroy();
 smoothCaretSwitch.destroy();
 composerDraftsSwitch.destroy();

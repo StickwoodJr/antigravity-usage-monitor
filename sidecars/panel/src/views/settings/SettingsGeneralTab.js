@@ -270,6 +270,7 @@ export const SettingsGeneralTab = defineComponent({
     let draftPrismMotion = 'ultra';
     let draftPrismCodeFont = 'default';
     let draftPrismLigatures = false;
+    let draftPrismIdleSleep = true;
     let draftPrismHomeRipple = true;
     let draftPrismSmoothCaret = true;
     let draftPrismComposerDrafts = 'off';
@@ -493,6 +494,10 @@ export const SettingsGeneralTab = defineComponent({
       draftPrismLigatures = on;
       void savePrismPatch({ prismCodeLigatures: on });
     });
+    const idleSleepSwitch = mkOptSwitch('settings.prism.idleSleep', (on) => {
+      draftPrismIdleSleep = on;
+      void savePrismPatch({ prismIdleSleep: on });
+    });
     const homeRippleSwitch = mkOptSwitch('settings.prism.homeRipple', (on) => {
       draftPrismHomeRipple = on;
       void savePrismPatch({ prismHomeRipple: on });
@@ -614,6 +619,10 @@ export const SettingsGeneralTab = defineComponent({
       h('div', { className: 'form-row' }, [
         h('span', { className: 'form-label', text: t('settings.prism.motion') }),
         prismMotionCtrl.el,
+      ]),
+      h('div', { className: 'form-row' }, [
+        h('span', { className: 'form-label', text: t('settings.prism.idleSleep') }),
+        idleSleepSwitch.el,
       ]),
       h('div', { className: 'form-row' }, [
         h('span', { className: 'form-label', text: t('settings.prism.codeFont') }),
@@ -842,6 +851,7 @@ export const SettingsGeneralTab = defineComponent({
       draftPrismMotion = settings.prismMotionLevel || 'ultra';
       draftPrismCodeFont = settings.prismCodeFont || 'default';
       draftPrismLigatures = settings.prismCodeLigatures === true;
+      draftPrismIdleSleep = settings.prismIdleSleep !== false;
       draftPrismHomeRipple = settings.prismHomeRipple !== false;
       draftPrismSmoothCaret = settings.prismSmoothCaret !== false;
       draftPrismComposerDrafts = settings.prismComposerDrafts === 'on' ? 'on' : 'off';
@@ -881,6 +891,7 @@ export const SettingsGeneralTab = defineComponent({
         ['off', 'crab', 'quad-minis'].includes(draftPrismMascot) ? draftPrismMascot : 'crab'
       );
       ligaturesSwitch.setValue(draftPrismLigatures ? 'on' : 'off');
+      idleSleepSwitch.setValue(draftPrismIdleSleep ? 'on' : 'off');
       homeRippleSwitch.setValue(draftPrismHomeRipple ? 'on' : 'off');
       smoothCaretSwitch.setValue(draftPrismSmoothCaret ? 'on' : 'off');
       composerDraftsSwitch.setValue(draftPrismComposerDrafts);
@@ -1011,6 +1022,7 @@ export const SettingsGeneralTab = defineComponent({
       prismCodeFontSelect.destroy();
       prismMascotSelect.destroy();
       ligaturesSwitch.destroy();
+      idleSleepSwitch.destroy();
       homeRippleSwitch.destroy();
       smoothCaretSwitch.destroy();
       composerDraftsSwitch.destroy();

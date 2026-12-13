@@ -379,6 +379,7 @@
     isDestroyed,
     isHomeRippleEnabled,
     isMotionStandardOrUltra,
+    isIdleSleepEnabled,
     isDarkTheme,
     getMinFrameGapMs,
     getAmbientIntensity,
@@ -402,6 +403,7 @@
     const isPpOpen = () => getHtml()?.getAttribute?.(PP_OPEN) === '1';
     const isH = () => !!(typeof document !== 'undefined' && document.hidden);
     const isP = () => !!(isH() || isAB() || wb || isPpOpen());
+    const idleSleepOn = () => (typeof isIdleSleepEnabled === 'function' ? Boolean(isIdleSleepEnabled()) : true);
 
     function normAmbientVal(v) {
       const n = v == null || v === '' ? 1 : Number(v);
@@ -687,7 +689,7 @@
           isMotionStandardOrUltra() &&
           !isP() &&
           convAura.sleeping &&
-          convAura.sleepReason !== 'settled' &&
+          (convAura.sleepReason !== 'settled' || (!idleSleepOn() && nextPhase === 'idle' && !convAura.decisionHolding && !convAura.unfocusedHold)) &&
           convAura.sleepReason !== 'ambient-zero';
         if (nextPhase !== prevPhase || shouldResumeFromMotionOrVis || (!isH() && convAura.backingReleased)) {
           if (shouldResumeFromMotionOrVis && nextPhase === 'idle') {
@@ -921,7 +923,8 @@
         const isGpuGlow = !!(state.glow && state.glow.mode === 'webgl2');
         const minGap = isGpuGlow && typeof getMinFrameGapMs === 'function' ? Number(getMinFrameGapMs() || 0) : 0;
         const smoothGpu = isGpuGlow && minGap > 0;
-        const isPreSleepPhase = !inLiftoffEbb && (phase === 'idle' || phase === 'awaiting-decision' || phase === 'long-task-complete');
+        const idleSleep = idleSleepOn();
+        const isPreSleepPhase = !inLiftoffEbb && ((idleSleep && phase === 'idle') || phase === 'awaiting-decision' || phase === 'long-task-complete');
         const smoothActiveGpu = smoothGpu && !isPreSleepPhase && !isSw;
         const smoothPreSleep = smoothGpu && isPreSleepPhase;
         const isBurstTransient = inLiftoffEbb || phase === 'start';
@@ -947,7 +950,7 @@
         const settleDecisionHold = allowLivingFlow && phase === 'awaiting-decision' && phaseElapsed >= CONV_AURA_DECISION_BREATH_MS;
         const settleErrorZero = !!(state.pendingErrorClear) || (phase === 'error-halted' && phaseElapsed >= CONV_AURA_ERROR_MS);
         const settleLongComplete = allowLivingFlow && phase === 'long-task-complete' && phaseElapsed >= CONV_AURA_LONG_COMPLETE_MS;
-        const settleIdleSleep = allowLivingFlow && phase === 'idle' && !inLiftoffEbb && phaseElapsed >= CONV_AURA_IDLE_SLEEP_MS;
+        const settleIdleSleep = idleSleep && allowLivingFlow && phase === 'idle' && !inLiftoffEbb && phaseElapsed >= CONV_AURA_IDLE_SLEEP_MS;
 
         const bypassThrottle =
           forceImmediateDraw || phaseJustChanged || !drawnOnce || settleDecisionHold || settleErrorZero || settleLongComplete || settleIdleSleep;
@@ -1036,7 +1039,7 @@
           nextDelay = M.min(nextDelay, M.max(16, CONV_AURA_ERROR_MS - phaseElapsed + 4));
         } else if (phase === 'long-task-complete') {
           nextDelay = M.min(nextDelay, M.max(16, CONV_AURA_LONG_COMPLETE_MS - phaseElapsed + 4));
-        } else if (phase === 'idle') {
+        } else if (phase === 'idle' && idleSleep) {
           nextDelay = M.min(nextDelay, M.max(20, CONV_AURA_IDLE_SLEEP_MS - phaseElapsed + 4));
         }
         clearTimeout(state.timer);
@@ -1082,7 +1085,10 @@
         if (isH()) return releaseBacking();
         const r = bkRel;
         if (r) { layout(true); state.glow?.invalidate?.(); }
-        if (!isP()) { if (r || state.sleepReason === 'hidden') { state.sleepReason = ''; wake(true); } }
+        if (!isP()) {
+          const wakeSettled = state.sleepReason === 'settled' && !idleSleepOn() && state.phase === 'idle' && !state.decisionHolding && !state.unfocusedHold;
+          if (r || state.sleepReason === 'hidden' || wakeSettled) { state.sleepReason = ''; wake(true); }
+        }
         else {
           if (r && !drawnOnce && glowCanvas.width > 0 && glowCanvas.height > 0) { forceImmediateDraw = true; drawNow(readNowMs()); }
           enterAuraSleep('hidden');
@@ -1117,7 +1123,7 @@
       if (typeof MutationObserver === 'function' && document.documentElement) {
         try {
           bMo = new MutationObserver(() => { if (!isAB()) wb = false; onVis(); });
-          bMo.observe(document.documentElement, { attributes: true, attributeFilter: [WB, PP_OPEN] });
+          bMo.observe(document.documentElement, { attributes: true, attributeFilter: [WB, PP_OPEN, 'data-ag-cs-idle-sleep'] });
         } catch {}
       }
       state.uW = () => {

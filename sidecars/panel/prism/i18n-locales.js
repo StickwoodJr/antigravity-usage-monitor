@@ -1248,6 +1248,17 @@
     optFps120: ['120 FPS', '120 FPS', '120 FPS', '120 FPS', '120 FPS', '120 FPS', '120 FPS', '120 FPS'],
     optFps180: ['180 FPS', '180 FPS', '180 FPS', '180 FPS', '180 FPS', '180 FPS', '180 FPS', '180 FPS'],
     optFpsNative: ['原生满帧', '原生滿幀', 'Native Max', 'ネイティブ最大', '네이티브 최대', 'Máximo nativo', 'Max natif', 'Natives Maximum'],
+    setIdleSleepTitle: ['静止自动休眠动画', '靜止自動休眠動畫', 'Pause Animations When Idle', 'アイドル時にアニメーションを停止', '유휴 시 애니메이션 일시정지', 'Pausar animaciones al detener el cursor', 'Mettre les animations en veille à l’arrêt', 'Animationen im Leerlauf pausieren'],
+    setIdleSleepDesc: [
+      '鼠标停止移动后自动休眠背景波纹与地平线光晕动画以节省资源；关闭后动画将持续运行。',
+      '滑鼠停止移動後自動休眠背景波紋與地平線光暈動畫以節省資源；關閉後動畫將持續運行。',
+      'Automatically pause background ripple and horizon aura animations after the pointer stops moving. Turn off to keep animations running continuously.',
+      'カーソルが止まると背景リップルとオーラを自動休止します。オフにすると常時アニメーションし続けます。',
+      '마우스가 멈추면 배경 리플과 오라 애니메이션을 자동으로 절전합니다. 끄면 애니메이션이 계속 재생됩니다.',
+      'Pausa automáticamente las ondas y el aura al detener el cursor. Desactívalo para mantener las animaciones activas.',
+      'Met automatiquement en veille les ondes et l’aura lorsque le curseur s’arrête. Désactivez pour animer en continu.',
+      'Pausiert Hintergrundwellen und Aura automatisch, wenn die Maus stoppt. Ausschalten für dauerhafte Animationen.',
+    ],
     setMascotTitle: ['桌面像素宠物', '桌面像素寵物', 'Pixel Mascot Stage', 'ピクセルマスコット', '픽셀 마스코트', 'Mascotas píxel', 'Mascottes pixel', 'Pixel-Maskottchen'],
     setMascotDesc: [
       '在输入框顶部显示互动像素宠物。',

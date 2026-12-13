@@ -812,6 +812,7 @@ export function mapSettingsToPrismRuntimeConfig(settings) {
     darkAura: normalizePrismDarkAura(s.prismDarkAura),
     motionLevel: normalizePrismMotionLevel(s.prismMotionLevel),
     targetFps: normalizePrismTargetFps(s.prismTargetFps),
+    idleSleep: normalizePrismBoolTrue(s.prismIdleSleep),
     homeLayout: homeStudio === 'on' ? 'studio' : 'off',
     homeMode: homeStudio === 'on' ? 'studio' : 'off',
     homeRipple,
@@ -871,6 +872,7 @@ export function mapPrismPatchToSettingsPatch(prismPatch) {
   if ('darkAura' in prismPatch) out.prismDarkAura = normalizePrismDarkAura(prismPatch.darkAura);
   if ('motionLevel' in prismPatch) out.prismMotionLevel = normalizePrismMotionLevel(prismPatch.motionLevel);
   if ('targetFps' in prismPatch) out.prismTargetFps = normalizePrismTargetFps(prismPatch.targetFps);
+  if ('idleSleep' in prismPatch) out.prismIdleSleep = normalizePrismBoolTrue(prismPatch.idleSleep);
   if ('homeRipple' in prismPatch || 'ripple' in prismPatch) {
     const raw = 'homeRipple' in prismPatch ? prismPatch.homeRipple : prismPatch.ripple;
     out.prismHomeRipple = normalizePrismBoolTrue(raw);

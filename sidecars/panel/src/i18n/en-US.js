@@ -1161,6 +1161,7 @@ export const I18N_MESSAGES_EN_US = Object.freeze({
   'settings.prism.fontCascadia': 'Cascadia Code',
   'settings.prism.fontSfmono': 'SF Mono',
   'settings.prism.ligatures': 'Code Ligatures',
+  'settings.prism.idleSleep': 'Pause Animations When Idle',
   'settings.prism.homeRipple': 'Home Ripple',
   'settings.prism.smoothCaret': 'Smooth Caret',
   'settings.prism.composerDrafts': 'Composer Draft Persistence',

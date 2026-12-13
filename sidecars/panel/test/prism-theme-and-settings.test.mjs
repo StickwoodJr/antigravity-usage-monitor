@@ -587,3 +587,278 @@ test('model-glyph-crystal renders Gemini-rainbow Swarm logo for Orchestrator whi
   assert.equal(backToOrchInfo.isOrchestrator, true);
   assert.equal(triggerBtn.querySelectorAll('.ag-cs-model-glyph').length, 1, 'Switching back to Orchestrator without native icon restores single .ag-cs-model-glyph');
 });
+
+test('prismIdleSleep / idleSleep setting defaults, normalizes, and controls home-ripple & conv-aura idle sleep', () => {
+  // 1. Schema defaults & bidirectional normalization
+  const defs = normalizeFullSettings({});
+  assert.equal(defs.prismIdleSleep, true, 'prismIdleSleep defaults to true');
+  assert.equal(normalizeFullSettings({ prismIdleSleep: false }).prismIdleSleep, false);
+  assert.equal(normalizeFullSettings({ prismIdleSleep: 'off' }).prismIdleSleep, false);
+  assert.equal(normalizeFullSettings({ prismIdleSleep: 'on' }).prismIdleSleep, true);
+  assert.equal(mapSettingsToPrismRuntimeConfig(defs).idleSleep, true);
+  assert.equal(mapSettingsToPrismRuntimeConfig({ prismIdleSleep: false }).idleSleep, false);
+  assert.deepEqual(mapPrismPatchToSettingsPatch({ idleSleep: false }), { prismIdleSleep: false });
+  assert.deepEqual(mapPrismPatchToSettingsPatch({ idleSleep: 'off' }), { prismIdleSleep: false });
+  assert.deepEqual(mapPrismPatchToSettingsPatch({ idleSleep: true }), { prismIdleSleep: true });
+
+  // 2. settings-panel.js exposes idleSleep schema entry and row
+  const settingsPanelSrc = fs.readFileSync(SETTINGS_PANEL_PATH, 'utf8');
+  assert.match(settingsPanelSrc, /idleSleep:\s*S_T/);
+  assert.match(settingsPanelSrc, /key:\s*'idleSleep'/);
+
+  // 3. home-ripple-host.js honors isIdleSleepEnabled() and wakes on sync() when turned off
+  let fakeNow = 1000;
+  let rafQueue = [];
+  let nextRafId = 1;
+  const runNextRaf = (advanceMs = 0) => {
+    fakeNow += advanceMs;
+    const item = rafQueue.shift();
+    if (item) item.fn(fakeNow);
+    return Boolean(item);
+  };
+
+  const { document: rippleDoc } = createMockDom();
+  const homeRoot = rippleDoc.createElement('div');
+  homeRoot.className = 'agy-home';
+  homeRoot.clientWidth = 800;
+  homeRoot.clientHeight = 600;
+  rippleDoc.body.appendChild(homeRoot);
+
+  const rippleSandbox = {
+    document: rippleDoc,
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+    performance: { now: () => fakeNow },
+    requestAnimationFrame: (fn) => {
+      const id = nextRafId++;
+      rafQueue.push({ id, fn });
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      rafQueue = rafQueue.filter((x) => x.id !== id);
+    },
+    setTimeout,
+    clearTimeout,
+    Math,
+    Number,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+  };
+  rippleSandbox.globalThis = rippleSandbox;
+  rippleSandbox.window = rippleSandbox;
+
+  const homeRipplePath = path.resolve(__dirname, '../prism/home-ripple-host.js');
+  vm.runInNewContext(fs.readFileSync(homeRipplePath, 'utf8'), rippleSandbox);
+
+  let idleSleepEnabled = true;
+  let fieldDrawCount = 0;
+  let glowDrawCount = 0;
+  const fakeRippleCore = {
+    RIPPLE: { cellWidth: 16, cellHeight: 16 },
+    createWaveField: () => ({ active: () => false, disturb() {}, advance() {} }),
+    createGlyphField: () => ({
+      mode: 'webgl2',
+      isSoftware: false,
+      isContextLost: () => false,
+      busy: () => false,
+      needsDraw: () => false,
+      invalidate() {},
+      setCalmZones() {},
+      draw() { fieldDrawCount += 1; },
+      dispose() {},
+    }),
+    mountBrandHorizonGlow: () => ({
+      mode: 'webgl2',
+      isSoftware: false,
+      isContextLost: () => false,
+      resize() {},
+      invalidate() {},
+      clear() {},
+      draw() { glowDrawCount += 1; return true; },
+      dispose() {},
+    }),
+  };
+
+  const rippleCtl = rippleSandbox.__agPrismHomeRippleHost.createHomeRippleController({
+    rippleCore: fakeRippleCore,
+    isDestroyed: () => false,
+    isAllowed: () => true,
+    isConvAllowed: () => false,
+    getConvLevel: () => 'off',
+    isConvRunning: () => false,
+    isDarkTheme: () => true,
+    motionReduced: () => false,
+    isIdleSleepEnabled: () => idleSleepEnabled,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getAccentTone: () => 'follow',
+    setAttrIfChanged: (el, k, v) => {
+      if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v));
+    },
+  });
+
+  rippleCtl.sync();
+  const mount = rippleCtl.getMount();
+  assert.ok(mount, 'Home ripple mount should be created');
+  // Advance past INTRO_MS (1600ms) with idleSleepEnabled = true -> enters idle sleep
+  runNextRaf(2000);
+  assert.equal(mount.sleeping, true, 'Home ripple sleeps when idleSleep is enabled and pointer is idle');
+  assert.equal(mount.host.getAttribute('data-ripple-sleep'), '1');
+
+  // Toggle idleSleep off and sync -> immediately wakes and stays continuously awake across idle frames
+  idleSleepEnabled = false;
+  rippleCtl.sync();
+  assert.equal(mount.sleeping, false, 'Toggling idleSleep off wakes sleeping ripple immediately');
+  const drawsBefore = fieldDrawCount;
+  const glowBefore = glowDrawCount;
+  runNextRaf(2000);
+  assert.equal(mount.sleeping, false, 'Home ripple stays awake when idleSleep is disabled');
+  assert.equal(mount.host.getAttribute('data-ripple-sleep'), null);
+  assert.ok(fieldDrawCount > drawsBefore, 'Field continues drawing while pointer is idle');
+  assert.ok(glowDrawCount > glowBefore, 'Horizon glow continues drawing while pointer is idle');
+  assert.ok(rafQueue.length > 0, 'Next animation frame stays scheduled when idleSleep is disabled');
+
+  // Toggle idleSleep back on -> enters idle sleep on next frame
+  idleSleepEnabled = true;
+  runNextRaf(2000);
+  assert.equal(mount.sleeping, true, 'Re-enabling idleSleep pauses animation again when idle');
+  rippleCtl.unmount();
+
+  // 4. conv-aura.js honors isIdleSleepEnabled() and wakes settled idle aura on sync()
+  let auraNow = 5000;
+  let auraRafQueue = [];
+  let auraNextRaf = 1;
+  const auraTimers = new Map();
+  let auraNextTimer = 1;
+  const runAuraTick = (advanceMs = 0) => {
+    auraNow += advanceMs;
+    const timers = Array.from(auraTimers.entries());
+    auraTimers.clear();
+    for (const [, fn] of timers) fn();
+    const rafs = auraRafQueue.splice(0, auraRafQueue.length);
+    for (const item of rafs) item.fn(auraNow);
+    return timers.length + rafs.length > 0;
+  };
+
+  const { document: auraDoc } = createMockDom();
+  const seatParent = auraDoc.createElement('div');
+  seatParent.clientWidth = 900;
+  seatParent.clientHeight = 700;
+  const convView = auraDoc.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.clientWidth = 900;
+  convView.clientHeight = 700;
+  seatParent.appendChild(convView);
+  auraDoc.body.appendChild(seatParent);
+
+  const auraSandbox = {
+    document: auraDoc,
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+    performance: { now: () => auraNow },
+    requestAnimationFrame: (fn) => {
+      const id = auraNextRaf++;
+      auraRafQueue.push({ id, fn });
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      auraRafQueue = auraRafQueue.filter((x) => x.id !== id);
+    },
+    setTimeout: (fn) => {
+      const id = auraNextTimer++;
+      auraTimers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      auraTimers.delete(id);
+    },
+    Math,
+    Number,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    WeakMap,
+    WeakSet,
+  };
+  auraSandbox.globalThis = auraSandbox;
+  auraSandbox.window = auraSandbox;
+
+  const convAuraPath = path.resolve(__dirname, '../prism/conv-aura.js');
+  vm.runInNewContext(fs.readFileSync(convAuraPath, 'utf8'), auraSandbox);
+
+  let convIdleSleep = true;
+  let lastAuraStill = null;
+  let convGlowDraws = 0;
+  const convAuraCtl = auraSandbox.__agPrismConvAura.createConvAuraController({
+    isDestroyed: () => false,
+    isHomeRippleEnabled: () => true,
+    isMotionStandardOrUltra: () => true,
+    isIdleSleepEnabled: () => convIdleSleep,
+    isDarkTheme: () => true,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getSpectrumMode: () => 'default',
+    isWindowFocused: () => true,
+    rippleCore: {
+      mountBrandHorizonGlow: () => ({
+        mode: 'webgl2',
+        isSoftware: false,
+        resize() {},
+        invalidate() {},
+        clear() {},
+        draw(_now, _dark, _str, extra) {
+          convGlowDraws += 1;
+          lastAuraStill = Boolean(extra?.still);
+          return true;
+        },
+        drawStaticSnapshot() {
+          convGlowDraws += 1;
+          lastAuraStill = true;
+          return true;
+        },
+        dispose() {},
+      }),
+    },
+    setAttrIfChanged: (el, k, v) => {
+      if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v));
+    },
+    runGuardedMut: (fn) => fn(),
+  });
+
+  convAuraCtl.sync(true);
+  const auraInst = convAuraCtl.getInstance();
+  assert.ok(auraInst, 'Conversation aura should mount');
+  // Advance past CONV_AURA_IDLE_SLEEP_MS (1200ms) -> settles into idle sleep when enabled
+  runAuraTick(1500);
+  assert.equal(auraInst.sleeping, true, 'Conversation aura settles to sleep when idleSleep is enabled');
+  assert.equal(auraInst.sleepReason, 'settled');
+  assert.equal(lastAuraStill, true);
+
+  // Toggle idleSleep off and sync -> immediately wakes into living idle flow
+  convIdleSleep = false;
+  const auraDrawsBefore = convGlowDraws;
+  convAuraCtl.sync(true);
+  assert.equal(auraInst.sleeping, false, 'Conversation aura wakes when idleSleep is disabled');
+  assert.equal(lastAuraStill, false, 'Conversation aura renders living flow (still=false) when idleSleep is disabled');
+  assert.ok(convGlowDraws > auraDrawsBefore);
+  // Advance well past CONV_AURA_IDLE_SLEEP_MS -> must remain awake and keep scheduling frames
+  const auraDrawsMid = convGlowDraws;
+  runAuraTick(3000);
+  assert.equal(auraInst.sleeping, false, 'Conversation aura remains awake while idleSleep is disabled');
+  assert.equal(lastAuraStill, false);
+  assert.ok(convGlowDraws > auraDrawsMid, 'Conversation aura continues drawing across idle ticks');
+  assert.ok(auraTimers.size > 0 || auraRafQueue.length > 0, 'Next idle frame remains scheduled');
+
+  // Toggle idleSleep back on and advance past idle sleep window -> settles again
+  convIdleSleep = true;
+  runAuraTick(2000);
+  assert.equal(auraInst.sleeping, true, 'Conversation aura settles again when idleSleep is re-enabled');
+  convAuraCtl.unmount();
+});

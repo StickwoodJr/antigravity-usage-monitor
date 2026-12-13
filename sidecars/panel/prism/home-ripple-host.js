@@ -44,6 +44,7 @@
     isConvRunning,
     isDarkTheme,
     motionReduced,
+    isIdleSleepEnabled,
     getMinFrameGapMs,
     getAmbientIntensity,
     getAccentTone,
@@ -65,6 +66,7 @@
     let refLvFn = null;
 
     const getHtml = () => docOf()?.documentElement || null;
+    const idleSleepOn = () => (isF(isIdleSleepEnabled) ? Boolean(isIdleSleepEnabled()) : true);
 
     function setConvState(on, el) {
       const h = getHtml();
@@ -326,6 +328,9 @@
             setAttrIfChanged(rippleMount.host, L_ATTR, lv);
             refLvFn?.();
           } else if (mode === 'conv') streamChkFn?.();
+          if (!idleSleepOn() && rippleMount.sleeping && !motionReduced() && ambScale() > 0.001) {
+            rippleMount.wake?.();
+          }
         }
         return;
       }
@@ -702,9 +707,10 @@
           }
         }
         const aRec = amb > 0.001 && auraState.active && lsa > 0 && now - lsa < IDLE_MS;
+        const keepAlive = !idleSleepOn() && !still && amb > 0.001;
         const inI = state.mode === 'home' && !still && amb > 0.001 && now - mountedAt < INTRO_MS;
         const busy = Boolean(state.field?.busy?.());
-        const need = force1 || !drawn || aSet || (Boolean(state.glowCanvas) && amb <= 0.001 && !gZero) || inT || inI || aRec || Boolean(state.field?.needsDraw(aT, still));
+        const need = force1 || !drawn || aSet || (Boolean(state.glowCanvas) && amb <= 0.001 && !gZero) || inT || inI || aRec || keepAlive || Boolean(state.field?.needsDraw(aT, still));
 
         if (hasSz(canvas) && need) {
           force1 = false;
@@ -723,7 +729,7 @@
           drawn = true;
         }
 
-        if (isDestroyed() || hP() || still || !(inT || busy || inI || aRec)) enterIdleSleep();
+        if (isDestroyed() || hP() || still || !(inT || busy || inI || aRec || keepAlive)) enterIdleSleep();
         else {
           const spent = M.max(0, nowOf() - lastDraw);
           const nextWait = minGap - spent;
@@ -896,7 +902,7 @@
       wRef?.addEventListener?.('focus', onFocus);
       const mos = [];
       if (typeof MutationObserver === 'function') {
-        for (const [el, af] of [[getHtml(), [WB, PP_OPEN, 'data-ag-prism-wallpaper', HOLE_A, DHOLE_A, 'data-ag-cs-motion']], [d.body, [HOLE_A, DHOLE_A]]]) {
+        for (const [el, af] of [[getHtml(), [WB, PP_OPEN, 'data-ag-prism-wallpaper', HOLE_A, DHOLE_A, 'data-ag-cs-motion', 'data-ag-cs-idle-sleep']], [d.body, [HOLE_A, DHOLE_A]]]) {
           if (!el) continue;
           try {
             const mo = new MutationObserver(() => { if (!isAB()) wb = false; onVis(); });

@@ -162,6 +162,7 @@
     darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'balanced'),
     motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
     targetFps: mkSp(['60', '120', '180', 'native'], '180'),
+    idleSleep: S_T,
     homeLayout: mkSp(['studio', 'classic', 'off']),
     homeRipple: S_T,
     convRipple: mkSp(['off', 'subtle', 'medium', 'full'], 'off', { on: 'medium', true: 'medium', false: 'off' }),
@@ -2048,6 +2049,7 @@
         ['sidebarNavFold', effVal('sidebarRestyle', l) === false],
         ['thoughtTrigger', tmMode === 'off'],
         ['thoughtView', tmMode === 'off'],
+        ['idleSleep', isMotionOff],
         ['homeRipple', isMotionOff || effVal('homeLayout', l) === 'off'],
         ['convRipple', isMotionOff],
         ['linkTarget', effVal('omniModule', l) === 'off'],
@@ -2495,6 +2497,15 @@
             RS('ambientIntensity', [['0', U('optAmb0', '0%')], ['35', U('optAmb35', '35%')], ['70', U('optAmb70', '70%')], ['100', U('optAmb100', '100%')]]),
             RS('motionLevel', [['off', U('optMotionOff')], ['subtle', U('optMotionSubtle')], ['standard', U('optMotionStandard')], ['ultra', U('optMotionUltra')]]),
             RS('targetFps', [['60', U('optFps60', '60')], ['120', U('optFps120', '120')], ['180', U('optFps180', '180')], ['native', U('optFpsNative')]]),
+            {
+              key: 'idleSleep',
+              title: U('setIdleSleepTitle', 'Pause Animations When Idle'),
+              desc: U(
+                'setIdleSleepDesc',
+                'Automatically pause background ripple and horizon aura animations after the pointer stops moving. Turn off to keep animations running continuously.'
+              ),
+              opts: onOff,
+            },
             RS('homeLayout', [['studio', U('optStudio')], ['classic', U('optClassic')], ['off', U('optNativeOff')]]),
             RS('homeRipple', onOff, 'Ripple'),
             RS('convRipple', [
@@ -2565,7 +2576,7 @@
           ]) rowDefs[r.key] = r;
 
           const groups = [
-            { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language'] },
+            { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'idleSleep', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language'] },
             { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'composerDrafts', 'hostPerf', 'scrollBottomMotion', 'codeFont', 'codeLigatures', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold', 'pinnedTabs'] },
             { id: 'modules', title: U('groupModules'), keys: ['effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: [] },
