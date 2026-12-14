@@ -271,6 +271,24 @@ export class MockDomNode {
     this._text = String(v ?? '');
   }
 
+  get innerHTML() {
+    return this._innerHTML ?? this.textContent;
+  }
+
+  set innerHTML(v) {
+    for (const c of this.children) {
+      if (c) c.parentNode = null;
+    }
+    this.children = [];
+    const s = String(v ?? '');
+    this._innerHTML = s;
+    this._text = s;
+  }
+
+  get childElementCount() {
+    return this.children.filter((c) => c && c.tagName && !String(c.tagName).startsWith('#')).length;
+  }
+
   get parentElement() {
     return this.parentNode;
   }
@@ -293,6 +311,12 @@ export class MockDomNode {
 
   get lastElementChild() {
     return this.children[this.children.length - 1] || null;
+  }
+
+  get previousSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx > 0 ? this.parentNode.children[idx - 1] || null : null;
   }
 
   get nextSibling() {
@@ -410,6 +434,10 @@ export class MockDomNode {
 
   dispatchEvent(ev) {
     for (const fn of [...(this._listeners.get(ev.type) || [])]) fn(ev);
+  }
+
+  click() {
+    this.dispatchEvent({ type: 'click', target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} });
   }
 
   setRect(rect) {

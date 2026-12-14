@@ -363,7 +363,8 @@ html[data-ag-cs-style][data-ag-cs-accent="mono"] :is(.ag-cs-settings-brand-svg,.
 .ag-cs-home-stat-value{color:var(--foreground);font-family:var(--ag-cs-mono-stack);font-size:14.5px;font-weight:600;line-height:20px;letter-spacing:-.025em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;}
 .ag-cs-home-stat[data-stat="model"] .ag-cs-home-stat-value{font-family:var(--font-sans);font-size:12.5px;font-weight:500;letter-spacing:-.005em;}
 .ag-cs-home-heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);grid-auto-columns:1fr;gap:3px;align-content:start;position:relative;contain:layout style;}
-.ag-cs-home-heat-cell{position:relative;aspect-ratio:1;border-radius:2px;background:var(--_he);transition:background-color 200ms ease;}
+.ag-cs-home-heat-cell{position:relative;aspect-ratio:1;border-radius:2px;background:var(--_he);transition:background-color 200ms ease,opacity 160ms ease;}
+.ag-cs-home-heat-cell[data-out-range="1"]{opacity:.32;}
 .ag-cs-home-heat-cell[data-level="1"]{background:color-mix(in srgb,var(--_di) 22%,var(--_he));}
 .ag-cs-home-heat-cell[data-level="2"]{background:color-mix(in srgb,var(--_di) 42%,var(--_he));}
 .ag-cs-home-heat-cell[data-level="3"]{background:color-mix(in srgb,var(--_di) 64%,var(--_he));}

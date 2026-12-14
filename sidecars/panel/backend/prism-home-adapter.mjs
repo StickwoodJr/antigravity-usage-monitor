@@ -27,6 +27,9 @@ import { detectHeadlessRemoteHost } from './window-bridge.mjs';
 const HOME_HEAT_WEEKS = 26;
 const HOME_HEAT_STEPS = 5;
 const HOME_CHART_DAYS = 30;
+const HOME_CHART_DAILY_MAX_DAYS = 45;
+const HOME_CHART_WEEKLY_MAX_DAYS = 280;
+const HOME_CHART_MONTHLY_MAX_BUCKETS = 45;
 const REMOTE_SIDECAR_HOME_CACHE_TTL_MS = 15 * 60 * 1000;
 const REMOTE_SIDECAR_HOME_DISK_TTL_MS = 24 * 60 * 60 * 1000;
 const REMOTE_SIDECAR_HOME_TIMEOUT_MS = 10000;
@@ -36,6 +39,7 @@ const HOME_TELEMETRY_BUDGET_WARM_CACHE_MS = 3500;
 const HOME_TELEMETRY_BUDGET_EMPTY_CACHE_MS = 5500;
 const REMOTE_HOME_DISK_FILE_PREFIX = 'home-snap-';
 const REMOTE_HOME_DISK_MAX_ENTRIES = 12;
+const REMOTE_HOME_DISK_SCHEMA_VERSION = 2;
 
 function resolveRemoteHomeCacheDir(opts = {}) {
   if (typeof opts?.remoteHomeCacheDir === 'string' && opts.remoteHomeCacheDir.trim()) {
@@ -118,7 +122,7 @@ function persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalizedSn
         ? existing.workspaceIds
         : [];
     const payload = {
-      schemaVersion: 1,
+      schemaVersion: REMOTE_HOME_DISK_SCHEMA_VERSION,
       savedAtMs: nowMs,
       hostname: String(normalizedSnap?.hostMeta?.hostname || existing?.hostname || '').trim(),
       stableHostKey: String(endpoint?.stableHostKey || existing?.stableHostKey || '').trim(),
@@ -153,7 +157,15 @@ function hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir) {
   const records = [];
   for (const name of files) {
     const rec = loadJson(join(cacheDir, name), null);
-    if (!rec || typeof rec !== 'object' || !rec.snapshots || typeof rec.snapshots !== 'object') continue;
+    if (
+      !rec ||
+      typeof rec !== 'object' ||
+      rec.schemaVersion !== REMOTE_HOME_DISK_SCHEMA_VERSION ||
+      !rec.snapshots ||
+      typeof rec.snapshots !== 'object'
+    ) {
+      continue;
+    }
     if (nowMs - Number(rec.savedAtMs || 0) >= REMOTE_SIDECAR_HOME_DISK_TTL_MS) continue;
     records.push(rec);
   }
@@ -307,6 +319,175 @@ function rangeStartDayKey(windowDays, nowDate) {
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - (windowDays - 1));
   return localDayKey(d.getTime());
+}
+
+function parseDayKey(dayKey) {
+  const parts = String(dayKey || '').split('-');
+  if (parts.length !== 3) return null;
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null;
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+function addCalendarDays(date, deltaDays) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + deltaDays, 12, 0, 0, 0);
+}
+
+function diffCalendarDays(startDate, endDate) {
+  const a = Date.UTC(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const b = Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  return Math.round((b - a) / 86400000);
+}
+
+function copyPositiveModelTotals(src) {
+  const out = {};
+  if (!src || typeof src !== 'object') return out;
+  for (const [mId, val] of Object.entries(src)) {
+    const tok = toNum(val);
+    if (tok > 0) out[mId] = tok;
+  }
+  return out;
+}
+
+function mergeDayModelsInto(dst, src) {
+  if (!src || typeof src !== 'object') return;
+  for (const [mId, val] of Object.entries(src)) {
+    const tok = toNum(val);
+    if (tok > 0) dst[mId] = (dst[mId] || 0) + tok;
+  }
+}
+
+export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Date()) {
+  if (!allDayModels || typeof allDayModels !== 'object') return [];
+  const activeDayKeys = Object.keys(allDayModels)
+    .filter((dk) => {
+      const m = allDayModels[dk];
+      if (!m || typeof m !== 'object') return false;
+      for (const v of Object.values(m)) {
+        if (toNum(v) > 0) return true;
+      }
+      return false;
+    })
+    .sort();
+  if (activeDayKeys.length === 0) return [];
+
+  const today = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 12, 0, 0, 0);
+  const todayKey = localDayKey(today.getTime());
+
+  // Fixed window (7d, 30d): continuous daily columns across the exact requested window
+  if (rangeDays > 0) {
+    const startDate = addCalendarDays(today, -(rangeDays - 1));
+    const startKey = localDayKey(startDate.getTime());
+    const inRangeKeys = activeDayKeys.filter((dk) => dk >= startKey);
+    if (inRangeKeys.length === 0) return [];
+    const lastActiveKey = inRangeKeys[inRangeKeys.length - 1];
+    const endDate = lastActiveKey > todayKey ? parseDayKey(lastActiveKey) || today : today;
+    const totalDays = Math.max(1, diffCalendarDays(startDate, endDate) + 1);
+    const cols = [];
+    for (let i = 0; i < totalDays; i += 1) {
+      const d = addCalendarDays(startDate, i);
+      const dk = localDayKey(d.getTime());
+      cols.push({
+        date: dk,
+        endDate: dk,
+        granularity: 'day',
+        models: copyPositiveModelTotals(allDayModels[dk]),
+      });
+    }
+    return cols;
+  }
+
+  // All-time: span from earliest active day to today (or latest active day), auto-bucketing
+  // daily (<=45d), weekly (<=280d), monthly (<=45 months), or quarterly (>45 months).
+  const firstKey = activeDayKeys[0];
+  const lastActiveKey = activeDayKeys[activeDayKeys.length - 1];
+  const firstDate = parseDayKey(firstKey);
+  const endDate = lastActiveKey > todayKey ? parseDayKey(lastActiveKey) || today : today;
+  if (!firstDate) return [];
+
+  const spanDays = Math.max(1, diffCalendarDays(firstDate, endDate) + 1);
+
+  if (spanDays <= HOME_CHART_DAILY_MAX_DAYS) {
+    const cols = [];
+    for (let i = 0; i < spanDays; i += 1) {
+      const d = addCalendarDays(firstDate, i);
+      const dk = localDayKey(d.getTime());
+      cols.push({
+        date: dk,
+        endDate: dk,
+        granularity: 'day',
+        models: copyPositiveModelTotals(allDayModels[dk]),
+      });
+    }
+    return cols;
+  }
+
+  if (spanDays <= HOME_CHART_WEEKLY_MAX_DAYS) {
+    const firstMonOffset = (firstDate.getDay() + 6) % 7;
+    const gridStart = addCalendarDays(firstDate, -firstMonOffset);
+    const totalWeeks = Math.floor(diffCalendarDays(gridStart, endDate) / 7) + 1;
+    const cols = [];
+    for (let w = 0; w < totalWeeks; w += 1) {
+      const wStart = addCalendarDays(gridStart, w * 7);
+      const wEnd = addCalendarDays(wStart, 6);
+      const bStart = wStart < firstDate ? firstDate : wStart;
+      const bEnd = wEnd > endDate ? endDate : wEnd;
+      cols.push({
+        date: localDayKey(bStart.getTime()),
+        endDate: localDayKey(bEnd.getTime()),
+        granularity: 'week',
+        models: {},
+      });
+    }
+    for (const dk of activeDayKeys) {
+      const d = parseDayKey(dk);
+      if (!d) continue;
+      const idx = Math.floor(diffCalendarDays(gridStart, d) / 7);
+      if (idx >= 0 && idx < cols.length) {
+        mergeDayModelsInto(cols[idx].models, allDayModels[dk]);
+      }
+    }
+    return cols;
+  }
+
+  const totalMonths =
+    (endDate.getFullYear() - firstDate.getFullYear()) * 12 +
+    (endDate.getMonth() - firstDate.getMonth()) +
+    1;
+  const monthStep = totalMonths <= HOME_CHART_MONTHLY_MAX_BUCKETS ? 1 : 3;
+  const baseYear = firstDate.getFullYear();
+  const baseMonth = monthStep === 1 ? firstDate.getMonth() : Math.floor(firstDate.getMonth() / 3) * 3;
+  const bucketCount =
+    Math.floor(
+      ((endDate.getFullYear() - baseYear) * 12 + (endDate.getMonth() - baseMonth)) / monthStep
+    ) + 1;
+
+  const cols = [];
+  for (let i = 0; i < bucketCount; i += 1) {
+    const startMonthIdx = baseMonth + i * monthStep;
+    const mStart = new Date(baseYear, startMonthIdx, 1, 12, 0, 0, 0);
+    const mEnd = new Date(baseYear, startMonthIdx + monthStep, 0, 12, 0, 0, 0);
+    const bStart = mStart < firstDate ? firstDate : mStart;
+    const bEnd = mEnd > endDate ? endDate : mEnd;
+    cols.push({
+      date: localDayKey(bStart.getTime()),
+      endDate: localDayKey(bEnd.getTime()),
+      granularity: 'month',
+      models: {},
+    });
+  }
+  for (const dk of activeDayKeys) {
+    const d = parseDayKey(dk);
+    if (!d) continue;
+    const mDiff = (d.getFullYear() - baseYear) * 12 + (d.getMonth() - baseMonth);
+    const idx = Math.floor(mDiff / monthStep);
+    if (idx >= 0 && idx < cols.length) {
+      mergeDayModelsInto(cols[idx].models, allDayModels[dk]);
+    }
+  }
+  return cols;
 }
 
 function resolveStepOutputTokens(st) {
@@ -704,12 +885,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     .filter((w) => w.tokens > 0 || w.sessions > 0)
     .sort((a, b) => b.tokens - a.tokens || a.id.localeCompare(b.id));
 
-  const chartSpan = rangeDays > 0 && rangeDays < HOME_CHART_DAYS ? rangeDays : HOME_CHART_DAYS;
-  const chartStart = rangeStartDayKey(chartSpan, nowDate);
-  const modelDays = Object.keys(allDayModels)
-    .filter((dk) => dk >= chartStart)
-    .sort()
-    .map((dk) => ({ date: dk, models: allDayModels[dk] }));
+  const modelDays = buildModelChartSeries(allDayModels, rangeDays, nowDate);
 
   return {
     ok: true,

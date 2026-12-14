@@ -9,6 +9,9 @@
   const HOME_HEAT_RAMP = [8, 28, 52, 76, 100];
   const HOME_HEAT_STEPS = HOME_HEAT_RAMP.length;
   const HOME_CHART_DAYS = 30;
+  const HOME_CHART_DAILY_MAX_DAYS = 45;
+  const HOME_CHART_WEEKLY_MAX_DAYS = 280;
+  const HOME_CHART_MONTHLY_MAX_BUCKETS = 45;
   const HOME_MODEL_ROWS = 6;
   const HOME_MODEL_COLOUR_COUNT = 10;
 
@@ -177,14 +180,173 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     return (pm ? b : a) + h12 + s;
   }
 
-  function homeShortDateFormat(langOrZh) {
-    return new Intl.DateTimeFormat(pick8('zh-CN,zh-TW,en-US,ja-JP,ko-KR,es-ES,fr-FR,de-DE'.split(','), langOrZh), { month: 'short', day: 'numeric' });
+  const LOCALE_TAGS = 'zh-CN,zh-TW,en-US,ja-JP,ko-KR,es-ES,fr-FR,de-DE'.split(',');
+
+  function homeShortDateFormat(langOrZh, withYear = false) {
+    return new Intl.DateTimeFormat(pick8(LOCALE_TAGS, langOrZh), withYear ? { month: 'short', day: 'numeric', year: '2-digit' } : { month: 'short', day: 'numeric' });
+  }
+
+  function homeMonthFormat(langOrZh, yearStyle = 'numeric') {
+    return new Intl.DateTimeFormat(pick8(LOCALE_TAGS, langOrZh), yearStyle ? { month: 'short', year: yearStyle } : { month: 'short' });
   }
 
   function homeShortDate(format, day) {
     const parts = String(day || '').split('-');
     if (parts.length !== 3) return String(day || '');
     return format.format(new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  }
+
+  function parseHomeDayKey(dayKey) {
+    const parts = String(dayKey || '').split('-');
+    if (parts.length !== 3) return null;
+    const y = Number(parts[0]), m = Number(parts[1]), d = Number(parts[2]);
+    if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null;
+    return new Date(y, m - 1, d, 12, 0, 0, 0);
+  }
+
+  function addHomeCalendarDays(date, deltaDays) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate() + deltaDays, 12, 0, 0, 0);
+  }
+
+  function diffHomeCalendarDays(a, b) {
+    return Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
+  }
+
+  function copyPositiveDayModels(src) {
+    const out = {};
+    if (!src || typeof src !== 'object') return out;
+    for (const [mId, val] of Object.entries(src)) {
+      const tok = toNum(val);
+      if (tok > 0) out[mId] = tok;
+    }
+    return out;
+  }
+
+  function mergePositiveDayModels(dst, src) {
+    if (!src || typeof src !== 'object') return;
+    for (const [mId, val] of Object.entries(src)) {
+      const tok = toNum(val);
+      if (tok > 0) dst[mId] = (dst[mId] || 0) + tok;
+    }
+  }
+
+  function buildHomeModelChartSeries(allDayModels, rangeDays, nowDate) {
+    if (!allDayModels || typeof allDayModels !== 'object') return [];
+    const activeDayKeys = Object.keys(allDayModels)
+      .filter((dk) => {
+        const m = allDayModels[dk];
+        if (!m || typeof m !== 'object') return false;
+        for (const v of Object.values(m)) if (toNum(v) > 0) return true;
+        return false;
+      })
+      .sort();
+    if (activeDayKeys.length === 0) return [];
+
+    const now = nowDate ? new Date(nowDate.getTime()) : new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
+    const todayKey = homeDayKey(today);
+
+    if (rangeDays > 0) {
+      const startDate = addHomeCalendarDays(today, -(rangeDays - 1));
+      const startKey = homeDayKey(startDate);
+      const inRangeKeys = activeDayKeys.filter((dk) => dk >= startKey);
+      if (inRangeKeys.length === 0) return [];
+      const lastActiveKey = inRangeKeys[inRangeKeys.length - 1];
+      const endDate = lastActiveKey > todayKey ? parseHomeDayKey(lastActiveKey) || today : today;
+      const totalDays = Math.max(1, diffHomeCalendarDays(startDate, endDate) + 1);
+      const cols = [];
+      for (let i = 0; i < totalDays; i++) {
+        const dk = homeDayKey(addHomeCalendarDays(startDate, i));
+        cols.push({ date: dk, endDate: dk, granularity: 'day', models: copyPositiveDayModels(allDayModels[dk]) });
+      }
+      return cols;
+    }
+
+    const firstDate = parseHomeDayKey(activeDayKeys[0]);
+    const lastActiveKey = activeDayKeys[activeDayKeys.length - 1];
+    const endDate = lastActiveKey > todayKey ? parseHomeDayKey(lastActiveKey) || today : today;
+    if (!firstDate) return [];
+
+    const spanDays = Math.max(1, diffHomeCalendarDays(firstDate, endDate) + 1);
+    if (spanDays <= HOME_CHART_DAILY_MAX_DAYS) {
+      const cols = [];
+      for (let i = 0; i < spanDays; i++) {
+        const dk = homeDayKey(addHomeCalendarDays(firstDate, i));
+        cols.push({ date: dk, endDate: dk, granularity: 'day', models: copyPositiveDayModels(allDayModels[dk]) });
+      }
+      return cols;
+    }
+
+    if (spanDays <= HOME_CHART_WEEKLY_MAX_DAYS) {
+      const firstMonOffset = (firstDate.getDay() + 6) % 7;
+      const gridStart = addHomeCalendarDays(firstDate, -firstMonOffset);
+      const totalWeeks = Math.floor(diffHomeCalendarDays(gridStart, endDate) / 7) + 1;
+      const cols = [];
+      for (let w = 0; w < totalWeeks; w++) {
+        const wStart = addHomeCalendarDays(gridStart, w * 7);
+        const wEnd = addHomeCalendarDays(wStart, 6);
+        const bStart = wStart < firstDate ? firstDate : wStart;
+        const bEnd = wEnd > endDate ? endDate : wEnd;
+        cols.push({ date: homeDayKey(bStart), endDate: homeDayKey(bEnd), granularity: 'week', models: {} });
+      }
+      for (const dk of activeDayKeys) {
+        const d = parseHomeDayKey(dk);
+        if (!d) continue;
+        const idx = Math.floor(diffHomeCalendarDays(gridStart, d) / 7);
+        if (idx >= 0 && idx < cols.length) mergePositiveDayModels(cols[idx].models, allDayModels[dk]);
+      }
+      return cols;
+    }
+
+    const totalMonths = (endDate.getFullYear() - firstDate.getFullYear()) * 12 + (endDate.getMonth() - firstDate.getMonth()) + 1;
+    const monthStep = totalMonths <= HOME_CHART_MONTHLY_MAX_BUCKETS ? 1 : 3;
+    const baseYear = firstDate.getFullYear();
+    const baseMonth = monthStep === 1 ? firstDate.getMonth() : Math.floor(firstDate.getMonth() / 3) * 3;
+    const bucketCount = Math.floor(((endDate.getFullYear() - baseYear) * 12 + (endDate.getMonth() - baseMonth)) / monthStep) + 1;
+    const cols = [];
+    for (let i = 0; i < bucketCount; i++) {
+      const startMonthIdx = baseMonth + i * monthStep;
+      const mStart = new Date(baseYear, startMonthIdx, 1, 12, 0, 0, 0);
+      const mEnd = new Date(baseYear, startMonthIdx + monthStep, 0, 12, 0, 0, 0);
+      const bStart = mStart < firstDate ? firstDate : mStart;
+      const bEnd = mEnd > endDate ? endDate : mEnd;
+      cols.push({ date: homeDayKey(bStart), endDate: homeDayKey(bEnd), granularity: 'month', models: {} });
+    }
+    for (const dk of activeDayKeys) {
+      const d = parseHomeDayKey(dk);
+      if (!d) continue;
+      const idx = Math.floor(((d.getFullYear() - baseYear) * 12 + (d.getMonth() - baseMonth)) / monthStep);
+      if (idx >= 0 && idx < cols.length) mergePositiveDayModels(cols[idx].models, allDayModels[dk]);
+    }
+    return cols;
+  }
+
+  function homeChartColumnLabel(col, langOrZh, spansYears = false, formatters = null) {
+    if (!col || !col.date) return '';
+    if (col.granularity === 'month') {
+      const mFmt = formatters?.monthAxis || homeMonthFormat(langOrZh, spansYears ? '2-digit' : '');
+      return homeShortDate(mFmt, col.date);
+    }
+    const dFmt = formatters?.dayAxis || homeShortDateFormat(langOrZh, spansYears);
+    return homeShortDate(dFmt, col.date);
+  }
+
+  function homeChartColumnTooltipDate(col, langOrZh, spansYears = false, formatters = null) {
+    if (!col || !col.date) return '';
+    if (col.granularity === 'month') {
+      const mFmt = formatters?.monthTip || homeMonthFormat(langOrZh, 'numeric');
+      const s = homeShortDate(mFmt, col.date);
+      if (col.endDate && col.endDate.slice(0, 7) !== col.date.slice(0, 7)) {
+        return `${s} – ${homeShortDate(mFmt, col.endDate)}`;
+      }
+      return s;
+    }
+    const dFmt = formatters?.dayTip || homeShortDateFormat(langOrZh, spansYears);
+    const s = homeShortDate(dFmt, col.date);
+    if (col.endDate && col.endDate !== col.date) {
+      return `${s} – ${homeShortDate(dFmt, col.endDate)}`;
+    }
+    return s;
   }
 
   function tsToMs(ts) {
@@ -525,13 +687,8 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       }
     }
 
-    // Chart columns (last 30d or 7d)
-    const chartSpan = rangeObj.days > 0 && rangeObj.days < HOME_CHART_DAYS ? rangeObj.days : HOME_CHART_DAYS;
-    const chartStart = homeRangeStart(chartSpan, nowDate);
-    const modelDays = Object.keys(allDayModels)
-      .filter((dk) => dk >= chartStart)
-      .sort()
-      .map((dk) => ({ date: dk, models: allDayModels[dk] }));
+    // Chart columns matching the selected range (7d daily, 30d daily, All auto-bucketed)
+    const modelDays = buildHomeModelChartSeries(allDayModels, rangeObj.days, nowDate);
 
     return {
       sessions: sessionSet.size,
@@ -805,7 +962,11 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     formatCompactTokens,
     formatHomeHour,
     homeShortDateFormat,
+    homeMonthFormat,
     homeShortDate,
+    buildHomeModelChartSeries,
+    homeChartColumnLabel,
+    homeChartColumnTooltipDate,
     isSubagentSummary,
     extractWorkspaceId,
     analyzeTrajectoryForUsage,

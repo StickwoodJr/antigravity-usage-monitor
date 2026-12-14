@@ -12,7 +12,11 @@ import {
   registerRemoteEndpoint,
   setRemoteSidecarHomeSnapshotInvoker,
 } from '../backend/endpoint-registry.mjs';
-import { buildPrismHomeSnapshot, warmRemoteSidecarHomeSnapshot } from '../backend/prism-home-adapter.mjs';
+import {
+  buildModelChartSeries,
+  buildPrismHomeSnapshot,
+  warmRemoteSidecarHomeSnapshot,
+} from '../backend/prism-home-adapter.mjs';
 import { backendHarness } from './backend-harness.mjs';
 import { createMockDom } from './mock-dom.mjs';
 import { normalizePrismAmbientIntensity } from '../shared/settings-normalization.mjs';
@@ -1452,6 +1456,257 @@ test('home-studio-panel.js handles concurrent binding calls, endpoint-aware cach
     assert.equal(pendingCalls.length, 3, 'endpointId change must trigger fresh snapshot fetch');
     sandboxWin.__agPrismHomeResolve(pendingCalls[2].id, makeSnap(42));
     await p3;
+  } finally {
+    ctl.dispose();
+  }
+});
+
+test('buildModelChartSeries and usage-core chart series scale accurately across 7d, 30d, and multi-month/year All ranges', () => {
+  const usageCoreSrc = fs.readFileSync(path.resolve(__dirname, '../prism/usage-core.js'), 'utf8');
+  const sb = { globalThis: null, window: null, Intl, Date, Math, Number, String, Array, Object, Map, Set, RegExp, BigInt };
+  sb.globalThis = sb;
+  sb.window = sb;
+  vm.runInNewContext(usageCoreSrc, sb);
+  const uc = sb.__agCsUsageCore;
+
+  const now = new Date(2026, 11, 14, 15, 0, 0, 0); // 2026-12-14
+  const multiMonthDays = {
+    '2026-08-03': { 'Gemini 3.8 Flash': 500_000_000 },
+    '2026-09-12': { 'Gemini 3.8 Flash': 400_000_000, 'Gemini 3.5 Flash': 200_000_000 },
+    '2026-11-20': { 'Gemini 4 Hydrogen': 120_000_000 },
+    '2026-12-10': { 'Gemini 4 Neon': 80_000_000 },
+    '2026-12-14': { 'Gemini 4 Neon': 40_000_000 },
+  };
+  const sumSeries = (cols) =>
+    cols.reduce((acc, c) => acc + Object.values(c.models || {}).reduce((s, v) => s + v, 0), 0);
+
+  for (const fn of [buildModelChartSeries, uc.buildHomeModelChartSeries]) {
+    const s7 = fn(multiMonthDays, 7, now);
+    assert.equal(s7.length, 7, '7d returns 7 continuous daily columns');
+    assert.equal(s7[0].date, '2026-12-08');
+    assert.equal(s7[6].date, '2026-12-14');
+    assert.equal(s7[0].granularity, 'day');
+    assert.equal(sumSeries(s7), 120_000_000);
+
+    const s30 = fn(multiMonthDays, 30, now);
+    assert.equal(s30.length, 30, '30d returns 30 continuous daily columns');
+    assert.equal(s30[0].date, '2026-11-15');
+    assert.equal(s30[29].date, '2026-12-14');
+    assert.equal(s30[0].granularity, 'day');
+    assert.equal(sumSeries(s30), 240_000_000);
+
+    const sAll = fn(multiMonthDays, 0, now);
+    assert.equal(sAll[0].granularity, 'week', 'multi-month All (~134d) auto-buckets weekly');
+    assert.equal(sAll[0].date, '2026-08-03');
+    assert.equal(sAll[sAll.length - 1].endDate, '2026-12-14');
+    assert.ok(sAll.length >= 18 && sAll.length <= 22, `expected ~20 weekly columns, got ${sAll.length}`);
+    assert.equal(sumSeries(sAll), 1_340_000_000, 'All preserves 100% of historical tokens');
+
+    // <=45d All stays daily and still exceeds 30d
+    const days40 = {
+      '2026-11-05': { 'Gemini 3.8 Flash': 10_000 },
+      '2026-12-14': { 'Gemini 4 Neon': 20_000 },
+    };
+    const sAll40 = fn(days40, 0, now);
+    assert.equal(sAll40.length, 40);
+    assert.equal(sAll40[0].granularity, 'day');
+    assert.equal(sAll40[0].date, '2026-11-05');
+
+    // >280d All auto-buckets monthly across years without losing tokens
+    const multiYearDays = {
+      '2025-10-15': { 'Gemini 3 Flash': 300_000_000 },
+      '2026-04-02': { 'Gemini 3.5 Flash': 500_000_000 },
+      '2026-12-14': { 'Gemini 4 Neon': 100_000_000 },
+    };
+    const sAllYear = fn(multiYearDays, 0, now);
+    assert.equal(sAllYear[0].granularity, 'month', 'multi-year All (>280d) auto-buckets monthly');
+    assert.equal(sAllYear.length, 15, 'Oct 2025 through Dec 2026 is 15 monthly buckets');
+    assert.equal(sAllYear[0].date, '2025-10-15');
+    assert.equal(sAllYear[sAllYear.length - 1].endDate, '2026-12-14');
+    assert.equal(sumSeries(sAllYear), 900_000_000);
+  }
+
+  // Verify aggregateUsageRollup produces distinct chart series for All vs 30d vs 7d
+  const rec = {
+    cascadeId: 'c1',
+    calls: 3,
+    days: {
+      '2026-08-03': { calls: 1, input: 100, output: 10, cacheRead: 0, cacheWrite: 0, total: 110, models: { 'Gemini 3.8 Flash': { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, total: 110, calls: 1 } } },
+      '2026-11-20': { calls: 1, input: 50, output: 5, cacheRead: 0, cacheWrite: 0, total: 55, models: { 'Gemini 4 Hydrogen': { input: 50, output: 5, cacheRead: 0, cacheWrite: 0, total: 55, calls: 1 } } },
+      '2026-12-14': { calls: 1, input: 20, output: 2, cacheRead: 0, cacheWrite: 0, total: 22, models: { 'Gemini 4 Neon': { input: 20, output: 2, cacheRead: 0, cacheWrite: 0, total: 22, calls: 1 } } },
+    },
+  };
+  const rAll = uc.aggregateUsageRollup([rec], 'all', 0.1, 'en', now);
+  const r30 = uc.aggregateUsageRollup([rec], '30d', 0.1, 'en', now);
+  const r7 = uc.aggregateUsageRollup([rec], '7d', 0.1, 'en', now);
+  assert.equal(rAll.modelDays[0].granularity, 'week');
+  assert.equal(rAll.modelDays[0].date, '2026-08-03');
+  assert.equal(r30.modelDays.length, 30);
+  assert.equal(r30.modelDays[0].date, '2026-11-15');
+  assert.equal(r7.modelDays.length, 7);
+  assert.equal(r7.modelDays[0].date, '2026-12-08');
+
+  // Verify tooltip & axis label formatting for weekly and monthly columns
+  assert.match(uc.homeChartColumnTooltipDate({ date: '2026-08-03', endDate: '2026-08-09', granularity: 'week' }, 'en', false), /Aug 3\s*–\s*Aug 9/);
+  assert.match(uc.homeChartColumnTooltipDate({ date: '2025-10-15', endDate: '2025-10-31', granularity: 'month' }, 'en', true), /Oct 2025/);
+});
+
+test('home-studio-panel.js updates Models chart and ignores stale responses when switching time scales', async () => {
+  const homeSrc = fs.readFileSync(HOME_STUDIO_PATH, 'utf8');
+  const usageCoreSrc = fs.readFileSync(path.resolve(__dirname, '../prism/usage-core.js'), 'utf8');
+  const dom = createMockDom();
+  const homeRoot = dom.document.createElement('div');
+  homeRoot.className = 'agy-home';
+  const greeting = dom.document.createElement('div');
+  greeting.setAttribute('data-testid', 'home-greeting');
+  homeRoot.appendChild(greeting);
+  dom.document.body.appendChild(homeRoot);
+
+  const pendingCalls = [];
+  const sandboxWin = {
+    document: dom.document,
+    __AG_USAGE_BRIDGE__: { endpointId: 'local' },
+    __agPrismHomeCall(raw) {
+      pendingCalls.push(JSON.parse(raw));
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    setTimeout,
+    clearTimeout,
+  };
+  const sandbox = {
+    window: sandboxWin,
+    globalThis: null,
+    document: dom.document,
+    Intl,
+    setTimeout,
+    clearTimeout,
+    Map,
+    Set,
+    Promise,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Array,
+    Object,
+    RegExp,
+    Error,
+    CustomEvent: class CustomEvent { constructor(type) { this.type = type; } },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(usageCoreSrc, sandbox);
+  vm.runInNewContext(homeSrc, sandbox);
+
+  const ctl = sandbox.__agPrismHomeStudioPanel.createHomeStudioPanelController({
+    usageCore: sandbox.__agCsUsageCore,
+    isDestroyed: () => false,
+    getHomeLayout: () => 'studio',
+    getLang: () => 'en',
+    uiText: () => ({}),
+    getDisplayName: () => 'Test',
+    ensureHooks: () => null,
+    canMountRealCanvas: () => false,
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+
+  const makeModelSnap = (range, cols) => ({
+    ok: true,
+    scope: 'remote-sidecar',
+    range,
+    rollup: {
+      sessions: 10,
+      activeSessions: 10,
+      archivedSessions: 0,
+      hasArchived: false,
+      subagentSessions: 0,
+      calls: 20,
+      tokens: 1000,
+      mainTokens: 1000,
+      subagentTokens: 0,
+      totalInput: 800,
+      cacheReadTokens: 400,
+      cacheHitRate: 0.5,
+      activeDays: 5,
+      peakHour: '2 PM',
+      model: 'Gemini 4 Neon',
+      grid: {
+        cells: [
+          { date: '2026-10-01', tokens: 100, level: 2 },
+          { date: '2026-12-10', tokens: 200, level: 3 },
+          { date: '2026-12-14', tokens: 300, level: 5 },
+        ],
+        peak: 300,
+      },
+      models: [{ id: 'Gemini 4 Neon', input: 800, output: 200, cacheRead: 400, cacheWrite: 0, tokens: 1000, subagentTokens: 0, calls: 20, sessions: 10, cacheHitRate: 0.5 }],
+      modelDays: cols,
+      workspaces: [],
+    },
+    quotas: { groups: [] },
+  });
+
+  const findAllByClass = (root, cls, acc = []) => {
+    if (!root) return acc;
+    if (String(root.className || '').split(/\s+/).includes(cls)) acc.push(root);
+    for (const ch of root.children || []) findAllByClass(ch, cls, acc);
+    return acc;
+  };
+  const findByAttr = (root, attr, val) => {
+    if (!root) return null;
+    if (root.getAttribute?.(attr) === val) return root;
+    for (const ch of root.children || []) {
+      const hit = findByAttr(ch, attr, val);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  try {
+    const pInit = ctl.refreshUsageRollup(false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls[0].input.range, 'all');
+    sandboxWin.__agPrismHomeResolve(
+      pendingCalls[0].id,
+      makeModelSnap('all', [
+        { date: '2026-08-03', endDate: '2026-08-09', granularity: 'week', models: { 'Gemini 4 Neon': 600 } },
+        { date: '2026-12-08', endDate: '2026-12-14', granularity: 'week', models: { 'Gemini 4 Neon': 400 } },
+      ])
+    );
+    await pInit;
+
+    // Overview heatmap: all cells are in-range when All is selected
+    const heatAll = findAllByClass(homeRoot, 'ag-cs-home-heat-cell');
+    assert.equal(heatAll.length, 3);
+    assert.equal(heatAll.filter((c) => c.getAttribute('data-out-range') === '1').length, 0);
+
+    // Switch to Models tab
+    findByAttr(homeRoot, 'data-tab', 'models').click();
+    assert.equal(findAllByClass(homeRoot, 'ag-cs-home-chart-col').length, 2, 'Models tab renders 2 weekly All columns');
+
+    // Click 7d range button even though KPI totals are identical: must re-fetch and re-render 7 columns!
+    findByAttr(homeRoot, 'data-range', '7d').click();
+    assert.equal(findByAttr(homeRoot, 'data-range', '7d').getAttribute('data-active'), '', '7d button activates immediately');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, 2);
+    assert.equal(pendingCalls[1].input.range, '7d');
+    const cols7 = Array.from({ length: 7 }, (_, i) => ({
+      date: `2026-12-${String(8 + i).padStart(2, '0')}`,
+      endDate: `2026-12-${String(8 + i).padStart(2, '0')}`,
+      granularity: 'day',
+      models: i === 6 ? { 'Gemini 4 Neon': 1000 } : {},
+    }));
+    sandboxWin.__agPrismHomeResolve(pendingCalls[1].id, makeModelSnap('7d', cols7));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(findAllByClass(homeRoot, 'ag-cs-home-chart-col').length, 7, 'Models chart updates to 7 daily columns even when KPI totals match');
+
+    // Switch back to Overview: Oct 1 cell must now be marked out-of-range under 7d
+    findByAttr(homeRoot, 'data-tab', 'overview').click();
+    const heat7 = findAllByClass(homeRoot, 'ag-cs-home-heat-cell');
+    assert.equal(heat7[0].getAttribute('data-out-range'), '1');
+    assert.equal(heat7[2].getAttribute('data-out-range'), null);
   } finally {
     ctl.dispose();
   }

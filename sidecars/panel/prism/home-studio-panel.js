@@ -532,7 +532,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           let snap = null;
           const pick = (v) => { if (hasUsableQuotas(v)) snap = v; };
           const tryPick = async (fn, ms) => pick(await withTimeout(fn, ms));
-          if (isFn(win.__agPrismHomeCall)) { const snapKeyAtCall = makeHomeSnapKey(win); const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force) }); if (hRes?.ok) { const keepRicherRemoteSidecar = backendSnapshot?.scope === 'remote-sidecar' && backendSnapKey === snapKeyAtCall && hRes.scope === 'remote' && Number(hRes.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0); if (hRes.rollup && !keepRicherRemoteSidecar) { backendSnapshot = hRes; backendSnapKey = snapKeyAtCall; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } pick(hRes.quotas); } }
+          if (isFn(win.__agPrismHomeCall)) { const snapKeyAtCall = makeHomeSnapKey(win); const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force) }); if (hRes?.ok) { const stillSameKey = makeHomeSnapKey(win) === snapKeyAtCall; const keepRicherRemoteSidecar = backendSnapshot?.scope === 'remote-sidecar' && backendSnapKey === snapKeyAtCall && hRes.scope === 'remote' && Number(hRes.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0); if (hRes.rollup && stillSameKey && !keepRicherRemoteSidecar) { backendSnapshot = hRes; backendSnapKey = snapKeyAtCall; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } pick(hRes.quotas); } }
           if (!hasUsableQuotas(snap) && isFn(hm) && !isPH) await tryPick(() => hm.call(host, req), 3000);
           if (!hasUsableQuotas(snap) && !telemetryOff) {
             if (isPH && isFn(hm)) await tryPick(() => hm.call(host, req), 10500);
@@ -594,12 +594,13 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           });
           if (!isDestroyed() && res?.ok && res.rollup) {
             gotRollup = true;
+            const stillSameKey = makeHomeSnapKey(winDirect) === wantKey;
             const keepRicherRemoteSidecar =
               backendSnapshot?.scope === 'remote-sidecar' &&
               backendSnapKey === wantKey &&
               res.scope === 'remote' &&
               Number(res.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0);
-            if (!keepRicherRemoteSidecar) {
+            if (stillSameKey && !keepRicherRemoteSidecar) {
               backendSnapshot = res;
               backendSnapKey = wantKey;
               cachedAggData = null;
@@ -609,6 +610,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
               usageDataEpoch += 1;
               usageRetryAttempt = 0;
               clearUsageRetry();
+            } else if (!stillSameKey) {
+              pendingUsageRefresh = true;
             }
             if (hasUsableQuotas(res.quotas)) {
               liveQuotaSnap = res.quotas;
@@ -1021,7 +1024,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const isQuotasTab = activeTab === 'quotas';
       const arch = toNum(data.archivedSessions);
       const hasArch = !!(data.hasArchived || arch > 0);
-      const renderKey = [curScope, backendSnapshot?.scope || '', lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? +quotaLoading : 0, isQuotasTab ? quotaEpoch : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate != null ? data.cacheHitRate.toFixed(3) : '-', data.activeDays, data.model || ''].join('|');
+      const colsMeta = Array.isArray(data.modelDays) ? data.modelDays : [];
+      const colsSig = `${colsMeta.length}:${colsMeta[0]?.date || ''}:${colsMeta[colsMeta.length - 1]?.date || ''}:${colsMeta[0]?.granularity || ''}`;
+      const renderKey = [curScope, backendSnapshot?.scope || '', backendSnapKey, usageDataEpoch, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? +quotaLoading : 0, isQuotasTab ? quotaEpoch : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate != null ? data.cacheHitRate.toFixed(3) : '-', data.activeDays, data.model || '', colsSig].join('|');
       if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
       lastPanelRenderKey = renderKey;
 
@@ -1079,7 +1084,14 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           }
           const ranges = dv(HC + 'ranges');
           for (const r of usageCore.HOME_RANGES) {
-            ap(ranges, bt(HC + 'range', usageCore.homeRangeLabel?.(r, lang) || r.labelEn, () => { activeRange = r.id; cachedAggData = null; if (isFn(getWin()?.__agPrismHomeCall)) void refreshUsageRollup(false); else renderHomePanel(); }, dAct('data-range', r.id, activeRange === r.id)));
+            ap(ranges, bt(HC + 'range', usageCore.homeRangeLabel?.(r, lang) || r.labelEn, () => {
+              if (activeRange === r.id) return;
+              activeRange = r.id;
+              cachedAggData = null;
+              cachedAggKey = '';
+              renderHomePanel();
+              if (isFn(getWin()?.__agPrismHomeCall)) void refreshUsageRollup(false);
+            }, dAct('data-range', r.id, activeRange === r.id)));
           }
           ap(headRight, ranges);
         }
@@ -1133,11 +1145,22 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
 
           const heat = dv(HC + 'heat', { ...(skeleton ? { 'data-skeleton': '' } : {}), 'data-local-only': '1', 'aria-label': effectiveScopeNote });
           const fmt = usageCore.homeShortDateFormat(lang);
+          const heatCells = Array.isArray(data.grid?.cells) ? data.grid.cells : [];
+          const rangeObj = usageCore.HOME_RANGES?.find?.((r) => r.id === activeRange);
+          const rangeDays = toNum(rangeObj?.days);
+          let heatRangeStart = null;
+          if (!skeleton && rangeDays > 0 && isFn(usageCore.homeRangeStart)) {
+            const lastCellDate = heatCells[heatCells.length - 1]?.date;
+            const parts = String(lastCellDate || '').split('-');
+            const refDate = parts.length === 3 ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0, 0) : new Date();
+            heatRangeStart = usageCore.homeRangeStart(rangeDays, refDate);
+          }
           const heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
-          for (const c of data.grid.cells) {
+          for (const c of heatCells) {
             const lv = String(c.level);
             const tip = skeleton ? '' : `${usageCore.homeShortDate(fmt, c.date)} — ${fmtTok(c.tokens)} ${tokUnit}`;
-            ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip }));
+            const outRange = Boolean(heatRangeStart && c.date && c.date < heatRangeStart);
+            ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip, ...(outRange ? { 'data-out-range': '1' } : null) }));
           }
           if (heatFrag !== heat) ap(heat, heatFrag);
           heatTipEl = markNoTr(sp(HC + 'heat-hint', { 'aria-hidden': 'true' }));
@@ -1151,7 +1174,16 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           if (models.length === 0) { ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${kH} ${ar})` : emptyMsg), makeLocalNote()); return; }
           const ids = models.map((m) => m.id);
           const columns = data.modelDays || [];
-          const fmt = usageCore.homeShortDateFormat(lang);
+          const firstYr = String(columns[0]?.date || '').slice(0, 4);
+          const lastYr = String(columns[columns.length - 1]?.endDate || columns[columns.length - 1]?.date || '').slice(0, 4);
+          const spansYears = Boolean(firstYr && lastYr && firstYr !== lastYr);
+          const fmt = usageCore.homeShortDateFormat(lang, spansYears);
+          const chartFmts = {
+            dayAxis: fmt,
+            dayTip: fmt,
+            monthAxis: isFn(usageCore.homeMonthFormat) ? usageCore.homeMonthFormat(lang, spansYears ? '2-digit' : '') : fmt,
+            monthTip: isFn(usageCore.homeMonthFormat) ? usageCore.homeMonthFormat(lang, 'numeric') : fmt,
+          };
           for (const col of columns) for (const id of Object.keys(col.models || {})) ids.push(id);
           const baseColours = modelColours(ids);
           const colourSpecs = resolveHomeModelColours(ids, baseColours);
@@ -1163,7 +1195,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             const dayTotals = [];
             for (let ci = 0; ci < columns.length; ci++) {
               let sum = 0;
-              for (const t of Object.values(columns[ci].models)) sum += t;
+              for (const t of Object.values(columns[ci].models || {})) sum += t;
               dayTotals.push(sum);
               if (sum > peak) { peak = sum; peakIdx = ci; }
             }
@@ -1179,9 +1211,12 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             for (let ci = 0; ci < columns.length; ci++) {
               const col = columns[ci], dayTotal = dayTotals[ci];
               const colEl = sp(cC + 'col');
-              colEl.title = `${usageCore.homeShortDate(fmt, col.date)} · ${fmtTok(dayTotal)}`;
+              const tipDate = isFn(usageCore.homeChartColumnTooltipDate)
+                ? usageCore.homeChartColumnTooltipDate(col, lang, spansYears, chartFmts)
+                : usageCore.homeShortDate(fmt, col.date);
+              colEl.title = `${tipDate} · ${fmtTok(dayTotal)}`;
               colEl.style.height = `${top > 0 ? (dayTotal / top) * 100 : 0}%`;
-              for (const [mId, tok] of Object.entries(col.models).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+              for (const [mId, tok] of Object.entries(col.models || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
                 const seg = applyModelSwatchColor(sp(cC + 'seg'), colourSpecs[mId] || { idx: baseColours[mId] ?? 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow);
                 seg.style.height = `${dayTotal > 0 ? (tok / dayTotal) * 100 : 0}%`;
                 ap(colEl, seg);
@@ -1214,15 +1249,21 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             }
             const axis = dv(cC + 'axis');
             ap(panel, ap(dv(HC + 'chart'), plot, axis));
-            G.requestAnimationFrame?.(() => {
+            const paintAxis = () => {
               if (isDestroyed() || !axis.isConnected) return;
-              const labels = columns.map((c) => usageCore.homeShortDate(fmt, c.date));
+              const labels = columns.map((c) => (
+                isFn(usageCore.homeChartColumnLabel)
+                  ? usageCore.homeChartColumnLabel(c, lang, spansYears, chartFmts)
+                  : usageCore.homeShortDate(fmt, c.date)
+              ));
               const ticks = usageCore.homeChartTicks(labels.map((l) => Math.max(32, l.length * 6.5)), plot.clientWidth || 420);
               runGuardedMut(() => {
                 axis.innerHTML = '';
                 for (const tk of ticks) { const lb = sp(cC + 'label', labels[tk.index]); lb.style.left = `${tk.left}px`; ap(axis, lb); }
               });
-            });
+            };
+            if (isFn(G.requestAnimationFrame)) G.requestAnimationFrame(paintAxis);
+            else paintAxis();
           }
 
           const totalAll = models.reduce((s, m) => s + m.tokens, 0);
