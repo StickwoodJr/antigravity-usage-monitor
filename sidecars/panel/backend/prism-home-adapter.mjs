@@ -7,11 +7,15 @@
  * Adapted for antigravity-usage-monitor (GPL-3.0-only) on 2026-11-26.
  */
 
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 import { hostname as getOsHostname } from 'node:os';
-import { loadSettings } from './config.mjs';
+import { join } from 'node:path';
+import { DATA_DIR, loadJson, loadSettings, saveJsonAsync } from './config.mjs';
 import {
   getEndpointCacheStore,
   getRemoteSidecarHomeSnapshotInvoker,
+  listRegisteredRemoteEndpoints,
 } from './endpoint-registry.mjs';
 import { loadExternalDeepStatsCache } from './local-scanner.mjs';
 import { createStepModelResolver, resolveModelInfo } from './model-pricing.mjs';
@@ -24,9 +28,233 @@ const HOME_HEAT_WEEKS = 26;
 const HOME_HEAT_STEPS = 5;
 const HOME_CHART_DAYS = 30;
 const REMOTE_SIDECAR_HOME_CACHE_TTL_MS = 15 * 60 * 1000;
+const REMOTE_SIDECAR_HOME_DISK_TTL_MS = 24 * 60 * 60 * 1000;
 const REMOTE_SIDECAR_HOME_TIMEOUT_MS = 10000;
+const REMOTE_HOME_WARMUP_FRESH_MS = 2 * 60 * 1000;
+const REMOTE_HOME_WARMUP_MISS_COOLDOWN_MS = 25 * 1000;
 const HOME_TELEMETRY_BUDGET_WARM_CACHE_MS = 3500;
 const HOME_TELEMETRY_BUDGET_EMPTY_CACHE_MS = 5500;
+const REMOTE_HOME_DISK_FILE_PREFIX = 'home-snap-';
+const REMOTE_HOME_DISK_MAX_ENTRIES = 12;
+
+function resolveRemoteHomeCacheDir(opts = {}) {
+  if (typeof opts?.remoteHomeCacheDir === 'string' && opts.remoteHomeCacheDir.trim()) {
+    return opts.remoteHomeCacheDir.trim();
+  }
+  return join(DATA_DIR, 'remote_caches');
+}
+
+function normalizeRemoteHostKey(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function buildRemoteHomeSnapFilePath(hostKey, cacheDir) {
+  const clean = normalizeRemoteHostKey(hostKey);
+  if (!clean || !cacheDir) return '';
+  const safePrefix =
+    clean
+      .replace(/[^a-z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || 'remote';
+  const hash = createHash('sha256').update(clean).digest('hex').slice(0, 12);
+  return join(cacheDir, `${REMOTE_HOME_DISK_FILE_PREFIX}${safePrefix}-${hash}.json`);
+}
+
+function hostKeysMatch(a, b) {
+  const ka = normalizeRemoteHostKey(a);
+  const kb = normalizeRemoteHostKey(b);
+  if (!ka || !kb) return false;
+  if (ka === kb || ka.includes(kb) || kb.includes(ka)) return true;
+  const cleanA = ka.replace(/^ssh:\/\//, '').replace(/:\d+$/, '').split('@').pop() || '';
+  const cleanB = kb.replace(/^ssh:\/\//, '').replace(/:\d+$/, '').split('@').pop() || '';
+  const shortA = cleanA.split('.')[0];
+  const shortB = cleanB.split('.')[0];
+  return Boolean(shortA && shortB && shortA === shortB);
+}
+
+function persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalizedSnap, nowMs, cacheDir) {
+  const hostKey = normalizeRemoteHostKey(
+    endpoint?.stableHostKey || endpoint?.discoveredRemoteHostname || normalizedSnap?.hostMeta?.hostname
+  );
+  if (!hostKey || !cacheDir) return;
+  const filePath = buildRemoteHomeSnapFilePath(hostKey, cacheDir);
+  if (!filePath) return;
+
+  try {
+    const existing = loadJson(filePath, null);
+    const prevSnapshots =
+      existing && typeof existing === 'object' && existing.snapshots && typeof existing.snapshots === 'object'
+        ? { ...existing.snapshots }
+        : {};
+    if (endpoint?.remoteSidecarHomeCache instanceof Map) {
+      for (const [k, rec] of endpoint.remoteSidecarHomeCache.entries()) {
+        if (!rec?.snapshot || typeof rec.snapshot !== 'object') continue;
+        const prevTs = Number(prevSnapshots[k]?.fetchedAtMs || 0);
+        const recTs = Number(rec.fetchedAtMs || 0);
+        if (recTs >= prevTs) {
+          prevSnapshots[k] = {
+            fetchedAtMs: recTs || nowMs,
+            snapshot: rec.snapshot,
+          };
+        }
+      }
+    }
+    prevSnapshots[cacheKey] = {
+      fetchedAtMs: nowMs,
+      snapshot: normalizedSnap,
+    };
+    const keys = Object.keys(prevSnapshots);
+    if (keys.length > REMOTE_HOME_DISK_MAX_ENTRIES) {
+      keys
+        .sort((k1, k2) => Number(prevSnapshots[k1]?.fetchedAtMs || 0) - Number(prevSnapshots[k2]?.fetchedAtMs || 0))
+        .slice(0, keys.length - REMOTE_HOME_DISK_MAX_ENTRIES)
+        .forEach((k) => {
+          delete prevSnapshots[k];
+        });
+    }
+    const workspaceIds = Array.isArray(normalizedSnap?.rollup?.workspaces)
+      ? normalizedSnap.rollup.workspaces.map((w) => String(w?.id || '').trim()).filter(Boolean).slice(0, 32)
+      : Array.isArray(existing?.workspaceIds)
+        ? existing.workspaceIds
+        : [];
+    const payload = {
+      schemaVersion: 1,
+      savedAtMs: nowMs,
+      hostname: String(normalizedSnap?.hostMeta?.hostname || existing?.hostname || '').trim(),
+      stableHostKey: String(endpoint?.stableHostKey || existing?.stableHostKey || '').trim(),
+      workspaceIds,
+      snapshots: prevSnapshots,
+    };
+    void saveJsonAsync(filePath, payload);
+  } catch {
+    // Disk persistence is best-effort
+  }
+}
+
+function hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir) {
+  if (!endpoint || endpoint.remoteSidecarHomeDiskHydrated) return false;
+  endpoint.remoteSidecarHomeDiskHydrated = true;
+  if (!cacheDir || !existsSync(cacheDir)) return false;
+
+  const sidecarCache =
+    endpoint.remoteSidecarHomeCache instanceof Map ? endpoint.remoteSidecarHomeCache : null;
+  if (!sidecarCache) return false;
+
+  let files = [];
+  try {
+    files = readdirSync(cacheDir).filter(
+      (name) => name.startsWith(REMOTE_HOME_DISK_FILE_PREFIX) && name.endsWith('.json')
+    );
+  } catch {
+    return false;
+  }
+  if (files.length === 0) return false;
+
+  const records = [];
+  for (const name of files) {
+    const rec = loadJson(join(cacheDir, name), null);
+    if (!rec || typeof rec !== 'object' || !rec.snapshots || typeof rec.snapshots !== 'object') continue;
+    if (nowMs - Number(rec.savedAtMs || 0) >= REMOTE_SIDECAR_HOME_DISK_TTL_MS) continue;
+    records.push(rec);
+  }
+  if (records.length === 0) return false;
+
+  const targetHostHints = [
+    endpoint.stableHostKey,
+    endpoint.discoveredRemoteHostname,
+    endpoint.hasStableHostKey ? endpoint.label : '',
+  ].filter(Boolean);
+
+  let matched = null;
+  if (targetHostHints.length > 0) {
+    matched = records.find((rec) =>
+      targetHostHints.some(
+        (hint) => hostKeysMatch(hint, rec.stableHostKey) || hostKeysMatch(hint, rec.hostname)
+      )
+    );
+  } else if (listRegisteredRemoteEndpoints().length <= 1 && records.length === 1) {
+    // Single active remote SSH window with ephemeral port (e.g. SSH:<port>): safe to hydrate sole saved host
+    matched = records[0];
+  }
+  if (!matched) return false;
+
+  let loadedAny = false;
+  for (const [k, entry] of Object.entries(matched.snapshots)) {
+    const fetchedAtMs = Number(entry?.fetchedAtMs || matched.savedAtMs || 0);
+    if (
+      !entry?.snapshot ||
+      typeof entry.snapshot !== 'object' ||
+      !entry.snapshot.rollup ||
+      nowMs - fetchedAtMs >= REMOTE_SIDECAR_HOME_DISK_TTL_MS
+    ) {
+      continue;
+    }
+    if (!sidecarCache.has(k)) {
+      sidecarCache.set(k, {
+        snapshot: {
+          ...entry.snapshot,
+          ok: true,
+          scope: 'remote-sidecar',
+          endpoint: {
+            id: endpoint.id || 'remote',
+            isRemote: true,
+          },
+        },
+        fetchedAtMs,
+        fromDiskCache: true,
+      });
+      loadedAny = true;
+    }
+  }
+  if (loadedAny && matched.hostname && !endpoint.discoveredRemoteHostname) {
+    endpoint.discoveredRemoteHostname = String(matched.hostname).trim();
+  }
+  return loadedAny;
+}
+
+function mergeLiveEndpointQuotas(snapshot, endpoint, nowMs) {
+  const liveQuotas = endpoint?.quotaSummaryCache?.data;
+  if (!liveQuotas || !Array.isArray(liveQuotas.pools) || liveQuotas.pools.length === 0) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    quotas: {
+      groups: toStudioQuotaGroups(liveQuotas, nowMs),
+      meta: liveQuotas.meta || snapshot?.quotas?.meta || null,
+      activePool: liveQuotas.activePool || snapshot?.quotas?.activePool || null,
+    },
+  };
+}
+
+function storeRemoteSidecarHomeCacheEntry(endpoint, cacheKey, remoteSnap, nowMs, cacheDir) {
+  const normalized = {
+    ...remoteSnap,
+    ok: true,
+    scope: 'remote-sidecar',
+    fromSidecarCache: false,
+    fromDiskCache: false,
+    endpoint: {
+      id: endpoint?.id || 'remote',
+      isRemote: true,
+    },
+  };
+  const snapHost = String(remoteSnap?.hostMeta?.hostname || '').trim();
+  if (endpoint && snapHost) {
+    endpoint.discoveredRemoteHostname = snapHost;
+  }
+  const sidecarCache =
+    endpoint?.remoteSidecarHomeCache instanceof Map ? endpoint.remoteSidecarHomeCache : null;
+  if (sidecarCache) {
+    if (sidecarCache.size >= 24 && !sidecarCache.has(cacheKey)) {
+      const oldestKey = sidecarCache.keys().next().value;
+      if (oldestKey !== undefined) sidecarCache.delete(oldestKey);
+    }
+    sidecarCache.set(cacheKey, { snapshot: normalized, fetchedAtMs: nowMs, fromDiskCache: false });
+  }
+  persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalized, nowMs, cacheDir);
+  return normalized;
+}
 
 async function awaitWithBudget(promiseFactory, budgetMs) {
   let timer = 0;
@@ -211,6 +439,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
 
   if (isRemote) {
     const cacheKey = `${rangeId}|${workspaceFilter || 'all'}|${+includeArchived}`;
+    const cacheDir = resolveRemoteHomeCacheDir(opts);
     const sidecarCache =
       endpoint?.remoteSidecarHomeCache instanceof Map ? endpoint.remoteSidecarHomeCache : null;
     const invoker =
@@ -231,41 +460,35 @@ export async function buildPrismHomeSnapshot(opts = {}) {
           REMOTE_SIDECAR_HOME_TIMEOUT_MS
         );
         if (remoteSnap && remoteSnap.ok === true && remoteSnap.rollup && typeof remoteSnap.rollup === 'object') {
-          const normalized = {
-            ...remoteSnap,
-            ok: true,
-            scope: 'remote-sidecar',
-            fromSidecarCache: false,
-            endpoint: {
-              id: endpoint?.id || 'remote',
-              isRemote: true,
-            },
-          };
-          if (sidecarCache) {
-            if (sidecarCache.size >= 24 && !sidecarCache.has(cacheKey)) {
-              const oldestKey = sidecarCache.keys().next().value;
-              if (oldestKey !== undefined) sidecarCache.delete(oldestKey);
-            }
-            sidecarCache.set(cacheKey, { snapshot: normalized, fetchedAtMs: nowMs });
-          }
-          return normalized;
+          return storeRemoteSidecarHomeCacheEntry(endpoint, cacheKey, remoteSnap, nowMs, cacheDir);
         }
       } catch {
         // Fallback to cache or desktop-synced remote endpoint snapshot
       }
     }
     if (!opts.force && sidecarCache) {
+      if (sidecarCache.size === 0 && !endpoint?.remoteSidecarHomeDiskHydrated) {
+        hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir);
+      }
       const cached = sidecarCache.get(cacheKey);
+      const ttlMs = cached?.fromDiskCache
+        ? REMOTE_SIDECAR_HOME_DISK_TTL_MS
+        : REMOTE_SIDECAR_HOME_CACHE_TTL_MS;
       if (
         cached?.snapshot &&
-        nowMs - Number(cached.fetchedAtMs || 0) < REMOTE_SIDECAR_HOME_CACHE_TTL_MS
+        nowMs - Number(cached.fetchedAtMs || 0) < ttlMs
       ) {
-        return {
-          ...cached.snapshot,
-          scope: 'remote-sidecar',
-          fromSidecarCache: true,
-          cachedAtMs: cached.fetchedAtMs,
-        };
+        return mergeLiveEndpointQuotas(
+          {
+            ...cached.snapshot,
+            scope: 'remote-sidecar',
+            fromSidecarCache: true,
+            fromDiskCache: Boolean(cached.fromDiskCache),
+            cachedAtMs: cached.fetchedAtMs,
+          },
+          endpoint,
+          nowMs
+        );
       }
     }
   }
@@ -530,4 +753,112 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     activeConversationId: telemetry?.activeConversation?.cascadeId || '',
     settings: effectiveSettings || null,
   };
+}
+
+/**
+ * Proactively warms a remote endpoint's `remoteSidecarHomeCache` (and disk persistence) while
+ * its Usage Monitor sidecar iframe is mounted (typically on conversation views before the user
+ * returns to the Home screen where Antigravity unmounts the right auxiliary sidecar pane).
+ *
+ * @param {object|null|undefined} endpoint
+ * @param {{
+ *   force?: boolean,
+ *   ranges?: string[],
+ *   remoteSidecarInvoker?: Function,
+ *   remoteHomeCacheDir?: string,
+ *   timeoutMs?: number,
+ * }} [opts]
+ * @returns {Promise<object|null>}
+ */
+export async function warmRemoteSidecarHomeSnapshot(endpoint, opts = {}) {
+  if (!endpoint || !endpoint.isRemote) return null;
+  if (endpoint.remoteHomeWarmupPromise) {
+    return endpoint.remoteHomeWarmupPromise;
+  }
+
+  const invoker =
+    typeof opts.remoteSidecarInvoker === 'function'
+      ? opts.remoteSidecarInvoker
+      : getRemoteSidecarHomeSnapshotInvoker();
+  if (typeof invoker !== 'function') return null;
+
+  const sidecarCache =
+    endpoint.remoteSidecarHomeCache instanceof Map ? endpoint.remoteSidecarHomeCache : null;
+  const nowMs = Date.now();
+  const force = Boolean(opts.force);
+  const allKey = 'all|all|1';
+
+  if (!force) {
+    const existingAll = sidecarCache?.get(allKey);
+    if (
+      existingAll?.snapshot &&
+      !existingAll.fromDiskCache &&
+      nowMs - Number(existingAll.fetchedAtMs || 0) < REMOTE_HOME_WARMUP_FRESH_MS
+    ) {
+      return existingAll.snapshot;
+    }
+    if (
+      Number(endpoint.lastRemoteHomeWarmupMissAtMs || 0) > 0 &&
+      nowMs - Number(endpoint.lastRemoteHomeWarmupMissAtMs) < REMOTE_HOME_WARMUP_MISS_COOLDOWN_MS
+    ) {
+      return null;
+    }
+  }
+
+  const cacheDir = resolveRemoteHomeCacheDir(opts);
+  const timeoutMs = Math.max(1500, Number(opts.timeoutMs) || REMOTE_SIDECAR_HOME_TIMEOUT_MS);
+  const ranges = Array.isArray(opts.ranges) && opts.ranges.length > 0 ? opts.ranges : ['all', '30d', '7d'];
+
+  const run = (async () => {
+    let primarySnap = null;
+    for (const rangeId of ranges) {
+      const key = `${rangeId}|all|1`;
+      if (!force && rangeId !== 'all') {
+        const prev = sidecarCache?.get(key);
+        if (
+          prev?.snapshot &&
+          !prev.fromDiskCache &&
+          Date.now() - Number(prev.fetchedAtMs || 0) < REMOTE_HOME_WARMUP_FRESH_MS
+        ) {
+          continue;
+        }
+      }
+      try {
+        const raw = await invoker(
+          endpoint,
+          {
+            range: rangeId,
+            workspace: 'all',
+            includeArchived: true,
+            force: false,
+            conversationId: '',
+          },
+          timeoutMs
+        );
+        if (raw && raw.ok === true && raw.rollup && typeof raw.rollup === 'object') {
+          const stored = storeRemoteSidecarHomeCacheEntry(endpoint, key, raw, Date.now(), cacheDir);
+          if (rangeId === 'all' || !primarySnap) {
+            primarySnap = stored;
+          }
+          endpoint.lastRemoteHomeWarmupMissAtMs = 0;
+        } else if (rangeId === 'all') {
+          endpoint.lastRemoteHomeWarmupMissAtMs = Date.now();
+          return null;
+        }
+      } catch {
+        if (rangeId === 'all') {
+          endpoint.lastRemoteHomeWarmupMissAtMs = Date.now();
+          return null;
+        }
+      }
+    }
+    return primarySnap;
+  })().finally(() => {
+    if (endpoint.remoteHomeWarmupPromise === run) {
+      endpoint.remoteHomeWarmupPromise = null;
+    }
+  });
+
+  endpoint.remoteHomeWarmupPromise = run;
+  return run;
 }

@@ -12,7 +12,7 @@ import {
   registerRemoteEndpoint,
   setRemoteSidecarHomeSnapshotInvoker,
 } from '../backend/endpoint-registry.mjs';
-import { buildPrismHomeSnapshot } from '../backend/prism-home-adapter.mjs';
+import { buildPrismHomeSnapshot, warmRemoteSidecarHomeSnapshot } from '../backend/prism-home-adapter.mjs';
 import { backendHarness } from './backend-harness.mjs';
 import { createMockDom } from './mock-dom.mjs';
 import { normalizePrismAmbientIntensity } from '../shared/settings-normalization.mjs';
@@ -1177,12 +1177,155 @@ test('prism style.css prevents descender clipping on model and permissions selec
   );
   assert.match(
     css,
-    /\[data-testid="model-selector-trigger"\]>span:not\(\.ag-cs-model-glyph\):not\(\.ag-pp-mini-keycap\)\{[^}]*line-height:20px !important;[^}]*overflow:hidden !important;[^}]*& span\{line-height:inherit !important;\}/
+    /\[data-testid="model-selector-trigger"\]>span:not\(\.ag-cs-model-glyph\):not\(\.ag-pp-mini-keycap\)\{[^}]*line-height:20px !important;overflow-x:clip !important;overflow-y:visible !important;[^}]*& span\{line-height:inherit !important;\}/
   );
   assert.match(
     css,
-    /\[data-testid="permissions-selector-trigger"\]>span\{[^}]*line-height:20px !important;/
+    /\[data-testid="permissions-selector-trigger"\]>span\{[^}]*line-height:20px !important;overflow-x:clip !important;overflow-y:visible !important;/
   );
+});
+
+test('warmRemoteSidecarHomeSnapshot persists to disk and hydrates ephemeral SSH endpoints across restarts with live quotas', async () => {
+  const tmpCacheDir = mkdtempSync(path.join(tmpdir(), 'ag-remote-home-snap-'));
+  clearRemoteEndpointRegistry();
+  setRemoteSidecarHomeSnapshotInvoker(null);
+  try {
+    const epBeforeRestart = registerRemoteEndpoint({
+      origin: 'https://127.0.0.1:46087',
+      baseUrl: 'https://127.0.0.1:46087',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-1',
+      label: 'SSH:46087',
+      stableHostKey: '',
+    });
+
+    const calledRanges = [];
+    const makeRemotePayload = (range, sessions) => ({
+      ok: true,
+      scope: 'local',
+      hostMeta: { hostname: 'homelab-ubuntu', isHeadlessRemote: true },
+      cachedSessions: sessions,
+      range,
+      workspace: 'all',
+      includeArchived: true,
+      fetchedAtMs: Date.now(),
+      rollup: {
+        sessions,
+        activeSessions: sessions - 5,
+        archivedSessions: 5,
+        hasArchived: true,
+        subagentSessions: 4,
+        calls: sessions * 20,
+        tokens: sessions * 1_000_000,
+        mainTokens: sessions * 900_000,
+        subagentTokens: sessions * 100_000,
+        totalInput: sessions * 800_000,
+        cacheReadTokens: sessions * 700_000,
+        cacheHitRate: 0.875,
+        activeDays: 42,
+        peakHour: '2 PM',
+        model: 'Gemini 4 Neon',
+        grid: { cells: [], peak: 0 },
+        models: [],
+        modelDays: [],
+        workspaces: [{ id: 'Homelab', path: '/home/user/Homelab', tokens: 1000, sessions }],
+      },
+      quotas: { groups: [], meta: null, activePool: null },
+      activeConversationId: '',
+      settings: null,
+    });
+
+    const warmed = await warmRemoteSidecarHomeSnapshot(epBeforeRestart, {
+      remoteHomeCacheDir: tmpCacheDir,
+      remoteSidecarInvoker: async (_ep, params) => {
+        calledRanges.push(params.range);
+        const sessions = params.range === 'all' ? 215 : params.range === '30d' ? 88 : 24;
+        return makeRemotePayload(params.range, sessions);
+      },
+    });
+    assert.equal(warmed?.scope, 'remote-sidecar');
+    assert.equal(warmed?.rollup?.sessions, 215);
+    assert.deepEqual(calledRanges, ['all', '30d', '7d']);
+
+    // Allow async atomic disk writes to settle
+    await new Promise((r) => setTimeout(r, 80));
+    const savedFiles = fs.readdirSync(tmpCacheDir).filter((f) => f.startsWith('home-snap-'));
+    assert.equal(savedFiles.length, 1);
+
+    // Simulate Windows restart + new ephemeral SSH forwarded port (SSH:51234) with sidebar closed
+    clearRemoteEndpointRegistry();
+    const epAfterRestart = registerRemoteEndpoint({
+      origin: 'https://127.0.0.1:51234',
+      baseUrl: 'https://127.0.0.1:51234',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-2',
+      label: 'SSH:51234',
+      stableHostKey: '',
+    });
+    epAfterRestart.quotaSummaryCache.data = {
+      pools: [
+        {
+          poolKey: 'gemini',
+          poolLabel: 'Gemini',
+          family: 'Gemini',
+          has5h: true,
+          remainingFraction: 0.82,
+          resetTime: null,
+        },
+      ],
+    };
+
+    const hydratedAll = await buildPrismHomeSnapshot({
+      range: 'all',
+      includeArchived: true,
+      endpoint: epAfterRestart,
+      remoteHomeCacheDir: tmpCacheDir,
+      remoteSidecarInvoker: async () => null,
+    });
+    assert.equal(hydratedAll.scope, 'remote-sidecar');
+    assert.equal(hydratedAll.fromSidecarCache, true);
+    assert.equal(hydratedAll.fromDiskCache, true);
+    assert.equal(hydratedAll.rollup.sessions, 215);
+    assert.equal(hydratedAll.quotas.groups.length, 1, 'live quotas merged into disk-cached snapshot');
+    assert.equal(hydratedAll.quotas.groups[0].fiveHour.remainingFraction, 0.82);
+
+    const hydrated30d = await buildPrismHomeSnapshot({
+      range: '30d',
+      includeArchived: true,
+      endpoint: epAfterRestart,
+      remoteHomeCacheDir: tmpCacheDir,
+      remoteSidecarInvoker: async () => null,
+    });
+    assert.equal(hydrated30d.scope, 'remote-sidecar');
+    assert.equal(hydrated30d.rollup.sessions, 88);
+
+    // Multi-host safety: when 2 ephemeral SSH endpoints exist without stableHostKey, do not cross-hydrate
+    clearRemoteEndpointRegistry();
+    const epMultiA = registerRemoteEndpoint({
+      origin: 'https://127.0.0.1:52001',
+      baseUrl: 'https://127.0.0.1:52001',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-a',
+      label: 'SSH:52001',
+      stableHostKey: '',
+    });
+    registerRemoteEndpoint({
+      origin: 'https://127.0.0.1:52002',
+      baseUrl: 'https://127.0.0.1:52002',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-b',
+      label: 'SSH:52002',
+      stableHostKey: '',
+    });
+    const multiSnap = await buildPrismHomeSnapshot({
+      range: 'all',
+      includeArchived: true,
+      endpoint: epMultiA,
+      remoteHomeCacheDir: tmpCacheDir,
+      remoteSidecarInvoker: async () => null,
+    });
+    assert.equal(multiSnap.scope, 'remote');
+  } finally {
+    clearRemoteEndpointRegistry();
+    setRemoteSidecarHomeSnapshotInvoker(null);
+    rmSync(tmpCacheDir, { recursive: true, force: true });
+  }
 });
 
 test('home-studio-panel.js handles concurrent binding calls, endpoint-aware cache keys, and skeleton recovery', async () => {

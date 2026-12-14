@@ -2623,6 +2623,24 @@
     } catch {}
   };
 
+  let lastRemoteWarmupTriggerAt = 0;
+  const onWinMessage = (ev) => {
+    try {
+      if (destroyed || !ev) return;
+      const d = ev.data;
+      if (!d || typeof d !== 'object' || d.type !== 'ag-usage-monitor:sidecar-ready') return;
+      const epId = String(W.__AG_USAGE_BRIDGE__?.endpointId || 'local').trim() || 'local';
+      if (epId === 'local' || !isFn(W.__agPrismHomeCall)) return;
+      const now = Date.now();
+      if (now - lastRemoteWarmupTriggerAt < 8000) return;
+      lastRemoteWarmupTriggerAt = now;
+      W.__agPrismHomeCall(JSON.stringify({
+        id: 820000000 + (now % 9000000),
+        input: { action: 'warm-remote-cache', force: true },
+      }));
+    } catch {}
+  };
+
   const onWinStorage = (ev) => {
     try {
       if (destroyed || !ev) return;
@@ -3064,6 +3082,7 @@
     ['keydown', onWinKeyDown, true],
     ['click', onWinClick, true],
     ['storage', onWinStorage, false],
+    ['message', onWinMessage, false],
     ['blur', onWinBlur, false],
     ['focus', clearWinBlur, false],
   ];

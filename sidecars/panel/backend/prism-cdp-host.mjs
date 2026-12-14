@@ -52,7 +52,7 @@ import {
 } from './config.mjs';
 import { resolveEndpointContext } from './endpoint-registry.mjs';
 import { recordBackendPerfSpan } from './perf-telemetry-store.mjs';
-import { buildPrismHomeSnapshot } from './prism-home-adapter.mjs';
+import { buildPrismHomeSnapshot, warmRemoteSidecarHomeSnapshot } from './prism-home-adapter.mjs';
 import { resolveDevToolsPortCandidates } from './window-bridge.mjs';
 
 function persistNormalizedSettings(rawSettings) {
@@ -716,6 +716,25 @@ export function createPrismCdpHost(options = {}) {
             error: ctx.error,
             retryable: Boolean(ctx.retryable),
           });
+          return;
+        }
+        if (input.action === 'warm-remote-cache') {
+          if (ctx.endpoint?.isRemote) {
+            const snap = await warmRemoteSidecarHomeSnapshot(ctx.endpoint, {
+              force: Boolean(input.force),
+            });
+            await resolveSessionRpc(session, '__agPrismHomeResolve', reqId, {
+              ok: Boolean(snap),
+              warmed: Boolean(snap),
+              scope: snap?.scope || 'remote',
+            });
+          } else {
+            await resolveSessionRpc(session, '__agPrismHomeResolve', reqId, {
+              ok: true,
+              warmed: false,
+              scope: 'local',
+            });
+          }
           return;
         }
         const snap = await buildPrismHomeSnapshot({

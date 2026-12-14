@@ -94,7 +94,7 @@ import {
   getCliStatusLineRuntimeStatus,
 } from './cli-statusline-config.mjs';
 import { mapPrismPatchToSettingsPatch } from '../shared/settings-normalization.mjs';
-import { buildPrismHomeSnapshot } from './prism-home-adapter.mjs';
+import { buildPrismHomeSnapshot, warmRemoteSidecarHomeSnapshot } from './prism-home-adapter.mjs';
 
 export const bootBundleVersion = computeRuntimeCodeVersion();
 
@@ -1419,6 +1419,9 @@ export function bootWindowBridgeRuntime({ allowDynamicLs = false, onRestart = nu
     readAssetFn: readLocalAsync,
     bootBundleVersion,
     onVersionDrift: triggerRestart,
+    onRemoteEndpointSynced: (ep) => {
+      void warmRemoteSidecarHomeSnapshot(ep).catch(() => {});
+    },
   });
 
   if (process.env.AG_USAGE_DISABLE_PRISM_CDP === '1' || !bridgeController) {

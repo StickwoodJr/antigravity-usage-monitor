@@ -929,6 +929,8 @@ export function buildWindowPostMessageSidecarHomeSnapshotExpression(params = {})
       const selectors = [
         'iframe[data-testid="sidecar-iframe"]',
         '[data-testid="sidecar-iframe-slot"] iframe',
+        '[data-testid="aux-pane-split"] iframe',
+        'iframe[src*="usage-monitor"]',
         'iframe[src^="plugin://"]',
         'iframe[src^="vscode-webview://"]',
       ];
@@ -1418,6 +1420,7 @@ export function createWindowBridgeController(options) {
     resolveLocalContextRulesFn = null,
     localHostname = '',
     evaluateOnTargetFn = null,
+    onRemoteEndpointSynced = null,
   } = options || {};
 
   function isPidAlive(pid) {
@@ -2300,6 +2303,7 @@ export function createWindowBridgeController(options) {
 
     const activeRemoteWsUrls = new Set();
     const activeRemoteSidecarWsUrls = new Set();
+    const syncedRemoteEndpoints = new Map();
     for (const target of targets) {
       const wsUrl = String(target.webSocketDebuggerUrl || '');
       const probedInfo = probedByWsUrl.get(wsUrl) || null;
@@ -2318,6 +2322,7 @@ export function createWindowBridgeController(options) {
           label: cls.hostLabel,
           stableHostKey: cls.stableHostKey,
         });
+        syncedRemoteEndpoints.set(ep.id, ep);
         if (!(ep.sidecarWebviews instanceof Map)) {
           ep.sidecarWebviews = new Map();
         }
@@ -2340,6 +2345,16 @@ export function createWindowBridgeController(options) {
         target.endpointId = LOCAL_ENDPOINT_ID;
         target.isRemoteEndpoint = false;
         target.endpointLabel = '';
+      }
+    }
+
+    if (typeof onRemoteEndpointSynced === 'function' && syncedRemoteEndpoints.size > 0) {
+      for (const ep of syncedRemoteEndpoints.values()) {
+        try {
+          onRemoteEndpointSynced(ep);
+        } catch {
+          // Best-effort remote home snapshot warmup
+        }
       }
     }
 

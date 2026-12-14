@@ -532,7 +532,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           let snap = null;
           const pick = (v) => { if (hasUsableQuotas(v)) snap = v; };
           const tryPick = async (fn, ms) => pick(await withTimeout(fn, ms));
-          if (isFn(win.__agPrismHomeCall)) { const snapKeyAtCall = makeHomeSnapKey(win); const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force) }); if (hRes?.ok) { if (hRes.rollup) { backendSnapshot = hRes; backendSnapKey = snapKeyAtCall; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } pick(hRes.quotas); } }
+          if (isFn(win.__agPrismHomeCall)) { const snapKeyAtCall = makeHomeSnapKey(win); const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force) }); if (hRes?.ok) { const keepRicherRemoteSidecar = backendSnapshot?.scope === 'remote-sidecar' && backendSnapKey === snapKeyAtCall && hRes.scope === 'remote' && Number(hRes.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0); if (hRes.rollup && !keepRicherRemoteSidecar) { backendSnapshot = hRes; backendSnapKey = snapKeyAtCall; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } pick(hRes.quotas); } }
           if (!hasUsableQuotas(snap) && isFn(hm) && !isPH) await tryPick(() => hm.call(host, req), 3000);
           if (!hasUsableQuotas(snap) && !telemetryOff) {
             if (isPH && isFn(hm)) await tryPick(() => hm.call(host, req), 10500);
@@ -594,15 +594,22 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           });
           if (!isDestroyed() && res?.ok && res.rollup) {
             gotRollup = true;
-            backendSnapshot = res;
-            backendSnapKey = wantKey;
-            cachedAggData = null;
-            cachedAggKey = '';
-            usageHasData = true;
-            lastUsageFetchAt = Date.now();
-            usageDataEpoch += 1;
-            usageRetryAttempt = 0;
-            clearUsageRetry();
+            const keepRicherRemoteSidecar =
+              backendSnapshot?.scope === 'remote-sidecar' &&
+              backendSnapKey === wantKey &&
+              res.scope === 'remote' &&
+              Number(res.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0);
+            if (!keepRicherRemoteSidecar) {
+              backendSnapshot = res;
+              backendSnapKey = wantKey;
+              cachedAggData = null;
+              cachedAggKey = '';
+              usageHasData = true;
+              lastUsageFetchAt = Date.now();
+              usageDataEpoch += 1;
+              usageRetryAttempt = 0;
+              clearUsageRetry();
+            }
             if (hasUsableQuotas(res.quotas)) {
               liveQuotaSnap = res.quotas;
               lastQuotaFetchAt = Date.now();
@@ -1251,7 +1258,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (backendSnapshot?.scope !== 'remote-sidecar') {
         lastUsageFetchAt = 0;
         usageRetryAttempt = 0;
-        if (wasHero && getHomeLayout() === 'studio') {
+        if (getHomeLayout() === 'studio' && (wasHero || readBridgeEndpointId() !== 'local')) {
           void refreshUsageRollup(true);
         }
       }
