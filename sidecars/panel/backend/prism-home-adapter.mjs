@@ -39,7 +39,7 @@ const HOME_TELEMETRY_BUDGET_WARM_CACHE_MS = 3500;
 const HOME_TELEMETRY_BUDGET_EMPTY_CACHE_MS = 5500;
 const REMOTE_HOME_DISK_FILE_PREFIX = 'home-snap-';
 const REMOTE_HOME_DISK_MAX_ENTRIES = 12;
-const REMOTE_HOME_DISK_SCHEMA_VERSION = 2;
+const REMOTE_HOME_DISK_SCHEMA_VERSION = 1;
 
 function resolveRemoteHomeCacheDir(opts = {}) {
   if (typeof opts?.remoteHomeCacheDir === 'string' && opts.remoteHomeCacheDir.trim()) {
@@ -157,13 +157,7 @@ function hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir) {
   const records = [];
   for (const name of files) {
     const rec = loadJson(join(cacheDir, name), null);
-    if (
-      !rec ||
-      typeof rec !== 'object' ||
-      rec.schemaVersion !== REMOTE_HOME_DISK_SCHEMA_VERSION ||
-      !rec.snapshots ||
-      typeof rec.snapshots !== 'object'
-    ) {
+    if (!rec || typeof rec !== 'object' || !rec.snapshots || typeof rec.snapshots !== 'object') {
       continue;
     }
     if (nowMs - Number(rec.savedAtMs || 0) >= REMOTE_SIDECAR_HOME_DISK_TTL_MS) continue;
@@ -648,7 +642,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
       }
     }
     if (!opts.force && sidecarCache) {
-      if (sidecarCache.size === 0 && !endpoint?.remoteSidecarHomeDiskHydrated) {
+      if (!endpoint?.remoteSidecarHomeDiskHydrated) {
         hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir);
       }
       const cached = sidecarCache.get(cacheKey);

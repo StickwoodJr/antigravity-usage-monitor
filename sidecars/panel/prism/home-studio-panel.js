@@ -832,7 +832,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const syncGreeting = (inHero) => {
       if (inHero && !wasHero) {
         if (!usageHasData) { bookPick = Math.random(); usageRetryAttempt = 0; }
-        if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(1800);
+        if (backendSnapshot?.scope === 'remote') lastUsageFetchAt = 0;
+        if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(backendSnapshot?.scope === 'remote' ? 200 : 1800);
       } else if (inHero && !usageHasData && !usageLoading && !deferredUsageTimer && !usageRetryTimer && getHomeLayout() === 'studio') {
         scheduleUsageRollupRefresh(120);
       } else if (!inHero) {

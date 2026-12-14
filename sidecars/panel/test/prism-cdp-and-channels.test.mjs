@@ -1301,6 +1301,30 @@ test('warmRemoteSidecarHomeSnapshot persists to disk and hydrates ephemeral SSH 
     assert.equal(hydrated30d.scope, 'remote-sidecar');
     assert.equal(hydrated30d.rollup.sessions, 88);
 
+    // Partial in-memory cache (e.g., 30d fetched live first) must still hydrate remaining ranges (all, 7d) from disk
+    clearRemoteEndpointRegistry();
+    const epPartialMem = registerRemoteEndpoint({
+      origin: 'https://127.0.0.1:51235',
+      baseUrl: 'https://127.0.0.1:51235',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-3',
+      label: 'SSH:51235',
+      stableHostKey: '',
+    });
+    epPartialMem.remoteSidecarHomeCache.set('30d|all|1', {
+      snapshot: { ...makeRemotePayload('30d', 88), scope: 'remote-sidecar' },
+      fetchedAtMs: Date.now(),
+      fromDiskCache: false,
+    });
+    const hydratedAllAfterPartial = await buildPrismHomeSnapshot({
+      range: 'all',
+      includeArchived: true,
+      endpoint: epPartialMem,
+      remoteHomeCacheDir: tmpCacheDir,
+      remoteSidecarInvoker: async () => null,
+    });
+    assert.equal(hydratedAllAfterPartial.scope, 'remote-sidecar');
+    assert.equal(hydratedAllAfterPartial.rollup.sessions, 215);
+
     // Multi-host safety: when 2 ephemeral SSH endpoints exist without stableHostKey, do not cross-hydrate
     clearRemoteEndpointRegistry();
     const epMultiA = registerRemoteEndpoint({
