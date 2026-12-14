@@ -353,8 +353,33 @@ function mergeDayModelsInto(dst, src) {
   }
 }
 
-export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Date()) {
+function emptyDayStats() {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 };
+}
+
+function copyDayStats(src) {
+  const out = emptyDayStats();
+  if (!src || typeof src !== 'object') return out;
+  out.input = toNum(src.input);
+  out.output = toNum(src.output);
+  out.cacheRead = toNum(src.cacheRead);
+  out.cacheWrite = toNum(src.cacheWrite);
+  out.calls = toNum(src.calls);
+  return out;
+}
+
+function mergeDayStatsInto(dst, src) {
+  if (!dst || !src || typeof src !== 'object') return;
+  dst.input += toNum(src.input);
+  dst.output += toNum(src.output);
+  dst.cacheRead += toNum(src.cacheRead);
+  dst.cacheWrite += toNum(src.cacheWrite);
+  dst.calls += toNum(src.calls);
+}
+
+export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Date(), allDayStats = null) {
   if (!allDayModels || typeof allDayModels !== 'object') return [];
+  const hasStats = Boolean(allDayStats && typeof allDayStats === 'object');
   const activeDayKeys = Object.keys(allDayModels)
     .filter((dk) => {
       const m = allDayModels[dk];
@@ -383,12 +408,14 @@ export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Dat
     for (let i = 0; i < totalDays; i += 1) {
       const d = addCalendarDays(startDate, i);
       const dk = localDayKey(d.getTime());
-      cols.push({
+      const col = {
         date: dk,
         endDate: dk,
         granularity: 'day',
         models: copyPositiveModelTotals(allDayModels[dk]),
-      });
+      };
+      if (hasStats) col.stats = copyDayStats(allDayStats[dk]);
+      cols.push(col);
     }
     return cols;
   }
@@ -408,12 +435,14 @@ export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Dat
     for (let i = 0; i < spanDays; i += 1) {
       const d = addCalendarDays(firstDate, i);
       const dk = localDayKey(d.getTime());
-      cols.push({
+      const col = {
         date: dk,
         endDate: dk,
         granularity: 'day',
         models: copyPositiveModelTotals(allDayModels[dk]),
-      });
+      };
+      if (hasStats) col.stats = copyDayStats(allDayStats[dk]);
+      cols.push(col);
     }
     return cols;
   }
@@ -428,12 +457,14 @@ export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Dat
       const wEnd = addCalendarDays(wStart, 6);
       const bStart = wStart < firstDate ? firstDate : wStart;
       const bEnd = wEnd > endDate ? endDate : wEnd;
-      cols.push({
+      const col = {
         date: localDayKey(bStart.getTime()),
         endDate: localDayKey(bEnd.getTime()),
         granularity: 'week',
         models: {},
-      });
+      };
+      if (hasStats) col.stats = emptyDayStats();
+      cols.push(col);
     }
     for (const dk of activeDayKeys) {
       const d = parseDayKey(dk);
@@ -441,6 +472,7 @@ export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Dat
       const idx = Math.floor(diffCalendarDays(gridStart, d) / 7);
       if (idx >= 0 && idx < cols.length) {
         mergeDayModelsInto(cols[idx].models, allDayModels[dk]);
+        if (hasStats) mergeDayStatsInto(cols[idx].stats, allDayStats[dk]);
       }
     }
     return cols;
@@ -465,12 +497,14 @@ export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Dat
     const mEnd = new Date(baseYear, startMonthIdx + monthStep, 0, 12, 0, 0, 0);
     const bStart = mStart < firstDate ? firstDate : mStart;
     const bEnd = mEnd > endDate ? endDate : mEnd;
-    cols.push({
+    const col = {
       date: localDayKey(bStart.getTime()),
       endDate: localDayKey(bEnd.getTime()),
       granularity: 'month',
       models: {},
-    });
+    };
+    if (hasStats) col.stats = emptyDayStats();
+    cols.push(col);
   }
   for (const dk of activeDayKeys) {
     const d = parseDayKey(dk);
@@ -479,6 +513,7 @@ export function buildModelChartSeries(allDayModels, rangeDays, nowDate = new Dat
     const idx = Math.floor(mDiff / monthStep);
     if (idx >= 0 && idx < cols.length) {
       mergeDayModelsInto(cols[idx].models, allDayModels[dk]);
+      if (hasStats) mergeDayStatsInto(cols[idx].stats, allDayStats[dk]);
     }
   }
   return cols;
@@ -704,7 +739,12 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     if (!cid || !entry || typeof entry !== 'object') continue;
     const prev = mergedByLower.get(cid);
     if (!prev || (entry.steps?.length || 0) > (prev.entry?.steps?.length || 0)) {
-      mergedByLower.set(cid, { cid, entry, archived: hasAuthoritativeConvs && !liveConvMap.has(cid) && liveConvMap.size > 0 });
+      const mergedEntry = prev?.entry?.workspaceUri && !entry.workspaceUri
+        ? { ...entry, workspaceUri: prev.entry.workspaceUri }
+        : entry;
+      mergedByLower.set(cid, { cid, entry: mergedEntry, archived: hasAuthoritativeConvs && !liveConvMap.has(cid) && liveConvMap.size > 0 });
+    } else if (prev && !prev.entry?.workspaceUri && entry.workspaceUri) {
+      prev.entry = { ...prev.entry, workspaceUri: entry.workspaceUri };
     }
   }
   for (const ext of externalConvos.values()) {
@@ -712,11 +752,16 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     if (!cid) continue;
     const prev = mergedByLower.get(cid);
     if (!prev || (ext.steps?.length || 0) > (prev.entry?.steps?.length || 0)) {
+      const mergedEntry = prev?.entry?.workspaceUri && !ext.workspaceUri
+        ? { ...ext, workspaceUri: prev.entry.workspaceUri }
+        : ext;
       mergedByLower.set(cid, {
         cid,
-        entry: ext,
+        entry: mergedEntry,
         archived: hasAuthoritativeConvs && !liveConvMap.has(cid) && liveConvMap.size > 0,
       });
+    } else if (prev && !prev.entry?.workspaceUri && ext.workspaceUri) {
+      prev.entry = { ...prev.entry, workspaceUri: ext.workspaceUri };
     }
   }
 
@@ -738,6 +783,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
   const modelTotals = new Map();
   const allDayTotals = Object.create(null);
   const allDayModels = Object.create(null);
+  const allDayStats = Object.create(null);
   const workspaceMap = new Map();
 
   for (const { cid, entry, archived } of mergedByLower.values()) {
@@ -754,14 +800,36 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     const isArch = Boolean(parentRec ? parentRec.archived : archived);
     if (!isSub && isArch) hasArchived = true;
 
-    const wsRaw = String(parentRec?.entry?.workspaceUri || entry?.workspaceUri || '').trim();
+    let wsRaw = String(parentRec?.entry?.workspaceUri || entry?.workspaceUri || '').trim();
+    if (!wsRaw) {
+      const visited = new Set([cid]);
+      let curCid = cid;
+      let curRec = entry;
+      for (let hop = 0; hop < 5; hop += 1) {
+        const liveConv = liveConvMap.get(curCid);
+        const cand = String(
+          curRec?.workspaceUri || liveConv?.workspaceUri || liveConv?.workspacePath || liveConv?.workspaceName || ''
+        ).trim();
+        if (cand) {
+          wsRaw = cand;
+          break;
+        }
+        const rId = String(curRec?.rootConversationId || liveConv?.rootConversationId || '').trim().toLowerCase();
+        const pId = String(curRec?.parentConversationId || liveConv?.parentConversationId || '').trim().toLowerCase();
+        const nextCid = pId && !visited.has(pId) ? pId : rId && !visited.has(rId) ? rId : '';
+        if (!nextCid) break;
+        visited.add(nextCid);
+        curCid = nextCid;
+        curRec = mergedByLower.get(nextCid)?.entry || null;
+      }
+    }
     const wsInfo = wsRaw ? normalizeWorkspaceBucket(wsRaw) : null;
     const wsId = wsInfo?.label || '';
     const matchWs = !workspaceFilter || wsId === workspaceFilter;
 
-    if (wsId) {
+    if (wsId && (includeArchived || !isArch)) {
       if (!workspaceMap.has(wsId)) {
-        workspaceMap.set(wsId, { id: wsId, path: wsInfo.workspacePath, tokens: 0, sessionsSet: new Set() });
+        workspaceMap.set(wsId, { id: wsId, path: wsInfo.workspacePath, tokens: 0, sessionsSet: new Set(), hasAnyActivity: false });
       }
     }
 
@@ -776,14 +844,18 @@ export async function buildPrismHomeSnapshot(opts = {}) {
       const dk = localDayKey(tMs);
       const inp = toNum(st.inputTokens);
       const cr = toNum(st.cacheReadTokens);
+      const cw = toNum(st.cacheWriteTokens);
       const out = resolveStepOutputTokens(st);
       const stepTotal = inp + cr + out;
       const okRange = inRange(dk);
 
-      if (wsId && okRange) {
+      if (wsId && (includeArchived || !isArch)) {
         const wsEntry = workspaceMap.get(wsId);
-        wsEntry.tokens += stepTotal;
-        if (!isSub && stepTotal > 0) wsEntry.sessionsSet.add(cid);
+        if (stepTotal > 0) wsEntry.hasAnyActivity = true;
+        if (okRange) {
+          wsEntry.tokens += stepTotal;
+          if (!isSub && stepTotal > 0) wsEntry.sessionsSet.add(cid);
+        }
       }
 
       if (!matchWs) continue;
@@ -799,6 +871,14 @@ export async function buildPrismHomeSnapshot(opts = {}) {
       allDayTotals[dk] = (allDayTotals[dk] || 0) + stepTotal;
       if (!allDayModels[dk]) allDayModels[dk] = Object.create(null);
       allDayModels[dk][modelId] = (allDayModels[dk][modelId] || 0) + stepTotal;
+      if (!allDayStats[dk]) {
+        allDayStats[dk] = emptyDayStats();
+      }
+      allDayStats[dk].input += inp;
+      allDayStats[dk].output += out;
+      allDayStats[dk].cacheRead += cr;
+      allDayStats[dk].cacheWrite += cw;
+      allDayStats[dk].calls += 1;
 
       if (!okRange) continue;
 
@@ -875,11 +955,12 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     .sort((a, b) => b.tokens - a.tokens || b.calls - a.calls || a.id.localeCompare(b.id));
 
   const workspaces = Array.from(workspaceMap.values())
-    .map((w) => ({ id: w.id, path: w.path, tokens: w.tokens, sessions: w.sessionsSet.size }))
-    .filter((w) => w.tokens > 0 || w.sessions > 0)
+    .map((w) => ({ id: w.id, path: w.path, tokens: w.tokens, sessions: w.sessionsSet.size, hasAnyActivity: w.hasAnyActivity }))
+    .filter((w) => w.tokens > 0 || w.sessions > 0 || (workspaceFilter && w.id === workspaceFilter && w.hasAnyActivity))
+    .map(({ hasAnyActivity, ...w }) => w)
     .sort((a, b) => b.tokens - a.tokens || a.id.localeCompare(b.id));
 
-  const modelDays = buildModelChartSeries(allDayModels, rangeDays, nowDate);
+  const modelDays = buildModelChartSeries(allDayModels, rangeDays, nowDate, allDayStats);
 
   return {
     ok: true,

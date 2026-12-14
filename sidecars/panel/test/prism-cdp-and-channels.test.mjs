@@ -1735,3 +1735,412 @@ test('home-studio-panel.js updates Models chart and ignores stale responses when
     ctl.dispose();
   }
 });
+
+test('home-studio-panel.js project selector: caching, stale guard, open dropdown deferral, and bar breakdown tooltip', async () => {
+  const homeSrc = fs.readFileSync(HOME_STUDIO_PATH, 'utf8');
+  const usageCoreSrc = fs.readFileSync(path.resolve(__dirname, '../prism/usage-core.js'), 'utf8');
+  const dom = createMockDom();
+  const homeRoot = dom.document.createElement('div');
+  homeRoot.className = 'agy-home';
+  const greeting = dom.document.createElement('div');
+  greeting.setAttribute('data-testid', 'home-greeting');
+  homeRoot.appendChild(greeting);
+  dom.document.body.appendChild(homeRoot);
+
+  const pendingCalls = [];
+  const sandboxWin = {
+    document: dom.document,
+    __AG_USAGE_BRIDGE__: { endpointId: 'local' },
+    __agPrismHomeCall(raw) {
+      pendingCalls.push(JSON.parse(raw));
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    setTimeout,
+    clearTimeout,
+  };
+  const sandbox = {
+    window: sandboxWin,
+    globalThis: null,
+    document: dom.document,
+    Intl,
+    setTimeout,
+    clearTimeout,
+    Map,
+    Set,
+    Promise,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Array,
+    Object,
+    RegExp,
+    Error,
+    CustomEvent: class CustomEvent { constructor(type) { this.type = type; } },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(usageCoreSrc, sandbox);
+  vm.runInNewContext(homeSrc, sandbox);
+
+  const ctl = sandbox.__agPrismHomeStudioPanel.createHomeStudioPanelController({
+    usageCore: sandbox.__agCsUsageCore,
+    isDestroyed: () => false,
+    getHomeLayout: () => 'studio',
+    getLang: () => 'en',
+    uiText: () => ({}),
+    getDisplayName: () => 'Test',
+    ensureHooks: () => null,
+    canMountRealCanvas: () => false,
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+
+  const makeSnap = ({
+    range = 'all',
+    workspace = 'all',
+    includeArchived = true,
+    sessions = 10,
+    archivedSessions = 1,
+    hasArchived = true,
+    tokens = 1_000_000,
+    workspaces = [
+      { id: 'SEC320', tokens: 600_000, sessions: 4 },
+      { id: 'Usage Monitor', tokens: 400_000, sessions: 6 },
+    ],
+    models = [
+      { id: 'Gemini 3.8 Flash', input: 700_000, output: 100_000, cacheRead: 500_000, cacheWrite: 0, tokens: 800_000, subagentTokens: 0, calls: 12, sessions: 5, cacheHitRate: 0.714 },
+      { id: 'Gemini 4 Neon', input: 150_000, output: 50_000, cacheRead: 100_000, cacheWrite: 0, tokens: 200_000, subagentTokens: 0, calls: 4, sessions: 2, cacheHitRate: 0.667 },
+    ],
+    modelDays = [
+      {
+        date: '2026-12-12',
+        endDate: '2026-12-12',
+        granularity: 'day',
+        models: { 'Gemini 3.8 Flash': 700_000, 'Gemini 4 Neon': 300_000 },
+        stats: { input: 300_000, output: 100_000, cacheRead: 600_000, cacheWrite: 0, calls: 8 },
+      },
+      {
+        date: '2026-12-13',
+        endDate: '2026-12-13',
+        granularity: 'day',
+        models: {},
+        stats: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 },
+      },
+    ],
+  } = {}) => ({
+    ok: true,
+    scope: 'local',
+    range,
+    workspace,
+    includeArchived,
+    rollup: {
+      sessions,
+      activeSessions: sessions - archivedSessions,
+      archivedSessions,
+      hasArchived,
+      subagentSessions: 0,
+      calls: 16,
+      tokens,
+      mainTokens: tokens,
+      subagentTokens: 0,
+      totalInput: 850_000,
+      cacheReadTokens: 600_000,
+      cacheHitRate: 0.706,
+      activeDays: 2,
+      peakHour: '2 PM',
+      model: models[0]?.id || null,
+      grid: { cells: [{ date: '2026-12-12', tokens, level: 5 }], peak: tokens },
+      models,
+      modelDays,
+      workspaces,
+    },
+    quotas: { groups: [] },
+  });
+
+  const findAllByClass = (root, cls, acc = []) => {
+    if (!root) return acc;
+    if (String(root.className || '').split(/\s+/).includes(cls)) acc.push(root);
+    for (const ch of root.children || []) findAllByClass(ch, cls, acc);
+    return acc;
+  };
+  const findByAttr = (root, attr, val) => {
+    if (!root) return null;
+    if (root.getAttribute?.(attr) === val) return root;
+    for (const ch of root.children || []) {
+      const hit = findByAttr(ch, attr, val);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  try {
+    // 1. Initial load for All Projects
+    const p0 = ctl.refreshUsageRollup(false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, 1);
+    assert.equal(pendingCalls[0].input.workspace, 'all');
+    sandboxWin.__agPrismHomeResolve(pendingCalls[0].id, makeSnap());
+    await p0;
+
+    const panel = findAllByClass(homeRoot, 'ag-cs-home-panel')[0];
+    let sel = findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1');
+    assert.ok(sel, 'project selector is rendered');
+    assert.equal(sel.value, 'all');
+
+    // 2. Switch to SEC320 -> immediately preserves selection, sets pending-filter, fetches SEC320
+    sel.value = 'SEC320';
+    sel.dispatchEvent({ type: 'change', target: sel });
+    assert.equal(panel.getAttribute('data-pending-filter'), '1', 'shows pending state while fetching SEC320');
+    sel = findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1');
+    assert.equal(sel.value, 'SEC320', 'selection does not snap back to all while SEC320 fetch is in flight');
+
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, 2);
+    assert.equal(pendingCalls[1].input.workspace, 'SEC320');
+
+    // Switch immediately to Usage Monitor before SEC320 resolves (rapid switching / out-of-order)
+    sel.value = 'Usage Monitor';
+    sel.dispatchEvent({ type: 'change', target: sel });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Resolve stale SEC320 first: must NOT overwrite Usage Monitor selection, but should cache SEC320
+    sandboxWin.__agPrismHomeResolve(
+      pendingCalls[1].id,
+      makeSnap({ workspace: 'SEC320', tokens: 600_000, sessions: 4 })
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    sel = findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1');
+    assert.equal(sel.value, 'Usage Monitor', 'stale SEC320 response must not revert Usage Monitor selection');
+    assert.equal(pendingCalls.length, 3);
+    assert.equal(pendingCalls[2].input.workspace, 'Usage Monitor');
+
+    // Resolve Usage Monitor
+    sandboxWin.__agPrismHomeResolve(
+      pendingCalls[2].id,
+      makeSnap({ workspace: 'Usage Monitor', tokens: 400_000, sessions: 6 })
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(panel.getAttribute('data-pending-filter'), null);
+    assert.equal(findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1').value, 'Usage Monitor');
+
+    // 3. Switching back to SEC320 or All Projects uses fresh frontend snapshot cache (no extra RPC)
+    const callsBeforeCacheHit = pendingCalls.length;
+    sel = findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1');
+    sel.value = 'SEC320';
+    sel.dispatchEvent({ type: 'change', target: sel });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, callsBeforeCacheHit, 'SEC320 cached response served without duplicate RPC');
+    assert.equal(findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1').value, 'SEC320');
+
+    // 4. Switching All -> 7d when SEC320 has 0 tokens in 7d keeps SEC320 selected if backend returns it
+    findByAttr(homeRoot, 'data-range', '7d').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, callsBeforeCacheHit + 1);
+    assert.equal(pendingCalls[pendingCalls.length - 1].input.range, '7d');
+    assert.equal(pendingCalls[pendingCalls.length - 1].input.workspace, 'SEC320');
+    sandboxWin.__agPrismHomeResolve(
+      pendingCalls[pendingCalls.length - 1].id,
+      makeSnap({
+        range: '7d',
+        workspace: 'SEC320',
+        tokens: 0,
+        sessions: 0,
+        models: [],
+        modelDays: [],
+        workspaces: [
+          { id: 'Usage Monitor', tokens: 100_000, sessions: 2 },
+          { id: 'SEC320', tokens: 0, sessions: 0 },
+        ],
+      })
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1').value, 'SEC320');
+
+    // 5. Toggling includeArchived off when SEC320 has no non-archived sessions resets to 'all' AND fetches 'all'
+    findByAttr(homeRoot, 'data-ag-scope-toggle', 'all').click();
+    await new Promise((r) => setTimeout(r, 10));
+    const toggleCall = pendingCalls[pendingCalls.length - 1];
+    assert.equal(toggleCall.input.includeArchived, false);
+    assert.equal(toggleCall.input.workspace, 'SEC320');
+    sandboxWin.__agPrismHomeResolve(
+      toggleCall.id,
+      makeSnap({
+        range: '7d',
+        workspace: 'SEC320',
+        includeArchived: false,
+        archivedSessions: 0,
+        hasArchived: false,
+        tokens: 0,
+        sessions: 0,
+        models: [],
+        modelDays: [],
+        workspaces: [{ id: 'Usage Monitor', tokens: 100_000, sessions: 2 }],
+      })
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1').value, 'all', 'auto-resets to all when workspace disappears');
+    const recoveryCall = pendingCalls[pendingCalls.length - 1];
+    assert.equal(recoveryCall.input.workspace, 'all', 'automatically fetches All Projects snapshot after reset');
+    sandboxWin.__agPrismHomeResolve(
+      recoveryCall.id,
+      makeSnap({
+        range: '7d',
+        workspace: 'all',
+        includeArchived: false,
+        archivedSessions: 0,
+        hasArchived: false,
+        tokens: 100_000,
+        sessions: 2,
+        workspaces: [{ id: 'Usage Monitor', tokens: 100_000, sessions: 2 }],
+      })
+    );
+    await new Promise((r) => setTimeout(r, 15));
+
+    // 6. Open <select> defers background renderHomePanel() until blur, and identical renders skip DOM rebuild
+    sel = findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1');
+    sel.dispatchEvent({ type: 'mousedown', target: sel });
+    ctl.renderHomePanel();
+    assert.equal(findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1'), sel, 'open select DOM node is preserved');
+    sel.dispatchEvent({ type: 'blur', target: sel });
+    const selAfterBlur = findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1');
+    ctl.renderHomePanel();
+    assert.equal(findByAttr(homeRoot, 'data-ag-cs-ws-filter', '1'), selAfterBlur, 'identical render does not rebuild panel DOM');
+
+    // 7. Models chart bar hover breakdown tooltip
+    findByAttr(homeRoot, 'data-range', 'all').click();
+    await new Promise((r) => setTimeout(r, 10));
+    // All|all|true was already cached -> switch to Models tab
+    findByAttr(homeRoot, 'data-tab', 'models').click();
+
+    const barsEl = findAllByClass(homeRoot, 'ag-cs-home-chart-bars')[0];
+    const slots = findAllByClass(homeRoot, 'ag-cs-home-chart-slot');
+    const tipEl = findAllByClass(homeRoot, 'ag-cs-home-chart-tip')[0];
+    assert.equal(slots.length, 2);
+    assert.ok(tipEl, 'chart tooltip element is mounted');
+    assert.equal(tipEl.getAttribute('data-shown'), null);
+
+    // Hover non-empty stacked bar (col 0)
+    slots[0].offsetLeft = 10;
+    slots[0].offsetWidth = 24;
+    barsEl.dispatchEvent({ type: 'mouseover', target: slots[0] });
+    assert.equal(tipEl.getAttribute('data-shown'), 'true');
+    assert.match(tipEl.textContent, /Dec 12/);
+    assert.match(tipEl.textContent, /1M/);
+    assert.match(tipEl.textContent, /Gemini 3\.8 Flash.*700k.*70\.0%/);
+    assert.match(tipEl.textContent, /Gemini 4 Neon.*300k.*30\.0%/);
+    assert.match(tipEl.textContent, /900k in · 100k out · 67% Cache/);
+
+    // Hover empty bar (col 1) -> shows No usage
+    slots[1].offsetLeft = 220;
+    slots[1].offsetWidth = 24;
+    barsEl.dispatchEvent({ type: 'mouseover', target: slots[1] });
+    assert.equal(tipEl.getAttribute('data-shown'), 'true');
+    assert.match(tipEl.textContent, /Dec 13/);
+    assert.match(tipEl.textContent, /No usage/);
+
+    // Mouseleave hides tooltip
+    barsEl.dispatchEvent({ type: 'mouseleave', target: barsEl });
+    assert.equal(tipEl.getAttribute('data-shown'), null);
+  } finally {
+    ctl.dispose();
+  }
+});
+
+test('usage-core & prism-home-adapter isolate archived workspaces, keep selected empty-range workspace, and attach chart stats', () => {
+  const usageCoreSrc = fs.readFileSync(path.resolve(__dirname, '../prism/usage-core.js'), 'utf8');
+  const sandbox = { Intl };
+  vm.runInNewContext(usageCoreSrc, sandbox);
+  const uc = sandbox.__agCsUsageCore;
+
+  const now = new Date(2026, 11, 14, 12, 0, 0, 0);
+  const recs = [
+    {
+      cascadeId: 'arch-only',
+      archived: true,
+      workspace: 'OldProj',
+      calls: 2,
+      days: {
+        '2026-10-10': {
+          calls: 2,
+          input: 1000,
+          output: 200,
+          cacheRead: 300,
+          cacheWrite: 0,
+          total: 1500,
+          models: { 'Gemini 3.8 Flash': { input: 1000, output: 200, cacheRead: 300, cacheWrite: 0, total: 1500, calls: 2 } },
+        },
+      },
+    },
+    {
+      cascadeId: 'active-old',
+      archived: false,
+      workspace: 'SEC320',
+      calls: 1,
+      days: {
+        '2026-10-12': {
+          calls: 1,
+          input: 400,
+          output: 100,
+          cacheRead: 500,
+          cacheWrite: 0,
+          total: 1000,
+          models: { 'Gemini 4 Neon': { input: 400, output: 100, cacheRead: 500, cacheWrite: 0, total: 1000, calls: 1 } },
+        },
+      },
+    },
+    {
+      cascadeId: 'active-recent',
+      archived: false,
+      workspace: 'CurrentApp',
+      calls: 1,
+      days: {
+        '2026-12-14': {
+          calls: 1,
+          input: 200,
+          output: 50,
+          cacheRead: 250,
+          cacheWrite: 0,
+          total: 500,
+          models: { 'Gemini 4 Hydrogen': { input: 200, output: 50, cacheRead: 250, cacheWrite: 0, total: 500, calls: 1 } },
+        },
+      },
+    },
+  ];
+
+  // includeArchived: false excludes OldProj from workspaces
+  const curOnly = uc.aggregateUsageRollup(recs, 'all', 0.1, 'en', now, { includeArchived: false });
+  assert.deepEqual(
+    Array.from(curOnly.workspaces, (w) => w.id),
+    ['SEC320', 'CurrentApp']
+  );
+
+  // Selected SEC320 stays in workspaces during 7d even though 7d tokens === 0
+  const sec7d = uc.aggregateUsageRollup(recs, '7d', 0.1, 'en', now, { workspace: 'SEC320', includeArchived: false });
+  assert.ok(sec7d.workspaces.some((w) => w.id === 'SEC320' && w.tokens === 0));
+
+  // Stats attached on modelDays
+  const allRollup = uc.aggregateUsageRollup(recs, 'all', 0.1, 'en', now, { includeArchived: true });
+  const totalStatsCalls = allRollup.modelDays.reduce((s, c) => s + (c.stats?.calls || 0), 0);
+  const totalStatsOut = allRollup.modelDays.reduce((s, c) => s + (c.stats?.output || 0), 0);
+  assert.equal(totalStatsCalls, 4);
+  assert.equal(totalStatsOut, 350);
+
+  // buildModelChartSeries 3-arg backwards compatibility vs 4-arg stats
+  const dayModels = {
+    '2026-08-03': { 'Gemini 3.8 Flash': 100 },
+    '2026-12-14': { 'Gemini 4 Neon': 200 },
+  };
+  const dayStats = {
+    '2026-08-03': { input: 70, output: 10, cacheRead: 20, cacheWrite: 0, calls: 1 },
+    '2026-12-14': { input: 150, output: 30, cacheRead: 20, cacheWrite: 0, calls: 2 },
+  };
+  const seriesNoStats = buildModelChartSeries(dayModels, 0, now);
+  assert.equal('stats' in seriesNoStats[0], false);
+  const seriesWithStats = buildModelChartSeries(dayModels, 0, now, dayStats);
+  assert.equal(seriesWithStats[0].stats.calls, 1);
+  assert.equal(seriesWithStats[0].stats.output, 10);
+  assert.equal(seriesWithStats[seriesWithStats.length - 1].stats.calls, 2);
+});

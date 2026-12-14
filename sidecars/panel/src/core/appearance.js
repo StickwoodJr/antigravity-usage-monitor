@@ -610,7 +610,7 @@ export function installSidecarHomeSnapshotMessageBridge() {
     if (conversationId) {
       qsParams.set('conversationId', conversationId);
     }
-    const requestPath = `/api/prism/home-snapshot?${qsParams.toString()}`;
+    const requestPath = `/api/prism/home-snapshot?${qsParams.toString().replace(/\+/g, '%20')}`;
     const safeTimeout = Math.max(1000, Math.min(20000, Number(params.timeoutMs) || 12000));
 
     let timer = 0;

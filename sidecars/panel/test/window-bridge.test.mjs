@@ -7040,6 +7040,15 @@ test('buildWindowSidecarHomeSnapshotExpression encodes snapshot params cleanly a
   assert.equal(okOut.data.rollup.sessions, 453);
   assert.match(requestedUrl, /^\/api\/prism\/home-snapshot\?range=30d&workspace=proj-a&includeArchived=false&force=1$/);
 
+  const spacedExpr = buildWindowSidecarHomeSnapshotExpression({
+    range: 'all',
+    workspace: 'Usage Monitor',
+    includeArchived: true,
+    force: false,
+  });
+  assert.match(spacedExpr, /workspace=Usage%20Monitor/);
+  assert.doesNotMatch(spacedExpr, /workspace=Usage\+Monitor/);
+
   const nonSidecarOut = await vm.runInNewContext(expr, {
     ...sandbox,
     document: { getElementById: () => null },

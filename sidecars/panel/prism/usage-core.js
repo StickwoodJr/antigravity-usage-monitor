@@ -230,8 +230,33 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     }
   }
 
-  function buildHomeModelChartSeries(allDayModels, rangeDays, nowDate) {
+  function emptyHomeDayStats() {
+    return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 };
+  }
+
+  function copyHomeDayStats(src) {
+    const out = emptyHomeDayStats();
+    if (!src || typeof src !== 'object') return out;
+    out.input = toNum(src.input);
+    out.output = toNum(src.output);
+    out.cacheRead = toNum(src.cacheRead);
+    out.cacheWrite = toNum(src.cacheWrite);
+    out.calls = toNum(src.calls);
+    return out;
+  }
+
+  function mergeHomeDayStats(dst, src) {
+    if (!dst || !src || typeof src !== 'object') return;
+    dst.input += toNum(src.input);
+    dst.output += toNum(src.output);
+    dst.cacheRead += toNum(src.cacheRead);
+    dst.cacheWrite += toNum(src.cacheWrite);
+    dst.calls += toNum(src.calls);
+  }
+
+  function buildHomeModelChartSeries(allDayModels, rangeDays, nowDate, allDayStats = null) {
     if (!allDayModels || typeof allDayModels !== 'object') return [];
+    const hasStats = Boolean(allDayStats && typeof allDayStats === 'object');
     const activeDayKeys = Object.keys(allDayModels)
       .filter((dk) => {
         const m = allDayModels[dk];
@@ -257,7 +282,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       const cols = [];
       for (let i = 0; i < totalDays; i++) {
         const dk = homeDayKey(addHomeCalendarDays(startDate, i));
-        cols.push({ date: dk, endDate: dk, granularity: 'day', models: copyPositiveDayModels(allDayModels[dk]) });
+        const col = { date: dk, endDate: dk, granularity: 'day', models: copyPositiveDayModels(allDayModels[dk]) };
+        if (hasStats) col.stats = copyHomeDayStats(allDayStats[dk]);
+        cols.push(col);
       }
       return cols;
     }
@@ -272,7 +299,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       const cols = [];
       for (let i = 0; i < spanDays; i++) {
         const dk = homeDayKey(addHomeCalendarDays(firstDate, i));
-        cols.push({ date: dk, endDate: dk, granularity: 'day', models: copyPositiveDayModels(allDayModels[dk]) });
+        const col = { date: dk, endDate: dk, granularity: 'day', models: copyPositiveDayModels(allDayModels[dk]) };
+        if (hasStats) col.stats = copyHomeDayStats(allDayStats[dk]);
+        cols.push(col);
       }
       return cols;
     }
@@ -287,13 +316,18 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         const wEnd = addHomeCalendarDays(wStart, 6);
         const bStart = wStart < firstDate ? firstDate : wStart;
         const bEnd = wEnd > endDate ? endDate : wEnd;
-        cols.push({ date: homeDayKey(bStart), endDate: homeDayKey(bEnd), granularity: 'week', models: {} });
+        const col = { date: homeDayKey(bStart), endDate: homeDayKey(bEnd), granularity: 'week', models: {} };
+        if (hasStats) col.stats = emptyHomeDayStats();
+        cols.push(col);
       }
       for (const dk of activeDayKeys) {
         const d = parseHomeDayKey(dk);
         if (!d) continue;
         const idx = Math.floor(diffHomeCalendarDays(gridStart, d) / 7);
-        if (idx >= 0 && idx < cols.length) mergePositiveDayModels(cols[idx].models, allDayModels[dk]);
+        if (idx >= 0 && idx < cols.length) {
+          mergePositiveDayModels(cols[idx].models, allDayModels[dk]);
+          if (hasStats) mergeHomeDayStats(cols[idx].stats, allDayStats[dk]);
+        }
       }
       return cols;
     }
@@ -310,13 +344,18 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       const mEnd = new Date(baseYear, startMonthIdx + monthStep, 0, 12, 0, 0, 0);
       const bStart = mStart < firstDate ? firstDate : mStart;
       const bEnd = mEnd > endDate ? endDate : mEnd;
-      cols.push({ date: homeDayKey(bStart), endDate: homeDayKey(bEnd), granularity: 'month', models: {} });
+      const col = { date: homeDayKey(bStart), endDate: homeDayKey(bEnd), granularity: 'month', models: {} };
+      if (hasStats) col.stats = emptyHomeDayStats();
+      cols.push(col);
     }
     for (const dk of activeDayKeys) {
       const d = parseHomeDayKey(dk);
       if (!d) continue;
       const idx = Math.floor(((d.getFullYear() - baseYear) * 12 + (d.getMonth() - baseMonth)) / monthStep);
-      if (idx >= 0 && idx < cols.length) mergePositiveDayModels(cols[idx].models, allDayModels[dk]);
+      if (idx >= 0 && idx < cols.length) {
+        mergePositiveDayModels(cols[idx].models, allDayModels[dk]);
+        if (hasStats) mergeHomeDayStats(cols[idx].stats, allDayStats[dk]);
+      }
     }
     return cols;
   }
@@ -575,7 +614,8 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     const modelTotals = {}; // modelId -> { id, input, output, cacheRead, cacheWrite, tokens, subagentTokens, calls, sessionsSet: Set }
     const allDayTotals = {}; // full calendar day -> tokens (heat grid shows 26 weeks)
     const allDayModels = {}; // full calendar day -> { modelId: tokens } (chart shows 30d/7d)
-    const workspaceMap = {}; // wsId -> { id, tokens, sessionsSet: Set }
+    const allDayStats = {}; // full calendar day -> { input, output, cacheRead, cacheWrite, calls }
+    const workspaceMap = {}; // wsId -> { id, tokens, sessionsSet: Set, hasAnyActivity: boolean }
 
     for (let i = 0; i < list.length; i++) {
       const rec = list[i];
@@ -591,7 +631,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       if (!isSub && isArch && matchWs && dayKeys.some((dk) => inRange(dk) && (toNum(rec.days[dk]?.total) > 0 || toNum(rec.days[dk]?.calls) > 0))) archSet.add(rid);
       if (!incArch && isArch) continue;
 
-      const wsEntry = wsId ? workspaceMap[wsId] || (workspaceMap[wsId] = { id: wsId, tokens: 0, sessionsSet: new Set() }) : null;
+      const wsEntry = wsId ? workspaceMap[wsId] || (workspaceMap[wsId] = { id: wsId, tokens: 0, sessionsSet: new Set(), hasAnyActivity: false }) : null;
       let countedSessionInRange = false;
       for (const dk of dayKeys) {
         const day = rec.days[dk];
@@ -599,9 +639,12 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         const dTotal = toNum(day.total);
         const dCalls = toNum(day.calls);
         const okRange = inRange(dk);
-        if (wsEntry && okRange) {
-          wsEntry.tokens += dTotal;
-          if (!isSub && (dTotal > 0 || dCalls > 0)) wsEntry.sessionsSet.add(rid);
+        if (wsEntry) {
+          if (dTotal > 0 || dCalls > 0) wsEntry.hasAnyActivity = true;
+          if (okRange) {
+            wsEntry.tokens += dTotal;
+            if (!isSub && (dTotal > 0 || dCalls > 0)) wsEntry.sessionsSet.add(rid);
+          }
         }
         if (!matchWs) continue;
         allDayTotals[dk] = (allDayTotals[dk] || 0) + dTotal;
@@ -609,6 +652,12 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
           const dm = allDayModels[dk] || (allDayModels[dk] = {});
           for (const [mId, mData] of Object.entries(day.models)) dm[mId] = (dm[mId] || 0) + toNum(mData.total);
         }
+        const ds = allDayStats[dk] || (allDayStats[dk] = emptyHomeDayStats());
+        ds.input += toNum(day.input);
+        ds.output += toNum(day.output);
+        ds.cacheRead += toNum(day.cacheRead);
+        ds.cacheWrite += toNum(day.cacheWrite);
+        ds.calls += dCalls;
         if (!okRange) continue;
         if (dTotal > 0 || dCalls > 0) {
           activeDaySet.add(dk);
@@ -656,8 +705,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       .sort((a, b) => b.tokens - a.tokens || b.calls - a.calls || a.id.localeCompare(b.id));
 
     const workspaces = Object.values(workspaceMap)
-      .map((w) => ({ id: w.id, tokens: w.tokens, sessions: w.sessionsSet.size }))
-      .filter((w) => w.tokens > 0 || w.sessions > 0)
+      .map((w) => ({ id: w.id, tokens: w.tokens, sessions: w.sessionsSet.size, hasAnyActivity: w.hasAnyActivity }))
+      .filter((w) => w.tokens > 0 || w.sessions > 0 || (workspaceFilter && w.id === workspaceFilter && w.hasAnyActivity))
+      .map(({ hasAnyActivity, ...w }) => w)
       .sort((a, b) => b.tokens - a.tokens || a.id.localeCompare(b.id));
 
     const favModel = models.length > 0 ? models[0].id : null;
@@ -688,7 +738,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     }
 
     // Chart columns matching the selected range (7d daily, 30d daily, All auto-bucketed)
-    const modelDays = buildHomeModelChartSeries(allDayModels, rangeObj.days, nowDate);
+    const modelDays = buildHomeModelChartSeries(allDayModels, rangeObj.days, nowDate, allDayStats);
 
     return {
       sessions: sessionSet.size,

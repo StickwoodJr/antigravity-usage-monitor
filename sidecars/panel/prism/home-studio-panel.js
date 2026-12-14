@@ -18,7 +18,7 @@
 
   const STUDIO_HEAD_CSS = '.ag-cs-home-panel-head{flex-wrap:wrap;row-gap:8px}';
   const STUDIO_MODEL_COLOR_CSS = 'html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-d);}html[data-ag-cs-theme="light"] :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc],html>body:is(.theme-light,.light-theme,.light) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-l);}';
-  const STUDIO_EXTRA_CSS = STUDIO_HEAD_CSS + '.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.86;padding-top:8px;border-top:var(--_b)}' + STUDIO_MODEL_COLOR_CSS;
+  const STUDIO_EXTRA_CSS = STUDIO_HEAD_CSS + '.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.86;padding-top:8px;border-top:var(--_b)}.ag-cs-home-panel[data-pending-filter="1"] .ag-cs-home-stats,.ag-cs-home-panel[data-pending-filter="1"] .ag-cs-home-heat,.ag-cs-home-panel[data-pending-filter="1"] .ag-cs-home-chart,.ag-cs-home-panel[data-pending-filter="1"] .ag-cs-home-models,.ag-cs-home-panel[data-pending-filter="1"] .ag-cs-home-models-empty{opacity:.55;transition:opacity 140ms ease;}' + STUDIO_MODEL_COLOR_CSS;
 
   // 高区分度双主题模型阵营子色板（每项为 [深色hex, 浅色hex]），避免同阵营模型落入近似蓝/重复索引
   const MODEL_CAMP_PALETTES = {
@@ -263,9 +263,11 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     let saveUsageTimer = 0;
     let saveUsageIdle = 0;
     let heatTipRaf = 0;
+    let chartTipRaf = 0;
     let liveQuotaSnap = null;
     let backendSnapshot = null;
     let backendSnapKey = "";
+    const backendSnapshotCache = new Map();
     let quotaPending = null;
     let cachedAggData = null;
     let panelSeat = null;
@@ -274,6 +276,11 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     let shownHeatCell = null;
     let pendingHeatCell = null;
     let pendingHeatGrid = null;
+    let chartTipEl = null;
+    let shownChartSlot = null;
+    let pendingChartSlot = null;
+    let pendingChartPlot = null;
+    let chartSlotPayloads = [];
     let bookPick = 0.07;
     let activeTab = 'overview';
     let activeRange = 'all';
@@ -284,6 +291,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     let lastPanelRenderKey = '';
     let cachedAggKey = '';
     let curScope = 'local';
+    let wsSelectOpen = false;
+    let deferredRenderWhileSelectOpen = false;
     const modelColours = usageCore?.createHomeModelColours ? usageCore.createHomeModelColours() : () => ({});
     const mk = (tag, cls, txt, attrs) => {
       if (txt && typeof txt === 'object') { attrs = txt; txt = null; }
@@ -374,7 +383,10 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (norm === curScope) return false;
       clearSaveTimers();
       curScope = norm; localSaveBlocked = false; syncScopeAttr(curScope);
-      activeWorkspace = 'all'; detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; lastUsageFetchAt = 0; cachedAggData = null; usageDataEpoch += 1;
+      activeWorkspace = 'all'; detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; lastUsageFetchAt = 0; cachedAggData = null;
+      backendSnapshot = null; backendSnapKey = ''; backendSnapshotCache.clear();
+      wsSelectOpen = false; deferredRenderWhileSelectOpen = false;
+      usageDataEpoch += 1;
       loadScopeCache(curScope);
       return true;
     };
@@ -467,6 +479,29 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       }
     };
     const makeHomeSnapKey = (w) => `${readBridgeEndpointId(w)}|${activeRange}|${activeWorkspace}|${+includeArchived}`;
+    const shouldKeepRicherRemoteSidecar = (existingSnap, nextSnap) => (
+      existingSnap?.scope === 'remote-sidecar' &&
+      nextSnap?.scope === 'remote' &&
+      Number(nextSnap?.rollup?.sessions || 0) < Number(existingSnap?.rollup?.sessions || 0)
+    );
+    const storeBackendSnapshot = (key, snap, fetchedAtMs = Date.now()) => {
+      if (!key || !snap?.rollup) return false;
+      const prev = backendSnapshotCache.get(key)?.snapshot;
+      if (shouldKeepRicherRemoteSidecar(prev, snap)) return false;
+      if (backendSnapshotCache.size >= 24 && !backendSnapshotCache.has(key)) {
+        const oldestKey = backendSnapshotCache.keys().next().value;
+        if (oldestKey !== undefined) backendSnapshotCache.delete(oldestKey);
+      }
+      backendSnapshotCache.set(key, { snapshot: snap, fetchedAtMs });
+      return true;
+    };
+    const getFreshCachedBackendSnapshot = (key, now = Date.now()) => {
+      const hit = backendSnapshotCache.get(key);
+      if (!hit?.snapshot?.rollup) return null;
+      const ttlMs = hit.snapshot.scope === 'remote' ? 15000 : 45000;
+      if (now - toNum(hit.fetchedAtMs) >= ttlMs) return null;
+      return hit;
+    };
     const callPrismHomeBinding = (win, input) => {
       if (!win || !isFn(win.__agPrismHomeCall)) return Promise.resolve(null);
       const k = "__agPrismHomeResolve", reqId = 810000000 + (++quotaBindingSeq);
@@ -532,7 +567,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           let snap = null;
           const pick = (v) => { if (hasUsableQuotas(v)) snap = v; };
           const tryPick = async (fn, ms) => pick(await withTimeout(fn, ms));
-          if (isFn(win.__agPrismHomeCall)) { const snapKeyAtCall = makeHomeSnapKey(win); const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force) }); if (hRes?.ok) { const stillSameKey = makeHomeSnapKey(win) === snapKeyAtCall; const keepRicherRemoteSidecar = backendSnapshot?.scope === 'remote-sidecar' && backendSnapKey === snapKeyAtCall && hRes.scope === 'remote' && Number(hRes.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0); if (hRes.rollup && stillSameKey && !keepRicherRemoteSidecar) { backendSnapshot = hRes; backendSnapKey = snapKeyAtCall; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = Date.now(); usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } pick(hRes.quotas); } }
+          if (isFn(win.__agPrismHomeCall)) { const snapKeyAtCall = makeHomeSnapKey(win); const hRes = await callPrismHomeBinding(win, { action: "snapshot", range: activeRange, workspace: activeWorkspace, includeArchived, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force) }); if (hRes?.ok) { const fetchedAt = Date.now(); const stillSameKey = makeHomeSnapKey(win) === snapKeyAtCall; const keepRicherRemoteSidecar = backendSnapKey === snapKeyAtCall && shouldKeepRicherRemoteSidecar(backendSnapshot, hRes); if (hRes.rollup) { storeBackendSnapshot(snapKeyAtCall, hRes, fetchedAt); if (stillSameKey && !keepRicherRemoteSidecar) { backendSnapshot = hRes; backendSnapKey = snapKeyAtCall; cachedAggData = null; cachedAggKey = ''; usageHasData = true; lastUsageFetchAt = fetchedAt; usageDataEpoch += 1; usageRetryAttempt = 0; clearUsageRetry(); } } pick(hRes.quotas); } }
           if (!hasUsableQuotas(snap) && isFn(hm) && !isPH) await tryPick(() => hm.call(host, req), 3000);
           if (!hasUsableQuotas(snap) && !telemetryOff) {
             if (isPH && isFn(hm)) await tryPick(() => hm.call(host, req), 10500);
@@ -580,9 +615,25 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         const wantKey = makeHomeSnapKey(winDirect);
         const nowDirect = Date.now();
         const snapTtlMs = backendSnapshot?.scope === 'remote' ? 15000 : 45000;
-        if (!force && usageHasData && backendSnapKey === wantKey && nowDirect - lastUsageFetchAt < snapTtlMs) return;
+        if (!force) {
+          if (usageHasData && backendSnapKey === wantKey && nowDirect - lastUsageFetchAt < snapTtlMs) return;
+          const cachedHit = backendSnapKey !== wantKey ? getFreshCachedBackendSnapshot(wantKey, nowDirect) : null;
+          if (cachedHit) {
+            backendSnapshot = cachedHit.snapshot;
+            backendSnapKey = wantKey;
+            cachedAggData = null;
+            cachedAggKey = '';
+            usageHasData = true;
+            lastUsageFetchAt = cachedHit.fetchedAtMs;
+            usageDataEpoch += 1;
+            usageRetryAttempt = 0;
+            clearUsageRetry();
+            renderHomePanel();
+            return;
+          }
+        }
         usageLoading = true;
-        if (!usageHasData) renderHomePanel();
+        if (!usageHasData || backendSnapKey !== wantKey) renderHomePanel();
         let gotRollup = false;
         try {
           const res = await callPrismHomeBinding(winDirect, {
@@ -594,19 +645,18 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           });
           if (!isDestroyed() && res?.ok && res.rollup) {
             gotRollup = true;
+            const fetchedAt = Date.now();
+            storeBackendSnapshot(wantKey, res, fetchedAt);
             const stillSameKey = makeHomeSnapKey(winDirect) === wantKey;
             const keepRicherRemoteSidecar =
-              backendSnapshot?.scope === 'remote-sidecar' &&
-              backendSnapKey === wantKey &&
-              res.scope === 'remote' &&
-              Number(res.rollup?.sessions || 0) < Number(backendSnapshot.rollup?.sessions || 0);
+              backendSnapKey === wantKey && shouldKeepRicherRemoteSidecar(backendSnapshot, res);
             if (stillSameKey && !keepRicherRemoteSidecar) {
               backendSnapshot = res;
               backendSnapKey = wantKey;
               cachedAggData = null;
               cachedAggKey = '';
               usageHasData = true;
-              lastUsageFetchAt = Date.now();
+              lastUsageFetchAt = fetchedAt;
               usageDataEpoch += 1;
               usageRetryAttempt = 0;
               clearUsageRetry();
@@ -832,7 +882,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const syncGreeting = (inHero) => {
       if (inHero && !wasHero) {
         if (!usageHasData) { bookPick = Math.random(); usageRetryAttempt = 0; }
-        if (backendSnapshot?.scope === 'remote') lastUsageFetchAt = 0;
+        if (backendSnapshot?.scope === 'remote') { lastUsageFetchAt = 0; backendSnapshotCache.clear(); }
         if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(backendSnapshot?.scope === 'remote' ? 200 : 1800);
       } else if (inHero && !usageHasData && !usageLoading && !deferredUsageTimer && !usageRetryTimer && getHomeLayout() === 'studio') {
         scheduleUsageRollupRefresh(120);
@@ -905,8 +955,86 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       else flushHeatTip();
     };
 
+    const hideChartTip = () => {
+      shownChartSlot = pendingChartSlot = pendingChartPlot = null;
+      if (chartTipRaf && isFn(G.cancelAnimationFrame)) { G.cancelAnimationFrame(chartTipRaf); chartTipRaf = 0; }
+      if (chartTipEl) chartTipEl.removeAttribute('data-shown');
+    };
+
+    const flushChartTip = () => {
+      chartTipRaf = 0;
+      const slot = pendingChartSlot;
+      const plot = pendingChartPlot;
+      if (!slot || !plot || !chartTipEl || slot.isConnected === false) return;
+      const idx = Number(slot.getAttribute('data-col-idx'));
+      const info = Number.isInteger(idx) ? chartSlotPayloads[idx] : null;
+      if (!info) return;
+      shownChartSlot = slot;
+      const cC = HC + 'chart-';
+      const fmtTok = usageCore.formatCompactTokens;
+      const pW = plot.clientWidth || 420;
+      const pH = plot.clientHeight || 152;
+      const sL = slot.offsetLeft || 0;
+      const sW = slot.offsetWidth || 16;
+
+      runGuardedMut(() => {
+        chartTipEl.innerHTML = '';
+        ap(chartTipEl, ap(dv(cC + 'tip-head'), sp(cC + 'tip-date', info.dateLabel), sp(cC + 'tip-total', fmtTok(info.total))));
+        if (info.entries.length > 0 && info.total > 0) {
+          const rowsEl = dv(cC + 'tip-rows');
+          const MAX_TIP_MODELS = 6;
+          const shownEntries = info.entries.slice(0, MAX_TIP_MODELS);
+          for (const [mId, tok] of shownEntries) {
+            const swatch = applyModelSwatchColor(
+              sp(HC + 'model-swatch ' + cC + 'tip-swatch'),
+              info.colourSpecs[mId] || { idx: info.baseColours[mId] ?? 0, dark: '#4F8BFF', light: '#2563EB' },
+              info.lightNow
+            );
+            const pctStr = (Math.round((tok / info.total) * 1000) / 10).toFixed(1) + '%';
+            ap(rowsEl, ap(dv(cC + 'tip-row'), swatch, sp(cC + 'tip-name', mId), sp(cC + 'tip-val', fmtTok(tok)), sp(cC + 'tip-pct', pctStr)));
+          }
+          if (info.entries.length > MAX_TIP_MODELS) {
+            const rest = info.entries.slice(MAX_TIP_MODELS);
+            const restTok = rest.reduce((s, e) => s + e[1], 0);
+            const restPct = (Math.round((restTok / info.total) * 1000) / 10).toFixed(1) + '%';
+            ap(rowsEl, ap(dv(cC + 'tip-row'), sp(cC + 'tip-swatch-muted'), sp(cC + 'tip-name', info.otherLabel(rest.length)), sp(cC + 'tip-val', fmtTok(restTok)), sp(cC + 'tip-pct', restPct)));
+          }
+          ap(chartTipEl, rowsEl);
+        } else {
+          ap(chartTipEl, dv(cC + 'tip-empty', info.noUsageLabel));
+        }
+        if (info.stats && info.total > 0) {
+          const st = info.stats;
+          const stInp = toNum(st.input) + toNum(st.cacheRead) + toNum(st.cacheWrite);
+          const stOut = toNum(st.output);
+          const cachePct = stInp > 0 ? Math.round((toNum(st.cacheRead) / stInp) * 100) : null;
+          const footTxt = `${fmtTok(stInp)} ${info.inUnit} · ${fmtTok(stOut)} ${info.outUnit}${cachePct !== null ? ` · ${cachePct}% ${info.cacheLabel}` : ''}`;
+          ap(chartTipEl, dv(cC + 'tip-foot', footTxt));
+        }
+
+        const estRows = info.entries.length > 0 ? Math.min(info.entries.length, 7) : 1;
+        const tipW = chartTipEl.offsetWidth || 216;
+        const tipH = chartTipEl.offsetHeight || (34 + estRows * 20 + (info.stats && info.total > 0 ? 22 : 0));
+        let left = sL + sW + 8 + tipW <= pW ? sL + sW + 8 : sL - tipW - 8;
+        left = Math.min(Math.max(left, 0), Math.max(0, pW - tipW));
+        const barH = info.barPct > 0 ? (info.barPct / 100) * pH : 0;
+        const barTop = pH - barH;
+        const top = Math.min(Math.max(barTop - tipH * 0.35, 2), Math.max(2, pH - tipH - 2));
+        chartTipEl.style.transform = `translate3d(${Math.round(left)}px,${Math.round(top)}px,0)`;
+        setAttrIfChanged(chartTipEl, 'data-shown', 'true');
+      });
+    };
+
+    const showChartTip = (slot, plot) => {
+      if (!slot || !chartTipEl || slot === shownChartSlot) return;
+      pendingChartSlot = slot; pendingChartPlot = plot;
+      if (isFn(G.requestAnimationFrame)) { if (!chartTipRaf) chartTipRaf = G.requestAnimationFrame(flushChartTip); }
+      else flushChartTip();
+    };
+
     const parkPanelSeat = () => {
       hideHeatTip();
+      hideChartTip();
       if (panelSeat?.parentElement) panelSeat.parentElement.removeChild(panelSeat);
     };
 
@@ -914,7 +1042,10 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (deferredUsageTimer) { clearTimeout(deferredUsageTimer); deferredUsageTimer = 0; }
       clearUsageRetry();
       parkPanelSeat();
-      panelSeat = panelEl = heatTipEl = null;
+      panelSeat = panelEl = heatTipEl = chartTipEl = null;
+      chartSlotPayloads = [];
+      wsSelectOpen = false;
+      deferredRenderWhileSelectOpen = false;
       lastPanelRenderKey = '';
     };
 
@@ -990,6 +1121,10 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (isDestroyed() || !usageCore) return;
       const panel = ensurePanelSeat();
       if (!panel) return;
+      if (!force && wsSelectOpen && panel.querySelector?.('[data-ag-cs-ws-filter="1"]')) {
+        deferredRenderWhileSelectOpen = true;
+        return;
+      }
       const fmtTok = usageCore.formatCompactTokens;
       const fmtCnt = usageCore.formatHomeCount;
       const lang = normStudioLang(getLang());
@@ -1018,31 +1153,68 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         cachedAggKey = aggKey; cachedAggData = data;
       }
       const wsList = Array.isArray(data.workspaces) ? data.workspaces : [];
-      if (activeWorkspace !== 'all' && wsList.length > 0 && !wsList.some((w) => w.id === activeWorkspace)) {
+      const snapshotMatchesFilter = !hasHomeBinding || backendSnapKey === wantSnapKey;
+      if (!skeleton && snapshotMatchesFilter && activeWorkspace !== 'all' && !wsList.some((w) => w.id === activeWorkspace)) {
         activeWorkspace = 'all';
+        cachedAggData = null;
+        cachedAggKey = '';
+        if (hasHomeBinding) {
+          const allKey = makeHomeSnapKey();
+          const cachedAll = getFreshCachedBackendSnapshot(allKey);
+          if (cachedAll) {
+            backendSnapshot = cachedAll.snapshot;
+            backendSnapKey = allKey;
+            lastUsageFetchAt = cachedAll.fetchedAtMs;
+            return renderHomePanel(true);
+          }
+          lastPanelRenderKey = '';
+          void refreshUsageRollup(false);
+          return renderHomePanel(true);
+        }
         return renderHomePanel(true);
       }
       const isQuotasTab = activeTab === 'quotas';
+      const isPendingFilter = Boolean(hasHomeBinding && usageLoading && backendSnapKey !== wantSnapKey);
       const arch = toNum(data.archivedSessions);
       const hasArch = !!(data.hasArchived || arch > 0);
+      const wsSig = wsList.map((w) => `${w.id}:${w.tokens}`).join(',');
+      const modelsSig = (data.models || []).slice(0, 10).map((m) => `${m.id}:${m.tokens}:${m.output || 0}`).join(',');
       const colsMeta = Array.isArray(data.modelDays) ? data.modelDays : [];
-      const colsSig = `${colsMeta.length}:${colsMeta[0]?.date || ''}:${colsMeta[colsMeta.length - 1]?.date || ''}:${colsMeta[0]?.granularity || ''}`;
-      const renderKey = [curScope, backendSnapshot?.scope || '', backendSnapKey, usageDataEpoch, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? +quotaLoading : 0, isQuotasTab ? quotaEpoch : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate != null ? data.cacheHitRate.toFixed(3) : '-', data.activeDays, data.model || '', colsSig].join('|');
+      let colsTotal = 0;
+      for (let ci = 0; ci < colsMeta.length; ci++) {
+        for (const v of Object.values(colsMeta[ci]?.models || {})) colsTotal += toNum(v);
+      }
+      const colsSig = `${colsMeta.length}:${colsMeta[0]?.date || ''}:${colsMeta[colsMeta.length - 1]?.date || ''}:${colsMeta[0]?.granularity || ''}:${colsTotal}`;
+      const renderKey = [curScope, backendSnapshot?.scope || '', backendSnapKey, +isPendingFilter, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? +quotaLoading : 0, isQuotasTab ? quotaEpoch : 0, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate != null ? data.cacheHitRate.toFixed(3) : '-', data.activeDays, data.model || '', wsSig, modelsSig, colsSig].join('|');
       if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
       lastPanelRenderKey = renderKey;
 
       const d = getDoc();
       const ae = d?.activeElement;
       let focusSel = '';
+      let focusWasSelect = false;
+      let focusWasVisible = false;
       if (ae && panel.contains?.(ae)) {
         for (const a of ['data-ag-scope-toggle', 'data-tab', 'data-range', 'data-ag-cs-ws-filter']) {
           const v = ae.getAttribute?.(a);
-          if (v != null) { focusSel = a === 'data-ag-scope-toggle' ? `[${a}]` : `[${a}="${v}"]`; break; }
+          if (v != null) {
+            focusSel = a === 'data-ag-scope-toggle' ? `[${a}]` : `[${a}="${v}"]`;
+            focusWasSelect = a === 'data-ag-cs-ws-filter';
+            try { focusWasVisible = Boolean(ae.matches?.(':focus-visible')); } catch { focusWasVisible = false; }
+            break;
+          }
         }
       }
 
       runGuardedMut(() => {
+        hideHeatTip();
+        hideChartTip();
+        heatTipEl = null;
+        chartTipEl = null;
+        chartSlotPayloads = [];
         panel.innerHTML = '';
+        if (isPendingFilter) setAttrIfChanged(panel, 'data-pending-filter', '1');
+        else panel.removeAttribute?.('data-pending-filter');
 
         const headLeft = dv(HC + 'head-left');
         const tabs = dv(HC + 'tabs');
@@ -1067,19 +1239,84 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         const [allLbl, actLbl, kA, kH, localTag, localNote] = 'homeScopeAll,homeScopeActive,homeScopeActiveCount,homeScopeArchivedCount,homeLocalOnlyTag,homeLocalScopeNote'.split(',').map((k, i) => ui[k] || fb[11 + i]);
         const headRight = dv(HC + 'head-right');
         if (!isQuotasTab) {
-          if (wsList.length > 0) {
+          if (wsList.length > 0 || activeWorkspace !== 'all') {
             const sel = mk('select', HC + 'ws-select', { 'data-ag-cs-ws-filter': '1', 'aria-label': ui.workspaceFilterAria || 'Workspace filter' });
             const addOpt = (v, t) => { const o = mk('option', '', t); o.value = v; ap(sel, o); };
             addOpt('all', ui.workspaceAll || 'All Projects');
-            for (const ws of wsList) addOpt(ws.id, `${detectedCurrentWorkspace && ws.id === detectedCurrentWorkspace ? '● ' : ''}${ws.id} (${fmtTok(ws.tokens)})`);
+            const seenWsIds = new Set();
+            for (const ws of wsList) {
+              const wId = String(ws?.id || '');
+              if (!wId || seenWsIds.has(wId)) continue;
+              seenWsIds.add(wId);
+              addOpt(wId, `${detectedCurrentWorkspace && wId === detectedCurrentWorkspace ? '● ' : ''}${wId} (${fmtTok(ws.tokens)})`);
+            }
+            if (activeWorkspace !== 'all' && !seenWsIds.has(activeWorkspace)) {
+              addOpt(activeWorkspace, `${detectedCurrentWorkspace && activeWorkspace === detectedCurrentWorkspace ? '● ' : ''}${activeWorkspace}`);
+            }
             sel.value = activeWorkspace;
-            sel.addEventListener('change', () => { activeWorkspace = sel.value || 'all'; cachedAggData = null; if (isFn(getWin()?.__agPrismHomeCall)) void refreshUsageRollup(false); else renderHomePanel(); });
+            sel.addEventListener('mousedown', () => { wsSelectOpen = true; });
+            sel.addEventListener('keydown', (ev) => {
+              const k = ev?.key;
+              if (k === ' ' || k === 'Enter' || k === 'ArrowDown' || k === 'ArrowUp') wsSelectOpen = true;
+              else if (k === 'Escape') wsSelectOpen = false;
+            });
+            sel.addEventListener('blur', () => {
+              wsSelectOpen = false;
+              if (deferredRenderWhileSelectOpen) {
+                deferredRenderWhileSelectOpen = false;
+                renderHomePanel();
+              }
+            });
+            sel.addEventListener('change', () => {
+              wsSelectOpen = false;
+              deferredRenderWhileSelectOpen = false;
+              const nextWs = sel.value || 'all';
+              if (nextWs === activeWorkspace) return;
+              activeWorkspace = nextWs;
+              cachedAggData = null;
+              cachedAggKey = '';
+              if (isFn(getWin()?.__agPrismHomeCall)) {
+                const wantKey = makeHomeSnapKey();
+                const cachedHit = getFreshCachedBackendSnapshot(wantKey);
+                if (cachedHit) {
+                  backendSnapshot = cachedHit.snapshot;
+                  backendSnapKey = wantKey;
+                  lastUsageFetchAt = cachedHit.fetchedAtMs;
+                  renderHomePanel();
+                  return;
+                }
+                renderHomePanel();
+                void refreshUsageRollup(false);
+              } else {
+                renderHomePanel();
+              }
+            });
             ap(headRight, sel);
           }
           if (!skeleton && (hasArch || !includeArchived)) {
             const tTip = `${allLbl} / ${actLbl}`;
             const sv = isFn(d?.createElementNS) ? ap(mkSv(d, 'svg', ['viewBox', '0 0 24 24', 'aria-hidden', 'true', 'focusable', 'false']), mkSv(d, 'path', ['d', 'M7 10h14l-4-4m0 8H3l4 4'])) : null;
-            const tg = ap(bt('ag-cs-hs-tg', '', () => { includeArchived = !includeArchived; try { getLs()?.setItem(scopePrefKey, includeArchived ? 'all' : 'active'); } catch {} cachedAggKey = ''; cachedAggData = null; if (isFn(getWin()?.__agPrismHomeCall)) void refreshUsageRollup(false); else renderHomePanel(true); }, { 'data-ag-scope-toggle': includeArchived ? 'all' : 'active', 'aria-pressed': String(!includeArchived), 'aria-label': tTip }), sv, sp('', includeArchived ? allLbl : actLbl));
+            const tg = ap(bt('ag-cs-hs-tg', '', () => {
+              includeArchived = !includeArchived;
+              try { getLs()?.setItem(scopePrefKey, includeArchived ? 'all' : 'active'); } catch {}
+              cachedAggKey = '';
+              cachedAggData = null;
+              if (isFn(getWin()?.__agPrismHomeCall)) {
+                const wantKey = makeHomeSnapKey();
+                const cachedHit = getFreshCachedBackendSnapshot(wantKey);
+                if (cachedHit) {
+                  backendSnapshot = cachedHit.snapshot;
+                  backendSnapKey = wantKey;
+                  lastUsageFetchAt = cachedHit.fetchedAtMs;
+                  renderHomePanel(true);
+                  return;
+                }
+                renderHomePanel(true);
+                void refreshUsageRollup(false);
+              } else {
+                renderHomePanel(true);
+              }
+            }, { 'data-ag-scope-toggle': includeArchived ? 'all' : 'active', 'aria-pressed': String(!includeArchived), 'aria-label': tTip }), sv, sp('', includeArchived ? allLbl : actLbl));
             tg.title = tTip;
             ap(headRight, tg);
           }
@@ -1090,8 +1327,21 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
               activeRange = r.id;
               cachedAggData = null;
               cachedAggKey = '';
-              renderHomePanel();
-              if (isFn(getWin()?.__agPrismHomeCall)) void refreshUsageRollup(false);
+              if (isFn(getWin()?.__agPrismHomeCall)) {
+                const wantKey = makeHomeSnapKey();
+                const cachedHit = getFreshCachedBackendSnapshot(wantKey);
+                if (cachedHit) {
+                  backendSnapshot = cachedHit.snapshot;
+                  backendSnapKey = wantKey;
+                  lastUsageFetchAt = cachedHit.fetchedAtMs;
+                  renderHomePanel();
+                  return;
+                }
+                renderHomePanel();
+                void refreshUsageRollup(false);
+              } else {
+                renderHomePanel();
+              }
             }, dAct('data-range', r.id, activeRange === r.id)));
           }
           ap(headRight, ranges);
@@ -1173,6 +1423,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           const models = data.models || [];
           const emptyMsg = ui.noModelUsage || 'No model usage data yet';
           if (models.length === 0) { ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${kH} ${ar})` : emptyMsg), makeLocalNote()); return; }
+          const inUnit = ui.tokensInShort || fb[3];
+          const outUnit = ui.tokensOutShort || fb[4];
           const ids = models.map((m) => m.id);
           const columns = data.modelDays || [];
           const firstYr = String(columns[0]?.date || '').slice(0, 4);
@@ -1211,20 +1463,46 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             }
             for (let ci = 0; ci < columns.length; ci++) {
               const col = columns[ci], dayTotal = dayTotals[ci];
-              const colEl = sp(cC + 'col');
               const tipDate = isFn(usageCore.homeChartColumnTooltipDate)
                 ? usageCore.homeChartColumnTooltipDate(col, lang, spansYears, chartFmts)
                 : usageCore.homeShortDate(fmt, col.date);
-              colEl.title = `${tipDate} · ${fmtTok(dayTotal)}`;
-              colEl.style.height = `${top > 0 ? (dayTotal / top) * 100 : 0}%`;
-              for (const [mId, tok] of Object.entries(col.models || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+              const slotEl = sp(cC + 'slot', {
+                'data-col-idx': String(ci),
+                'aria-label': `${tipDate} · ${fmtTok(dayTotal)}`,
+              });
+              const colEl = sp(cC + 'col');
+              const barPct = top > 0 ? (dayTotal / top) * 100 : 0;
+              colEl.style.height = `${barPct}%`;
+              const sortedEntries = Object.entries(col.models || {})
+                .filter(([, tok]) => toNum(tok) > 0)
+                .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+              for (const [mId, tok] of sortedEntries) {
                 const seg = applyModelSwatchColor(sp(cC + 'seg'), colourSpecs[mId] || { idx: baseColours[mId] ?? 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow);
                 seg.style.height = `${dayTotal > 0 ? (tok / dayTotal) * 100 : 0}%`;
                 ap(colEl, seg);
               }
-              ap(bars, colEl);
+              chartSlotPayloads.push({
+                dateLabel: tipDate,
+                total: dayTotal,
+                barPct,
+                entries: sortedEntries,
+                stats: col.stats || null,
+                colourSpecs,
+                baseColours,
+                lightNow,
+                inUnit,
+                outUnit,
+                cacheLabel: ui.cacheShort || 'Cache',
+                noUsageLabel: isZhScope ? '无用量' : 'No usage',
+                otherLabel: (n) => (isZhScope ? `+${n} 其他` : `+${n} other`),
+              });
+              ap(bars, ap(slotEl, colEl));
             }
             ap(plot, bars);
+            chartTipEl = markNoTr(dv(cC + 'tip', { 'aria-hidden': 'true' }));
+            ap(plot, chartTipEl);
+            bars.addEventListener('mouseover', (ev) => { const s = ev.target?.closest?.('.' + cC + 'slot'); if (s) showChartTip(s, plot); });
+            bars.addEventListener('mouseleave', hideChartTip);
             if (top > 0 && isFn(d?.createElementNS)) {
               const sv = (t, a) => mkSv(d, t, a);
               const nP = dayTotals.length, f = (v) => v.toFixed(1), cl = (v, a, b) => Math.max(a, Math.min(b, v)), vE = 'vector-effect', nS = 'non-scaling-stroke';
@@ -1273,8 +1551,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           const mC = HC + 'model';
           const listEl = dv(mC + 's');
           const swarmBadge = ui.swarmBadge || fb[2];
-          const inUnit = ui.tokensInShort || fb[3];
-          const outUnit = ui.tokensOutShort || fb[4];
           for (const m of shown) {
             const row = dv(mC);
             const subShare = m.tokens > 0 && m.subagentTokens > 0 ? ` · ${swarmBadge} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : '';
@@ -1290,7 +1566,12 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           ap(panel, listEl, makeLocalNote());
         }
       });
-      if (focusSel) try { panel.querySelector?.(focusSel)?.focus?.(); } catch {}
+      if (focusSel && (!focusWasSelect || focusWasVisible)) {
+        try {
+          const fEl = panel.querySelector?.(focusSel);
+          try { fEl?.focus?.({ preventScroll: true }); } catch { fEl?.focus?.(); }
+        } catch {}
+      }
     };
 
     const onSidecarReadyMessage = (ev) => {
@@ -1299,6 +1580,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (!d || typeof d !== 'object' || d.type !== 'ag-usage-monitor:sidecar-ready') return;
       if (backendSnapshot?.scope !== 'remote-sidecar') {
         lastUsageFetchAt = 0;
+        backendSnapshotCache.clear();
         usageRetryAttempt = 0;
         if (getHomeLayout() === 'studio' && (wasHero || readBridgeEndpointId() !== 'local')) {
           void refreshUsageRollup(true);
@@ -1323,6 +1605,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       unmountPanelSeat();
       restoreGreetings();
       usageRecords.clear();
+      backendSnapshotCache.clear();
+      backendSnapshot = null;
       cachedAggData = null;
       liveQuotaSnap = null;
       quotaPending = null;
