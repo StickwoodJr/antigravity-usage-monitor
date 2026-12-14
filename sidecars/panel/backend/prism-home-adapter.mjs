@@ -8,6 +8,7 @@
  */
 
 import { hostname as getOsHostname } from 'node:os';
+import { loadSettings } from './config.mjs';
 import {
   getEndpointCacheStore,
   getRemoteSidecarHomeSnapshotInvoker,
@@ -23,6 +24,28 @@ const HOME_HEAT_WEEKS = 26;
 const HOME_HEAT_STEPS = 5;
 const HOME_CHART_DAYS = 30;
 const REMOTE_SIDECAR_HOME_CACHE_TTL_MS = 15 * 60 * 1000;
+const REMOTE_SIDECAR_HOME_TIMEOUT_MS = 10000;
+const HOME_TELEMETRY_BUDGET_WARM_CACHE_MS = 3500;
+const HOME_TELEMETRY_BUDGET_EMPTY_CACHE_MS = 5500;
+
+async function awaitWithBudget(promiseFactory, budgetMs) {
+  let timer = 0;
+  try {
+    const p = Promise.resolve().then(promiseFactory);
+    p.catch(() => {});
+    return await Promise.race([
+      p,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), budgetMs);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function buildLocalHostMeta() {
   let host = '';
@@ -205,7 +228,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
             force: Boolean(opts.force),
             conversationId: opts.conversationId || '',
           },
-          12000
+          REMOTE_SIDECAR_HOME_TIMEOUT_MS
         );
         if (remoteSnap && remoteSnap.ok === true && remoteSnap.rollup && typeof remoteSnap.rollup === 'object') {
           const normalized = {
@@ -247,53 +270,24 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     }
   }
 
-  let telemetry = null;
-  try {
-    telemetry = await buildTelemetryPayload(opts.conversationId || '', Boolean(opts.force), {
-      range: 'all',
-      scope: 'consumption',
-      endpoint,
-    });
-  } catch {
-    telemetry = null;
-  }
+  const cacheStore = getEndpointCacheStore(endpoint);
+  const preCachedCount = cacheStore.listCachedTrajectoryEntries().length;
+  const telemetryBudgetMs =
+    preCachedCount > 0 ? HOME_TELEMETRY_BUDGET_WARM_CACHE_MS : HOME_TELEMETRY_BUDGET_EMPTY_CACHE_MS;
 
-  let hasFullTelemetry = Boolean(telemetry && telemetry.scope !== 'consumption');
+  // Single bounded full-scope telemetry fetch: hits warm in-memory snapshot (<1ms) or cold
+  // startup boot snapshot (<5ms) with both quotas & conversations, and never hangs past the
+  // frontend RPC timeout when LS is slow or cold.
+  const telemetry = await awaitWithBudget(
+    () =>
+      buildTelemetryPayload(opts.conversationId || '', Boolean(opts.quotaRefresh), {
+        range: 'all',
+        endpoint,
+      }),
+    telemetryBudgetMs
+  );
 
-  if (!telemetry?.quotas?.pools?.length) {
-    let fullTimer = 0;
-    try {
-      const fullPromise = Promise.resolve(
-        buildTelemetryPayload(opts.conversationId || '', false, {
-          range: 'all',
-          endpoint,
-        })
-      );
-      fullPromise.catch(() => {});
-      const fullTelemetry = await Promise.race([
-        fullPromise,
-        new Promise((resolve) => {
-          fullTimer = setTimeout(() => resolve(null), 6000);
-        }),
-      ]);
-      if (fullTelemetry && typeof fullTelemetry === 'object') {
-        telemetry = {
-          ...(telemetry && typeof telemetry === 'object' ? telemetry : {}),
-          ...(fullTelemetry.quotas ? { quotas: fullTelemetry.quotas } : {}),
-          ...(Array.isArray(fullTelemetry.conversations) ? { conversations: fullTelemetry.conversations } : {}),
-          ...(fullTelemetry.settings ? { settings: fullTelemetry.settings } : {}),
-          ...(fullTelemetry.activeConversation ? { activeConversation: fullTelemetry.activeConversation } : {}),
-        };
-        if (fullTelemetry.scope !== 'consumption' && Array.isArray(fullTelemetry.conversations)) {
-          hasFullTelemetry = true;
-        }
-      }
-    } catch {
-    } finally {
-      if (fullTimer) clearTimeout(fullTimer);
-    }
-  }
-
+  const hasFullTelemetry = Boolean(telemetry && telemetry.scope !== 'consumption');
   const hasAuthoritativeConvs = hasFullTelemetry && Array.isArray(telemetry?.conversations);
   const liveConvMap = new Map();
   if (hasAuthoritativeConvs) {
@@ -304,7 +298,6 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     }
   }
 
-  const cacheStore = getEndpointCacheStore(endpoint);
   const externalConvos = isRemote ? new Map() : loadExternalDeepStatsCache();
 
   const mergedByLower = new Map();
@@ -460,7 +453,16 @@ export async function buildPrismHomeSnapshot(opts = {}) {
     hourSum += hourCounts[h];
     if (hourCounts[h] > hourCounts[bestHour]) bestHour = h;
   }
-  const lang = telemetry?.settings?.language || 'en-US';
+  let fallbackSettings = null;
+  if (!telemetry?.settings) {
+    try {
+      fallbackSettings = loadSettings();
+    } catch {
+      fallbackSettings = null;
+    }
+  }
+  const effectiveSettings = telemetry?.settings || fallbackSettings;
+  const lang = effectiveSettings?.language || 'en-US';
   const peakHour = hourSum > 0 ? formatHourBucket(bestHour, lang) : null;
 
   const models = Array.from(modelTotals.values())
@@ -526,6 +528,6 @@ export async function buildPrismHomeSnapshot(opts = {}) {
       activePool: telemetry?.quotas?.activePool || null,
     },
     activeConversationId: telemetry?.activeConversation?.cascadeId || '',
-    settings: telemetry?.settings || null,
+    settings: effectiveSettings || null,
   };
 }

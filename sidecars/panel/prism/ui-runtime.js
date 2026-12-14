@@ -681,6 +681,7 @@
 
   const homeStudioFallback = noopStub({
     wasHero: () => false,
+    hasUsageData: () => false,
     getScopeKey: () => 'local',
     getUsageRecordsCount: () => 0,
     hasConnectedPanel: () => false,
@@ -2638,6 +2639,9 @@
     try {
       if (destroyed || D.hidden) return;
       if (!isFn(D.hasFocus) || D.hasFocus()) clearWinBlur();
+      if (cfg.homeLayout === 'studio' && homeStudioCtl.wasHero() && !homeStudioCtl.hasUsageData?.()) {
+        homeStudioCtl.scheduleUsageRollupRefresh(120);
+      }
       if (pendingHiddenFullSync) {
         pendingHiddenFullSync = false;
         markAllDirty();
@@ -3156,9 +3160,10 @@
       if (cfg.homeLayout === 'studio') {
         if (homeStudioCtl.wasHero()) {
           const nowPoll = Date.now();
-          if (!homeStudioCtl.hasConnectedPanel?.() || nowPoll - lastPollRollupAt >= 30000) {
+          const missingData = !homeStudioCtl.hasUsageData?.();
+          if (!homeStudioCtl.hasConnectedPanel?.() || missingData || nowPoll - lastPollRollupAt >= 30000) {
             lastPollRollupAt = nowPoll;
-            homeStudioCtl.scheduleUsageRollupRefresh(1800);
+            homeStudioCtl.scheduleUsageRollupRefresh(missingData ? 120 : 1800);
           }
         }
         else if (!getHomeStudioMod() && qs(D, '.agy-home')) requestHomeStudioChannelIfNeeded();

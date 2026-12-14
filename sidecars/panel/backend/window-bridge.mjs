@@ -983,7 +983,7 @@ export function buildWindowPostMessageSidecarHomeSnapshotExpression(params = {})
         window.addEventListener('message', onMsg);
         ackTimer = setTimeout(() => {
           if (!acked) finish({ ok: false, noAck: true });
-        }, 600);
+        }, 1800);
         totalTimer = setTimeout(() => {
           finish({ ok: false, timeout: true });
         }, ${safeTimeout});
@@ -2829,10 +2829,15 @@ export function createWindowBridgeController(options) {
         .catch(() => '');
     }
     const evalFn = typeof evaluateOnTargetFn === 'function' ? evaluateOnTargetFn : evaluateOnTarget;
-    const evalTimeoutMs = Math.max(cdpTimeoutMs, (Number(timeoutMs) || 12000) + 1500);
+    const totalBudgetMs = Math.max(2000, Number(timeoutMs) || 12000);
+    const deadlineMs = Date.now() + totalBudgetMs;
+    const remainingAttemptMs = () => Math.max(0, deadlineMs - Date.now());
     const registeredRemoteCount = listRegisteredRemoteEndpoints().length;
 
-    const trySidecarCandidate = async (cand, expr) => {
+    const trySidecarCandidate = async (cand, attemptTimeoutMs) => {
+      const safeAttemptMs = Math.max(1000, Math.min(totalBudgetMs, attemptTimeoutMs));
+      const expr = buildWindowSidecarHomeSnapshotExpression({ ...params, timeoutMs: safeAttemptMs });
+      const evalTimeoutMs = Math.max(cdpTimeoutMs, safeAttemptMs + 1500);
       try {
         const res = await evalFn(cand.wsUrl, expr, evalTimeoutMs);
         if (res?.error || res?.result?.exceptionDetails) {
@@ -2861,22 +2866,27 @@ export function createWindowBridgeController(options) {
 
     const anchoredCandidates = candidates.filter((c) => c.anchored);
     const unanchoredCandidates = candidates.filter((c) => !c.anchored);
-    const cdpExpr =
-      candidates.length > 0
-        ? buildWindowSidecarHomeSnapshotExpression({ ...params, timeoutMs })
-        : '';
 
     // Tier 1: Anchored CDP sidecar webview targets
     for (const cand of anchoredCandidates) {
-      const data = await trySidecarCandidate(cand, cdpExpr);
+      const remMs = remainingAttemptMs();
+      if (remMs < 600) break;
+      const data = await trySidecarCandidate(cand, remMs);
       if (data) return data;
     }
 
     // Tier 2: Main window postMessage -> embedded plugin:// sidecar iframe
-    if (mainWsUrls.length > 0) {
-      const pmExpr = buildWindowPostMessageSidecarHomeSnapshotExpression({ ...params, timeoutMs });
+    if (mainWsUrls.length > 0 && remainingAttemptMs() >= 600) {
       const localHostLower = effectiveLocalHost.toLowerCase();
       for (const wsUrl of mainWsUrls) {
+        const remMs = remainingAttemptMs();
+        if (remMs < 600) break;
+        const safeAttemptMs = Math.max(1000, Math.min(totalBudgetMs, remMs));
+        const pmExpr = buildWindowPostMessageSidecarHomeSnapshotExpression({
+          ...params,
+          timeoutMs: safeAttemptMs,
+        });
+        const evalTimeoutMs = Math.max(cdpTimeoutMs, safeAttemptMs + 1500);
         try {
           const res = await evalFn(wsUrl, pmExpr, evalTimeoutMs);
           if (res?.error || res?.result?.exceptionDetails) {
@@ -2903,7 +2913,9 @@ export function createWindowBridgeController(options) {
 
     // Tier 3: Unanchored CDP sidecar webview targets
     for (const cand of unanchoredCandidates) {
-      const data = await trySidecarCandidate(cand, cdpExpr);
+      const remMs = remainingAttemptMs();
+      if (remMs < 600) break;
+      const data = await trySidecarCandidate(cand, remMs);
       if (data) return data;
     }
 

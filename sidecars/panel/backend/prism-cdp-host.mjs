@@ -433,14 +433,18 @@ export function createPrismCdpHost(options = {}) {
     }
   }
 
-  async function evaluateOnSession(session, expr) {
+  async function evaluateOnSession(session, expr, timeoutMs = 4000) {
     if (!expr || session.closed || !session.socket) return null;
     try {
-      const res = await session.socket.send('Runtime.evaluate', {
-        expression: expr,
-        returnByValue: true,
-        awaitPromise: false,
-      });
+      const res = await session.socket.send(
+        'Runtime.evaluate',
+        {
+          expression: expr,
+          returnByValue: true,
+          awaitPromise: false,
+        },
+        timeoutMs
+      );
       return res?.result?.value ?? null;
     } catch {
       return null;
@@ -449,8 +453,8 @@ export function createPrismCdpHost(options = {}) {
 
   async function resolveSessionRpc(session, globalFnName, id, resultObj) {
     if (!session || session.closed) return;
-    const expr = `(() => { try { window[${JSON.stringify(globalFnName)}]?.(${JSON.stringify(id)}, ${JSON.stringify(resultObj)}); } catch {} })()`;
-    await evaluateOnSession(session, expr);
+    const expr = `(() => { try { window[${JSON.stringify(globalFnName)}]?.(${JSON.stringify(id)}, ${serializeJsonForEval(resultObj)}); } catch {} })()`;
+    await evaluateOnSession(session, expr, 8000);
   }
 
   async function syncLazyChannelsOnSession(session, runtimeCfg, { forceRemove = false } = {}) {
@@ -719,6 +723,7 @@ export function createPrismCdpHost(options = {}) {
           workspace: input.workspace || 'all',
           includeArchived: input.includeArchived !== false,
           force: Boolean(input.force),
+          quotaRefresh: Boolean(input.quotaRefresh),
           endpoint: ctx.endpoint,
         });
         await resolveSessionRpc(session, '__agPrismHomeResolve', reqId, snap);
@@ -792,6 +797,7 @@ export function createPrismCdpHost(options = {}) {
       socket: null,
       mainFrameId: '',
       allowedMainContextIds: new Set(),
+      defaultContextIdsByFrame: new Map(),
       settingsRequested: false,
       newDocScriptId: null,
       newDocCodeHash: null,
@@ -800,27 +806,49 @@ export function createPrismCdpHost(options = {}) {
     };
     pageSessions.set(targetId, session);
 
+    const promoteMainFrameContexts = (frameId) => {
+      if (!frameId) return;
+      const recorded = session.defaultContextIdsByFrame.get(frameId);
+      if (!recorded) return;
+      for (const ctxId of recorded) {
+        session.allowedMainContextIds.add(ctxId);
+      }
+    };
+
     const sock = new MinimalCdpSocket(wsUrl, {
       onEvent(method, params) {
         if (method === 'Page.frameNavigated' && !params?.frame?.parentId && params?.frame?.id) {
           session.mainFrameId = String(params.frame.id);
+          promoteMainFrameContexts(session.mainFrameId);
         } else if (method === 'Runtime.executionContextCreated') {
           const ctx = params?.context;
           const aux = ctx?.auxData;
-          if (
-            ctx &&
-            Number.isInteger(ctx.id) &&
-            aux?.isDefault === true &&
-            (!session.mainFrameId || aux?.frameId === session.mainFrameId)
-          ) {
-            session.allowedMainContextIds.add(ctx.id);
+          if (ctx && Number.isInteger(ctx.id) && aux?.isDefault === true) {
+            const frameId = typeof aux?.frameId === 'string' ? aux.frameId : '';
+            if (frameId) {
+              let set = session.defaultContextIdsByFrame.get(frameId);
+              if (!set) {
+                set = new Set();
+                session.defaultContextIdsByFrame.set(frameId, set);
+              }
+              set.add(ctx.id);
+            }
+            if (!session.mainFrameId || frameId === session.mainFrameId) {
+              session.allowedMainContextIds.add(ctx.id);
+            }
           }
         } else if (method === 'Runtime.executionContextDestroyed') {
           if (Number.isInteger(params?.executionContextId)) {
-            session.allowedMainContextIds.delete(params.executionContextId);
+            const destroyedId = params.executionContextId;
+            session.allowedMainContextIds.delete(destroyedId);
+            for (const [fId, set] of session.defaultContextIdsByFrame.entries()) {
+              set.delete(destroyedId);
+              if (set.size === 0) session.defaultContextIdsByFrame.delete(fId);
+            }
           }
         } else if (method === 'Runtime.executionContextsCleared') {
           session.allowedMainContextIds.clear();
+          session.defaultContextIdsByFrame.clear();
         } else if (method === 'Runtime.bindingCalled') {
           void handleBindingCall(session, params);
         } else if (method === 'Page.domContentEventFired') {
@@ -852,6 +880,7 @@ export function createPrismCdpHost(options = {}) {
       ]);
       if (treeRes?.frameTree?.frame?.id) {
         session.mainFrameId = String(treeRes.frameTree.frame.id);
+        promoteMainFrameContexts(session.mainFrameId);
       }
       await injectAllChannelsIntoSession(session);
     } catch {

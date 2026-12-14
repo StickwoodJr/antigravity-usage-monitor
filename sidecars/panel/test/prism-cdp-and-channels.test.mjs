@@ -1163,3 +1163,153 @@ test('smooth-caret places cursor and selection after inserted quote blocks while
     ctl.teardown();
   }
 });
+
+test('prism style.css prevents descender clipping on model and permissions selector triggers', () => {
+  const cssPath = path.resolve(__dirname, '../prism/style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.match(
+    css,
+    /\[data-testid="model-selector-trigger"\]\{[^}]*font-size:12\.5px !important;line-height:20px !important;/
+  );
+  assert.match(
+    css,
+    /\[data-testid="permissions-selector-trigger"\]\{[^}]*font-size:12\.5px !important;line-height:20px !important;/
+  );
+  assert.match(
+    css,
+    /\[data-testid="model-selector-trigger"\]>span:not\(\.ag-cs-model-glyph\):not\(\.ag-pp-mini-keycap\)\{[^}]*line-height:20px !important;[^}]*overflow:hidden !important;[^}]*& span\{line-height:inherit !important;\}/
+  );
+  assert.match(
+    css,
+    /\[data-testid="permissions-selector-trigger"\]>span\{[^}]*line-height:20px !important;/
+  );
+});
+
+test('home-studio-panel.js handles concurrent binding calls, endpoint-aware cache keys, and skeleton recovery', async () => {
+  const homeSrc = fs.readFileSync(HOME_STUDIO_PATH, 'utf8');
+  const usageCoreSrc = fs.readFileSync(path.resolve(__dirname, '../prism/usage-core.js'), 'utf8');
+  const uiRuntimeSrc = fs.readFileSync(path.resolve(__dirname, '../prism/ui-runtime.js'), 'utf8');
+  const adapterSrc = fs.readFileSync(path.resolve(__dirname, '../backend/prism-home-adapter.mjs'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.resolve(__dirname, '../backend/window-bridge.mjs'), 'utf8');
+  const cdpHostSrc = fs.readFileSync(path.resolve(__dirname, '../backend/prism-cdp-host.mjs'), 'utf8');
+
+  // Backend & bridge guards
+  assert.match(adapterSrc, /awaitWithBudget/);
+  assert.match(bridgeSrc, /if \(!acked\) finish\(\{ ok: false, noAck: true \}\);\s*\}, 1800\)/);
+  assert.match(bridgeSrc, /const remainingAttemptMs = \(\) => Math\.max\(0, deadlineMs - Date\.now\(\)\)/);
+  assert.match(cdpHostSrc, /defaultContextIdsByFrame/);
+  assert.match(cdpHostSrc, /promoteMainFrameContexts/);
+
+  // UI runtime recovers skeleton panels without waiting 30s
+  assert.match(uiRuntimeSrc, /hasUsageData:\s*\(\)\s*=>\s*false/);
+  assert.match(uiRuntimeSrc, /const missingData = !homeStudioCtl\.hasUsageData\?\.\(\)/);
+
+  // Behavioral check: concurrent __agPrismHomeCall requests resolve out of order cleanly and
+  // endpointId transitions invalidate stale local snapshot cache keys
+  const pendingCalls = [];
+  const sandboxWin = {
+    __AG_USAGE_BRIDGE__: { endpointId: 'local' },
+    __agPrismHomeCall(raw) {
+      pendingCalls.push(JSON.parse(raw));
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    setTimeout,
+    clearTimeout,
+  };
+  const sandbox = {
+    window: sandboxWin,
+    globalThis: null,
+    document: {
+      documentElement: { setAttribute() {}, removeAttribute() {}, getAttribute: () => '' },
+      body: { className: '' },
+      querySelector: () => null,
+      createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }),
+    },
+    setTimeout,
+    clearTimeout,
+    Map,
+    Set,
+    Promise,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Array,
+    Object,
+    RegExp,
+    Error,
+    CustomEvent: class CustomEvent { constructor(type) { this.type = type; } },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(usageCoreSrc, sandbox);
+  vm.runInNewContext(homeSrc, sandbox);
+
+  const ctl = sandbox.__agPrismHomeStudioPanel.createHomeStudioPanelController({
+    usageCore: sandbox.__agCsUsageCore,
+    isDestroyed: () => false,
+    getHomeLayout: () => 'studio',
+    getLang: () => 'en',
+    uiText: () => ({}),
+    getDisplayName: () => 'Test',
+    ensureHooks: () => null,
+    canMountRealCanvas: () => false,
+    setAttrIfChanged: () => {},
+    runGuardedMut: (fn) => fn(),
+  });
+  try {
+    assert.equal(ctl.hasUsageData(), false);
+
+    // Kick off two overlapping binding calls (rollup + quotas) and resolve out-of-order
+    const p1 = ctl.refreshUsageRollup(false);
+    const p2 = ctl.refreshLiveTelemetrySnapshot(true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, 2);
+
+    const makeSnap = (sessions) => ({
+      ok: true,
+      scope: 'local',
+      rollup: {
+        sessions,
+        activeSessions: sessions,
+        archivedSessions: 0,
+        hasArchived: false,
+        subagentSessions: 0,
+        calls: sessions * 2,
+        tokens: sessions * 1000,
+        mainTokens: sessions * 1000,
+        subagentTokens: 0,
+        totalInput: sessions * 800,
+        cacheReadTokens: sessions * 400,
+        cacheHitRate: 0.5,
+        activeDays: 3,
+        peakHour: '2 PM',
+        model: 'Gemini 4 Neon',
+        grid: { cells: [], peak: 0 },
+        models: [],
+        modelDays: [],
+        workspaces: [],
+      },
+      quotas: { groups: [{ id: 'g1', name: 'Gemini', fiveHour: { remainingFraction: 0.9 } }] },
+    });
+
+    // Resolve second call first, then first call
+    sandboxWin.__agPrismHomeResolve(pendingCalls[1].id, makeSnap(12));
+    sandboxWin.__agPrismHomeResolve(pendingCalls[0].id, makeSnap(10));
+    await Promise.all([p1, p2]);
+    assert.equal(ctl.hasUsageData(), true);
+    assert.equal(sandboxWin.__agPrismHomeResolve, undefined, 'dispatcher cleans up when no calls remain pending');
+
+    // Switching bridge endpointId invalidates cached local snapshot even without force=true
+    sandboxWin.__AG_USAGE_BRIDGE__.endpointId = 'remote:ssh-test-1';
+    const p3 = ctl.refreshUsageRollup(false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pendingCalls.length, 3, 'endpointId change must trigger fresh snapshot fetch');
+    sandboxWin.__agPrismHomeResolve(pendingCalls[2].id, makeSnap(42));
+    await p3;
+  } finally {
+    ctl.dispose();
+  }
+});
