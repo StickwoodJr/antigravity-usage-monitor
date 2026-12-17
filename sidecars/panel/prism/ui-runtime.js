@@ -1529,7 +1529,7 @@
   const detectHostIconTarget = (btn) => {
     if (!btn || clHas(btn, 'ag-prism-thought-raw-toggle') || cl(btn, '.ag-prism-thought-overlay')) return '';
     const tid = tidOf(btn).toLowerCase();
-    if (/^(?:model-selector-trigger|app-icon-new-conversation-button|input-cancel-button|stop-button|sidebar-add-project-button|toggle-overview-panel|customize-sidebar-button|context-usage-indicator)$/.test(tid)) return '';
+    if (/^(?:model-selector-trigger|app-icon-new-conversation-button|app-logo-menu-trigger|input-cancel-button|stop-button|sidebar-add-project-button|toggle-overview-panel|customize-sidebar-button|context-usage-indicator)$/.test(tid)) return '';
     if (cl(btn, '#' + SETTINGS_SEC_ID + ', #ag-prism-periodic-picker-root, [role="dialog"], .ag-cs-home-panel, [data-testid="orchestrator-effort-bar"], .ag-cs-crab, ' + EXT_ZH_UI_SEL)) return '';
     if (qs(btn, '.ag-cs-model-glyph, .ag-spark-orbit-svg, .ag-cs-thinking-spark')) return '';
     if (ha(btn, 'data-ag-cs-filter-btn') || tid === 'sidebar-search-button' || tid === 'conversation-filter-button') return 'search';
@@ -1539,14 +1539,17 @@
     if (tid === 'input-send-button') return 'arrow-up-launch';
 
     const lc = (k) => String(ga(btn, k) || '').toLowerCase().trim(), aria = lc('aria-label'), title = lc('title'), tip = lc('data-tooltip-id');
-    const origSvg = findOriginalHostSvg(btn), svgCls = String(ga(origSvg, 'class') || origSvg?.className || '').toLowerCase();
+    const origSvg = findOriginalHostSvg(btn);
+    const rawSvgCls = ga(origSvg, 'class') || (typeof origSvg?.className === 'string' ? origSvg.className : origSvg?.className?.baseVal) || '';
+    const svgCls = String(rawSvgCls).toLowerCase();
     const rawLbl = aria || title, okTxt = !/\blucide-/.test(svgCls) && rawLbl.length <= 32 && !/[:：\r\n]/.test(rawLbl) && !/[:：\r\n]/.test(tip);
     const shortMeta = `${tid} ${rawLbl} ${tip}`, labelMeta = `${rawLbl} ${tip}`;
 
     if (/\blucide-copy\b/.test(svgCls) || (okTxt && /\bcopy\b|复制|複製|コピー/.test(shortMeta))) return 'copy-check';
     if (/\blucide-panel-left\b/.test(svgCls) || (okTxt && /(?:toggle|open|close|show|hide)\s+(?:the\s+)?(?:side\s*panel|sidebar)|切换侧边栏|切換側邊欄|折叠侧边栏|展开侧边栏|サイドバー/.test(labelMeta))) return 'panel-left';
     const role = ga(btn, 'role');
-    if (tid === 'settings-button' || tid === 'open-settings-button' || /\blucide-settings\b/.test(svgCls) || (okTxt && (/^(?:open\s+)?settings$|^(?:打开)?设置$|^設定$/.test(rawLbl) || (!rawLbl && /^(?:open[-_\s]?)?settings(?:\b|[-_])/.test(tip))) && role !== 'menuitem' && role !== 'tab')) return 'settings-gear';
+    const isHiddenBtn = Boolean(btn.hidden || btn.style?.display === 'none' || cl(btn, '[hidden], .hidden'));
+    if (!isHiddenBtn && (tid === 'settings-button' || tid === 'open-settings-button' || /\blucide-settings\b/.test(svgCls) || (okTxt && (/^(?:open\s+)?settings$|^(?:打开)?设置$|^設定$/.test(rawLbl) || (!rawLbl && /^(?:open[-_\s]?)?settings(?:\b|[-_])/.test(tip))) && role !== 'menuitem' && role !== 'tab'))) return 'settings-gear';
     if (!cl(btn, '.agy-composer-footer') && cl(btn, '[data-testid="agent-input-box"], .surface-composer-card') && (/^(?:attachment|add-context|composer-plus|input-add)-button$/.test(tid) || /\blucide-plus\b/.test(svgCls) || (okTxt && /\battach|\badd\b|upload|context|附件|添加/.test(shortMeta)))) return 'plus-spin';
     return '';
   };
@@ -1708,7 +1711,7 @@
     if (destroyed) return;
     const now = Date.now();
     if (now - lastSettingsChannelReqAt < 1000) return;
-    if (!qs(D, '[role="dialog"]') && !byId(SETTINGS_SEC_ID)) return;
+    if (!qs(D, '[role="dialog"], [data-testid="settings-main-scroller"]') && !byId(SETTINGS_SEC_ID)) return;
     const bindingName = currentBaseConfig?.binding || cfg?.binding || '__agPrismSetting';
     const fn = W[bindingName];
     if (!isFn(fn)) return;
@@ -2629,7 +2632,8 @@
       if (destroyed || !ev) return;
       const d = ev.data;
       if (!d || typeof d !== 'object' || d.type !== 'ag-usage-monitor:sidecar-ready') return;
-      const epId = String(W.__AG_USAGE_BRIDGE__?.endpointId || 'local').trim() || 'local';
+      const br = W.__AGUsageMonitorBridge || W.__AG_USAGE_BRIDGE__;
+      const epId = String(br?.endpointId || 'local').trim() || 'local';
       if (epId === 'local' || !isFn(W.__agPrismHomeCall)) return;
       const now = Date.now();
       if (now - lastRemoteWarmupTriggerAt < 8000) return;
@@ -3019,11 +3023,16 @@
             if (tidOf(tgt) === 'aux-pane-split') dirtyFlags.a = anyRelevant = true;
           }
           const inComposerBox = !!(pCtx && pCtx.inComp);
+          let seenAdded = null;
+          let seenRemoved = null;
           const scanList = (list, isAdd) => {
             if (!list || !list.length) return;
+            const seen = isAdd ? (seenAdded || (seenAdded = new Set())) : (seenRemoved || (seenRemoved = new Set()));
             for (let j = 0; j < list.length; j++) {
               const node = list[j];
-              if (!isElementLike(node) || isThoughtIsolatedNode(node) || isOwnPluginNode(node) || isHoverCardNode(node)) continue;
+              if (!isElementLike(node) || seen.has(node)) continue;
+              seen.add(node);
+              if (isThoughtIsolatedNode(node) || isOwnPluginNode(node) || isHoverCardNode(node)) continue;
               if (isAdd && tidOf(node) === 'conversation-row-sidebar' && ga(node, 'data-selected') === 'true') {
                 streamChoreoCtl.stampSidebarRowRunningImmediate?.(node);
               }
@@ -3057,7 +3066,8 @@
 
   // Strict test contract: NEVER register 'click' or 'mousedown' on D!
   const CAP_PASSIVE = { capture: true, passive: true };
-  const CARET_LISTENERS = 'keydown:1|keyup:1|mouseup:0|input:1|paste:1|cut:1|selectionchange:1|focusin:0|focusout:0|scroll:0|compositionupdate:1|compositionend:1'.split('|');
+  const PASSIVE_BUBBLE = { capture: false, passive: true };
+  const CARET_LISTENERS = 'keydown:1|keyup:1|mouseup:0|input:1|paste:1|cut:1|selectionchange:1|focusin:0|focusout:0|scroll:1|compositionupdate:1|compositionend:1'.split('|');
   const DOC_LISTENERS = [
     ['pointerdown', onDocPointerDown, CAP_PASSIVE],
     ['transitionend', onDocTransitionEnd, CAP_PASSIVE],
@@ -3069,7 +3079,10 @@
     if (want === caretListenersBound) return;
     caretListenersBound = want;
     const fn = want ? 'addEventListener' : 'removeEventListener';
-    for (const s of CARET_LISTENERS) { const [ev, cap] = s.split(':'); try { D[fn](ev, onDocCaretEvent, CAP_PASSIVE); } catch {} }
+    for (const s of CARET_LISTENERS) {
+      const [ev, cap] = s.split(':');
+      try { D[fn](ev, onDocCaretEvent, cap === '1' ? CAP_PASSIVE : PASSIVE_BUBBLE); } catch {}
+    }
     if (!want && !destroyed) smoothCaretCtl.teardown();
   };
 

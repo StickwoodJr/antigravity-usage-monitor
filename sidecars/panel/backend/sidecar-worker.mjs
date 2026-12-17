@@ -13,7 +13,9 @@ import {
   bootWindowBridgeRuntime,
   dispatchBridgeApiRequest,
 } from './api-actions.mjs';
-import { computeRuntimeCodeVersion } from './config.mjs';
+import { computeRuntimeCodeVersion, flushTrajectoryCacheNow } from './config.mjs';
+import { flushQuotaReservationStateNow } from './quota-reservation.mjs';
+import { flushSafetyMonitorStateNow } from './safety-monitor-scanner.mjs';
 
 let shuttingDown = false;
 let reloadRequested = false;
@@ -50,6 +52,17 @@ async function gracefulStop() {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(driftWatchTimer);
+  for (const flushFn of [
+    flushQuotaReservationStateNow,
+    flushSafetyMonitorStateNow,
+    flushTrajectoryCacheNow,
+  ]) {
+    try {
+      flushFn();
+    } catch {
+      // Ignore cache flush errors
+    }
+  }
   try {
     await bridgeController?.stop?.({ disposeWindows: false });
   } catch {

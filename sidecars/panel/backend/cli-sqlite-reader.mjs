@@ -47,6 +47,19 @@ export {
 };
 
 const UUID_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const loggedSqliteSchemaWarnings = new Set();
+
+function warnSqliteSchemaDriftOnce(contextLabel, err) {
+  const msg = String(err?.message || err || '');
+  if (!/(?:no such (?:table|column)|SQLITE_ERROR|syntax error)/i.test(msg)) return;
+  const key = `${contextLabel}:${msg}`;
+  if (loggedSqliteSchemaWarnings.has(key)) return;
+  if (loggedSqliteSchemaWarnings.size >= 32) loggedSqliteSchemaWarnings.clear();
+  loggedSqliteSchemaWarnings.add(key);
+  try {
+    console.warn(`[usage-monitor] SQLite schema drift in ${contextLabel}: ${msg}`);
+  } catch {}
+}
 
 /**
  * 从 `annotations/<cascadeId>.pbtxt` 文本内容中提取顶层 `title` 字段。
@@ -583,10 +596,15 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
           const rawStatus = String(decoded?.status || row?.status || '').trim();
           const killed = Boolean(decoded?.killed ?? Number(row?.killed));
           const notFullyIdle = Boolean(decoded?.notFullyIdle ?? Number(row?.not_fully_idle) > 0);
+          const isExplicitIdleOrEmpty =
+            !rawStatus ||
+            rawStatus === 'CASCADE_RUN_STATUS_IDLE' ||
+            rawStatus === 'IDLE' ||
+            rawStatus === 'CASCADE_RUN_STATUS_DONE';
           const isRunning =
             !killed &&
             (rawStatus === 'CASCADE_RUN_STATUS_RUNNING' ||
-              (notFullyIdle && rawStatus !== 'CASCADE_RUN_STATUS_IDLE'));
+              (notFullyIdle && !isExplicitIdleOrEmpty));
           const effectiveStatus = isRunning
             ? 'CASCADE_RUN_STATUS_RUNNING'
             : rawStatus || 'CASCADE_RUN_STATUS_IDLE';
@@ -646,6 +664,7 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
             status: effectiveStatus,
             source: String(decoded?.source || row?.source || ''),
             appDataDir,
+            fromLocalDb: true,
             notFullyIdle,
             killed,
             trajectoryType,
@@ -671,12 +690,15 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
           };
 
           const prev = nextMap.get(cidLower);
-          if (
+          const prevIsRunning = prev?.status === 'CASCADE_RUN_STATUS_RUNNING';
+          const curIsRunning = entry.status === 'CASCADE_RUN_STATUS_RUNNING';
+          const shouldReplace =
             !prev ||
-            (entry.isNativeRootRow && !prev.isNativeRootRow) ||
-            (entry.isNativeRootRow === prev.isNativeRootRow &&
-              entry.lastModifiedMs >= prev.lastModifiedMs)
-          ) {
+            entry.lastModifiedMs > prev.lastModifiedMs ||
+            (entry.lastModifiedMs === prev.lastModifiedMs &&
+              ((prevIsRunning && !curIsRunning) ||
+                (prevIsRunning === curIsRunning && entry.isNativeRootRow && !prev.isNativeRootRow)));
+          if (shouldReplace) {
             nextMap.set(cidLower, entry);
             nextSummariesObj[cidLower] = summaryRpcShape;
           }
@@ -1948,8 +1970,10 @@ export function readLocalSqliteTrajectory(dbFilePath, options = {}) {
   const isRunning = Boolean(options?.isRunning);
 
   try {
-    return withReadOnlySqliteDb(dbFilePath, (db) => {
-      let trajectoryType = 0;
+    return withReadOnlySqliteDb(
+      dbFilePath,
+      (db) => {
+        let trajectoryType = 0;
       try {
         const metaRow = db
           .prepare(
@@ -2264,8 +2288,11 @@ export function readLocalSqliteTrajectory(dbFilePath, options = {}) {
           generatorMetadata,
         },
       };
-    });
-  } catch {
+      },
+      { immutable: !isRunning }
+    );
+  } catch (err) {
+    warnSqliteSchemaDriftOnce('readLocalSqliteTrajectory', err);
     return null;
   }
 }
@@ -2326,8 +2353,9 @@ export function readLocalSqliteParentLink(dbFilePath) {
       }
 
       return { parentConversationId, rootConversationId };
-    });
-  } catch {
+    }, { immutable: true });
+  } catch (err) {
+    warnSqliteSchemaDriftOnce('readLocalSqliteParentLink', err);
     return null;
   }
 }
@@ -2451,7 +2479,8 @@ export function readLocalSqliteLiveTail(dbFilePath, tailLimit = 16) {
 
       return { cascadeId: normCid, steps };
     });
-  } catch {
+  } catch (err) {
+    warnSqliteSchemaDriftOnce('readLocalSqliteTrajectory', err);
     return null;
   }
 }

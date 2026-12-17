@@ -21,9 +21,35 @@ export const GRAY_ROUTE_SUFFIX_RE =
   /(?:^|[-_.])(?:tiered|canary|exp|preview|ab)(?:[-_.\d]|$)/i;
 
 const ROUTE_MODEL_ALIASES = new Map([
+  ['model_placeholder_m667', 'Orchestrator (Carbon)'],
+  ['model_placeholder_m681', 'Orchestrator (Argon)'],
+  ['model_placeholder_m537', 'Orchestrator (Neon)'],
+  ['model_placeholder_m669', 'Orchestrator Worker (Hydrogen)'],
+  ['model_placeholder_m535', 'Gemini 4 Neon (XHigh)'],
+  ['model_placeholder_m429', 'Gemini 4 Carbon (High)'],
+  ['model_placeholder_m427', 'Gemini 4 Carbon (High)'],
+  ['model_placeholder_m437', 'Gemini 4 Carbon (Medium)'],
+  ['model_placeholder_m438', 'Gemini 4 Carbon (Low)'],
+  ['model_placeholder_m528', 'Gemini 4 Hydrogen (XHigh)'],
+  ['model_placeholder_m525', 'Gemini 4 Hydrogen (High)'],
+  ['model_placeholder_m526', 'Gemini 4 Hydrogen (Medium)'],
+  ['model_placeholder_m527', 'Gemini 4 Hydrogen (Low)'],
+  ['model_placeholder_m417', 'Gemini 4 Argon (High)'],
+  ['model_placeholder_m418', 'Gemini 4 Argon (Medium)'],
+  ['model_placeholder_m419', 'Gemini 4 Argon (Low)'],
   ['model_placeholder_m318', 'Gemini 3.8 Flash (High)'],
   ['model_placeholder_m319', 'Gemini 3.8 Flash (Medium)'],
   ['model_placeholder_m320', 'Gemini 3.8 Flash (Low)'],
+  ['model_placeholder_m322', 'Gemini 3.8 Flash (Tiered)'],
+  ['model_placeholder_m406', 'Claude Opus 5.5 (Max)'],
+  ['model_placeholder_m402', 'Claude Opus 5.5 (High)'],
+  ['model_placeholder_m401', 'Claude Opus 5.5 (Medium)'],
+  ['model_placeholder_m400', 'Claude Opus 5.5 (Low)'],
+  ['model_placeholder_m368', 'Claude Opus 5.5'],
+  ['model_placeholder_m407', 'Claude Sonnet 5.5 (Max)'],
+  ['model_placeholder_m405', 'Claude Sonnet 5.5 (High)'],
+  ['model_placeholder_m404', 'Claude Sonnet 5.5 (Medium)'],
+  ['model_placeholder_m403', 'Claude Sonnet 5.5 (Low)'],
   ['model_placeholder_m35', 'Claude Sonnet 4.6 (Thinking)'],
   ['model_placeholder_m26', 'Claude Opus 4.6 (Thinking)'],
   ['model_openai_gpt_oss_120b_medium', 'GPT-OSS 120B (Medium)'],
@@ -72,7 +98,7 @@ function routeIdentifyModel(model) {
     const eff = routeFormatEffort(match[3]);
     return { key: `gemini-2.5-${match[2]}`, display: `Gemini 2.5 ${fam}${eff ? ` (${eff})` : ''}` };
   }
-  match = normalized.match(/^gemini-4-(neon|carbon|argon|hydrogen|pro|flash|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
+  match = normalized.match(/^gemini-4-(neon|carbon|argon|hydrogen|helix|pro|flash|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
   if (match) {
     const fam = match[1][0].toUpperCase() + match[1].slice(1);
     const eff = routeFormatEffort(match[2]);
@@ -83,7 +109,7 @@ function routeIdentifyModel(model) {
     const eff = routeFormatEffort(match[1]);
     return { key: 'gemini-4', display: `Gemini 4${eff ? ` (${eff})` : ''}` };
   }
-  match = normalized.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon|hydrogen))?$/);
+  match = normalized.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon|hydrogen|helix))?$/);
   if (match) {
     return {
       key: 'orchestrator',
@@ -119,7 +145,7 @@ function routeModelFamilyOf(raw) {
   const s = (info?.display || String(raw || '')).toLowerCase();
   if (!s) return '';
   if (/claude|anthropic|sonnet|opus|haiku/.test(s)) return 'claude';
-  if (/gemini|orchestrator|neon|carbon|argon|hydrogen/.test(s)) return 'gemini';
+  if (/gemini|orchestrator|neon|carbon|argon|hydrogen|helix/.test(s)) return 'gemini';
   if (/gpt|openai|\bo[134]\b|codex/.test(s)) return 'openai';
   if (/deepseek/.test(s)) return 'deepseek';
   if (/minimax/.test(s)) return 'minimax';
@@ -4155,6 +4181,239 @@ export function getMaxMeaningfulStepIndex(rawSteps = []) {
   }
   const numId = Number(getStepStableId(rawSteps[idx], idx));
   return Number.isFinite(numId) ? numId : idx;
+}
+
+const ACTIVITY_NON_SUCCESS_STEP_STATUS_RE =
+  /(?:ERROR|INVALID|CLEARED|CANCELED|CANCELLED|INTERRUPTED|FAILED)/i;
+const ACTIVITY_TOOL_CALL_FAILED_OR_PENDING_RE =
+  /(?:ERROR|CANCEL|FAIL|INTERRUPT|INVALID|WAIT|PEND|RUN|GENERAT|IN_PROGRESS|STREAM)/i;
+const ACTIVITY_SERVER_RESTART_ENVELOPE_RE =
+  /^\[Message\](?:(?!\bcontent=)[^\r\n])*\bsender=system\b(?:(?!\bcontent=)[^\r\n])*\bcontent=\[Notice\]\s*All your (?:subagents and )?background tasks have been stopped due to server restart\b/i;
+const ACTIVITY_SERVER_RESTART_BARE_NOTICE_RE =
+  /^\[Notice\]\s*All your (?:subagents and )?background tasks have been stopped due to server restart\b/i;
+
+function isActivityServerRestartNotice(msg) {
+  const trimmed = String(msg || '').trim();
+  if (!trimmed) return false;
+  return (
+    ACTIVITY_SERVER_RESTART_ENVELOPE_RE.test(trimmed) ||
+    ACTIVITY_SERVER_RESTART_BARE_NOTICE_RE.test(trimmed)
+  );
+}
+
+function hasActivityToolCallFailedOrPending(toolCall) {
+  const tcSt = typeof toolCall?.status === 'string' ? toolCall.status.trim().toUpperCase() : '';
+  return Boolean(tcSt && ACTIVITY_TOOL_CALL_FAILED_OR_PENDING_RE.test(tcSt));
+}
+
+function parseActivityBgToolArgs(toolCall) {
+  const rawArgs =
+    toolCall?.args ??
+    toolCall?.arguments ??
+    toolCall?.argumentsJson ??
+    toolCall?.function?.arguments;
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) return rawArgs;
+  const rawStr = String(rawArgs || '').trim();
+  if (!rawStr || !rawStr.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(rawStr);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isDaemonBackgroundTaskStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const td = step.taskDetails || step.task_details || null;
+  if (td?.isDaemon === true || td?.is_daemon === true) return true;
+  const args = parseActivityBgToolArgs(step?.metadata?.toolCall);
+  if (args && (args.IsDaemon === true || args.isDaemon === true || args.is_daemon === true)) {
+    return true;
+  }
+  return false;
+}
+
+function extractActivityBgRawStartMs(step, td) {
+  const m = step?.metadata || {};
+  return (
+    parseIsoMs(m.createdAt || m.viewableAt || step?.created_at || step?.createdAt) ||
+    parseIsoMs(td?.movedToBackgroundAt) ||
+    0
+  );
+}
+
+function extractActivityBgRawEndOrStartMs(step) {
+  const m = step?.metadata || {};
+  const endMs = parseIsoMs(m.completedAt || m.finishedGeneratingAt || step?.completed_at || step?.completedAt);
+  if (endMs > 0) return endMs;
+  if (typeof step?.content === 'string') {
+    const mCompleted = step.content.match(/^Completed At:\s*(\S+)/m);
+    if (mCompleted && mCompleted[1]) {
+      const parsed = parseIsoMs(mCompleted[1]);
+      if (parsed > 0) return parsed;
+    }
+  }
+  return parseIsoMs(m.createdAt || m.viewableAt || step?.created_at || step?.createdAt) || 0;
+}
+
+function extractActivityBgOriginCid(step) {
+  return String(
+    step?.metadata?.sourceTrajectoryStepInfo?.cascadeId ||
+      step?.metadata?.cascadeId ||
+      ''
+  )
+    .trim()
+    .toLowerCase();
+}
+
+function isActivityBgSignalAfterCandidate(sig, cand, allowSameStepFallback = false) {
+  if (Number.isFinite(sig.stepIdx) && Number.isFinite(cand.stepIdx)) {
+    if (sig.stepIdx > cand.stepIdx) return true;
+    if (sig.stepIdx < cand.stepIdx) return false;
+  }
+  if (sig.timeMs > 0 && cand.startMs > 0) {
+    if (sig.timeMs > cand.startMs) return true;
+    if (sig.timeMs < cand.startMs) return false;
+  }
+  return allowSameStepFallback ? sig.order >= cand.order : sig.order > cand.order;
+}
+
+/**
+ * Extracts active non-daemon background tasks from trajectory steps while filtering out tasks
+ * deterministically terminated by a later successful `manage_task(Action=kill|cancel)` call
+ * or a system `[Notice] All your (subagents and )?background tasks have been stopped due to server restart` notice.
+ *
+ * @param {object[]} [rawSteps=[]]
+ * @returns {Array<{ taskId: string, title: string, startedAtMs: number }>}
+ */
+export function extractActiveBackgroundTasks(rawSteps = []) {
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) return [];
+  const candidates = [];
+  const kills = [];
+  const restarts = [];
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const st = rawSteps[i];
+    if (!st || typeof st !== 'object') continue;
+    const rawStepIdx = Number(st.stepIndex ?? st.idx);
+    const stepIdx = Number.isFinite(rawStepIdx) ? rawStepIdx : NaN;
+    const originCid = extractActivityBgOriginCid(st);
+
+    const td = st.taskDetails || st.task_details || null;
+    if (td && typeof td === 'object') {
+      const statusStr = String(td.status ?? '').trim().toUpperCase();
+      const isRunningTask =
+        statusStr === '2' ||
+        statusStr === 'TASK_STATUS_RUNNING' ||
+        statusStr === 'RUNNING';
+      if (isRunningTask && !isDaemonBackgroundTaskStep(st)) {
+        const taskId = String(td.taskId || td.task_id || '').trim();
+        const title = String(td.title || td.summary || td.description || taskId || 'Background task').trim();
+        const startMs = extractActivityBgRawStartMs(st, td);
+        candidates.push({
+          order: i,
+          stepIdx,
+          originCid,
+          taskId,
+          normId: taskId.toLowerCase(),
+          title,
+          startedAtMs: Math.floor(startMs),
+          startMs,
+        });
+      }
+    }
+
+    const tc = st?.metadata?.toolCall;
+    const toolName = String(tc?.name || tc?.function?.name || '')
+      .trim()
+      .replace(/^default_api:/i, '')
+      .toLowerCase();
+    const stepStatus = String(st?.status || '').trim().toUpperCase();
+    const stepFailed = Boolean(stepStatus && ACTIVITY_NON_SUCCESS_STEP_STATUS_RE.test(stepStatus));
+    if (
+      toolName === 'manage_task' &&
+      !stepFailed &&
+      !hasActivityToolCallFailedOrPending(tc) &&
+      (!stepStatus || /DONE|COMPLETED|SUCCESS/i.test(stepStatus) || stepStatus === '3')
+    ) {
+      const args = parseActivityBgToolArgs(tc);
+      const action = String(args?.Action || args?.action || '').trim().toLowerCase();
+      const targetId = String(args?.TaskId || args?.taskId || args?.task_id || '').trim().toLowerCase();
+      if ((action === 'kill' || action === 'cancel') && targetId) {
+        kills.push({
+          order: i,
+          stepIdx,
+          originCid,
+          taskId: targetId,
+          timeMs: extractActivityBgRawEndOrStartMs(st),
+        });
+      }
+    }
+
+    const typeStr = String(st?.type || '').toUpperCase();
+    if (typeStr.includes('SYSTEM_MESSAGE') || st.systemMessage) {
+      const msg = String(
+        st.systemMessage?.message || (typeof st.content === 'string' ? st.content : '') || ''
+      );
+      if (msg && isActivityServerRestartNotice(msg)) {
+        restarts.push({
+          order: i,
+          stepIdx,
+          originCid,
+          timeMs: extractActivityBgRawEndOrStartMs(st),
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) return [];
+
+  const tasks = [];
+  for (const cand of candidates) {
+    let terminated = false;
+    for (const r of restarts) {
+      if (cand.originCid && r.originCid && cand.originCid !== r.originCid) continue;
+      if (isActivityBgSignalAfterCandidate(r, cand, false)) {
+        terminated = true;
+        break;
+      }
+    }
+    if (!terminated) {
+      for (const kill of kills) {
+        const sameOrigin = !cand.originCid || !kill.originCid || cand.originCid === kill.originCid;
+        const normId = cand.normId;
+        const exactMatch = Boolean(normId && kill.taskId === normId && (normId.includes('/') || sameOrigin));
+        let shortMatch = false;
+        if (!exactMatch && sameOrigin) {
+          if (!kill.taskId.includes('/')) {
+            shortMatch =
+              (Boolean(normId) && normId.endsWith(`/${kill.taskId}`)) ||
+              (!normId && Number.isFinite(cand.stepIdx) && kill.taskId === `task-${cand.stepIdx}`);
+          } else if (normId && !normId.includes('/')) {
+            shortMatch = cand.originCid
+              ? kill.taskId === `${cand.originCid}/${normId}`
+              : kill.taskId.endsWith(`/${normId}`);
+          } else if (!normId && Number.isFinite(cand.stepIdx) && cand.originCid) {
+            shortMatch = kill.taskId === `${cand.originCid}/task-${cand.stepIdx}`;
+          }
+        }
+        if (!exactMatch && !shortMatch) continue;
+        if (isActivityBgSignalAfterCandidate(kill, cand, true)) {
+          terminated = true;
+          break;
+        }
+      }
+    }
+    if (!terminated) {
+      tasks.push({
+        taskId: cand.taskId,
+        title: cand.title,
+        startedAtMs: cand.startedAtMs,
+      });
+    }
+  }
+  return tasks;
 }
 
 export function extractLiveActivity(rawSteps = [], isRunning = false, fallbackStartMs = 0) {

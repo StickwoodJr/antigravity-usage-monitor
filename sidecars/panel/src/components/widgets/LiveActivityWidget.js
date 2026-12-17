@@ -770,18 +770,17 @@ export const LiveActivityWidget = defineComponent({
                     : 'live.done';
                 const subLabel = sub.isRunning
                   ? formatLiveActivityLabel(subAct, 'live.running')
-                  : formatLiveActivityLabel(subAct, idleFallbackKey);
+                  : t(idleFallbackKey);
                 const subDetail = formatLiveActivityDetail(subAct);
-                const subProg = subAct.stepProgress ? ` [${subAct.stepProgress}]` : '';
-                const summaryStr = showSessionExtras
-                  ? sub.isRunning
+                const subProgClean = subAct.stepProgress
+                  ? String(subAct.stepProgress).replace(/^\[|\]$/g, '').trim()
+                  : '';
+                const subProg = subProgClean ? ` ${subProgClean}` : '';
+                const summaryStr = sub.isRunning
+                  ? showSessionExtras
                     ? `${subLabel}${subProg}${subDetail ? ` · ${subDetail}` : ''}`
-                    : isKilledSub
-                      ? t('live.killedWithSteps', { steps: sub.stepCount || 0 })
-                      : isWaitingSub
-                        ? t('live.waitingWithSteps', { steps: sub.stepCount || 0 })
-                        : t('live.doneWithSteps', { steps: sub.stepCount || 0 })
-                  : [`${subLabel}${subProg}`.trim(), subDetail].filter(Boolean).join(' ');
+                    : [`${subLabel}${subProg}`.trim(), subDetail].filter(Boolean).join(' ')
+                  : subLabel;
                 patchAttr(subRefs.subSummary, 'hidden', !summaryStr);
                 patchText(subRefs.subSummary, summaryStr);
 

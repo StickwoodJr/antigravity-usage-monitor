@@ -772,7 +772,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     const hay = `${group.id || ''} ${group.name || ''} ${group.description || ''} ${w5} ${ww}`.toLowerCase();
     if (/argon|wtu/.test(hay)) return 'gemini-argon';
     if (/claude|anthropic|gpt|openai/.test(hay)) return 'claude';
-    if (/gemini|google/.test(hay)) return 'gemini';
+    if (/gemini|google|carbon|neon|hydrogen|helix/.test(hay)) return 'gemini';
     return 'other';
   }
 
@@ -808,7 +808,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       ? byK('gemini-argon') || byK('gemini')
       : /claude|anthropic|sonnet|opus|haiku|gpt|openai|o1|o3|o4/.test(modelStr)
       ? byK('claude')
-      : /gemini|carbon|hydrogen|pro|flash/.test(modelStr)
+      : /gemini|carbon|hydrogen|neon|helix|orchestrator|pro|flash/.test(modelStr)
       ? byK('gemini') || byK('gemini-argon')
       : null;
     return pick || list.find((g) => quotaWindows(g).length > 0) || list[0];

@@ -1167,8 +1167,10 @@ test('Frontend Swarm formatters, bilingual i18n, LiveActivityWidget priority sor
     ['W3', 'W2', 'W4', 'W1'],
     'Rows must sort as running -> waiting -> killed while keeping original ordinals'
   );
-  assert.equal(renderedRows[1].querySelector('.live-sub-summary')?.textContent, 'Waiting (6 steps)');
-  assert.equal(renderedRows[3].querySelector('.live-sub-summary')?.textContent, 'Killed (2 steps)');
+  assert.equal(renderedRows[1].querySelector('.live-sub-summary')?.textContent, 'Waiting');
+  assert.equal(renderedRows[1].querySelector('.live-sub-elapsed')?.textContent, '6 steps');
+  assert.equal(renderedRows[3].querySelector('.live-sub-summary')?.textContent, 'Killed');
+  assert.equal(renderedRows[3].querySelector('.live-sub-elapsed')?.textContent, '2 steps');
 
   // 4. TopSessionHeader: child route resolution, header title, and one-shot auto-focus
   const mockTelemetry = {

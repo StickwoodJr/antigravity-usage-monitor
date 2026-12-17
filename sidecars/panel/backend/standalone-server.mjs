@@ -647,6 +647,30 @@ export function createStandaloneWebServer(options = {}) {
   }
 
   async function stop() {
+    try {
+      const [
+        { flushTrajectoryCacheNow },
+        { flushQuotaReservationStateNow },
+        { flushSafetyMonitorStateNow },
+      ] = await Promise.all([
+        import('./config.mjs'),
+        import('./quota-reservation.mjs'),
+        import('./safety-monitor-scanner.mjs'),
+      ]);
+      for (const flushFn of [
+        flushQuotaReservationStateNow,
+        flushSafetyMonitorStateNow,
+        flushTrajectoryCacheNow,
+      ]) {
+        try {
+          flushFn();
+        } catch {
+          // Ignore cache flush errors during shutdown
+        }
+      }
+    } catch {
+      // Ignore dynamic import errors during shutdown
+    }
     const srv = server;
     server = null;
     boundPort = 0;

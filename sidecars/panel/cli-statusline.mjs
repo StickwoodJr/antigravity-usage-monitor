@@ -21,8 +21,8 @@
 
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { isDirectEntryScript } from './shared/entry-guard.mjs';
 import {
   extractLiveActivity,
   extractModelSteps,
@@ -1239,9 +1239,8 @@ export async function runCliStatusLineMain(argv = process.argv.slice(2)) {
   }
 }
 
-const invokedPath = process.argv[1] ? resolve(process.argv[1]) : '';
 const isDirectEntry =
-  (invokedPath && invokedPath === fileURLToPath(import.meta.url)) ||
+  isDirectEntryScript(import.meta.url, process.argv[1]) ||
   import.meta.url.endsWith('#autorun');
 if (isDirectEntry) {
   runCliStatusLineMain().catch(() => {

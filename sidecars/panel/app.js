@@ -840,7 +840,7 @@ familyDefaultSec,
 }
 return { SUPPORTED_LANGUAGES, THEME_ACCENT_KEYS, FONT_SCALE_KEYS, TOPBAR_SLOT_KEYS, DEFAULT_TOPBAR_SLOTS, MIN_TOPBAR_SLOTS, MAX_TOPBAR_SLOTS, DEFAULT_CLI_STATUSLINE_SLOTS, MIN_CLI_STATUSLINE_SLOTS, MAX_CLI_STATUSLINE_SLOTS, CLI_STATUSLINE_PRESETS, OVERVIEW_MODULE_KEYS, DEFAULT_OVERVIEW_MODULES, DEFAULT_HOVER_MODULES, OVERVIEW_METRIC_KEYS, DEFAULT_OVERVIEW_METRICS, STEP_TABLE_COLUMN_KEYS, DEFAULT_STEP_TABLE_COLUMNS, DEFAULT_STEP_TOKEN_COMBO_FORMAT, STEP_TOKEN_SEGMENT_ALIASES, POPOVER_WIDTH_MODES, MIN_POPOVER_WIDTH, MAX_POPOVER_WIDTH, DEFAULT_POPOVER_WIDTH, QUOTA_RESET_TIME_FORMATS, DEFAULT_QUOTA_RESET_TIME_FORMAT, normalizeQuotaResetTimeFormat, QUOTA_PACE_MARKER_MODES, DEFAULT_QUOTA_PACE_MARKER, normalizeQuotaPaceMarker, normalizeLanguageSetting, normalizeThemeAccent, normalizeFontScale, normalizeModelDisplayMode, normalizeOrchestratorIdMode, normalizePopoverWidthMode, normalizePopoverWidth, parseStepTokenComboSegments, normalizeStepTokenComboFormat, normalizePluginUpdateMode, normalizeWindowMountMode, normalizeWeeklyLimitMode, normalizeTopbarCapsuleSlots, normalizeCliStatusLineSlots, resolveEffectiveCliStatusLineSlots, normalizeOverviewMetrics, normalizeOverviewModules, normalizeHoverModules, normalizeStepTableColumns, normalizeStandalonePort, normalizeModernUi, CONTEXT_AGENT_MODES, DEFAULT_CONTEXT_AGENT_MODE, normalizeContextAgentMode, normalizeExperimentalQuotaReservation, normalizeExperimentalModernUi, normalizeEnableChatTurnSummary, PRISM_PALETTE_KEYS, PRISM_LIGHT_PRESET_KEYS, PRISM_DARK_AURA_STYLE_KEYS, PRISM_ACCENT_TONE_KEYS, PRISM_CORNER_STYLE_KEYS, PRISM_CODE_FONT_KEYS, PRISM_AMBIENT_INTENSITY_KEYS, PRISM_DARK_AURA_KEYS, PRISM_MOTION_LEVEL_KEYS, PRISM_TARGET_FPS_KEYS, PRISM_CONV_RIPPLE_KEYS, PRISM_ON_OFF_AUTO_KEYS, PRISM_ON_OFF_KEYS, PRISM_LINK_TARGET_KEYS, normalizePrismPalette, normalizePrismLightPreset, normalizePrismDarkAuraStyle, normalizePrismAccentTone, normalizePrismCornerStyle, normalizePrismCodeFont, normalizePrismAmbientIntensity, normalizePrismDarkAura, normalizePrismMotionLevel, normalizePrismTargetFps, normalizePrismConvRipple, normalizePrismAutoOnOff, normalizePrismOnOff, normalizePrismLinkTarget, normalizePrismMascot, normalizePrismEnabled, normalizePrismBoolTrue, normalizePrismBoolFalse, mapSettingsToPrismRuntimeConfig, mapPrismPatchToSettingsPatch, DEFAULT_PROMPT_CACHE_ALERT_ENABLED, DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT, PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS, DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC, PROMPT_CACHE_WARN_BEFORE_PRESETS, DEFAULT_PROMPT_CACHE_OVERLAY_ALERT, DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY, PROMPT_CACHE_FAMILIES, DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC, PROMPT_CACHE_TTL_PRESET_SECONDS, MIN_PROMPT_CACHE_TTL_SEC, MAX_PROMPT_CACHE_TTL_SEC, normalizePromptCacheAlertEnabled, normalizePromptCacheMinContextPct, normalizePromptCacheWarnBeforeSec, normalizePromptCacheOverlayAlert, normalizePromptCacheDesktopNotify, normalizePromptCacheTtlSeconds, normalizePromptCacheFamilyTtlSec, normalizePromptCacheModelTtlSec, normalizePromptCacheFamilyName, derivePromptCacheModelGroupId, resolvePromptCacheTtlSec };
 })();
-const { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact, formatPromptCacheCountdown, formatPromptCacheContextSummary, evaluatePromptCacheStatus } = (() => {
+const { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasAnyAvailableQuotaPool, hasClaudeQuotaPool, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact, formatPromptCacheCountdown, formatPromptCacheContextSummary, evaluatePromptCacheStatus, CONTEXT_ANCHOR_CHANNEL_KEYS, CONTEXT_DYNAMIC_CHANNEL_KEYS, isReliableApiContextPrompt, alignContextChannelsToPrompt } = (() => {
 const THIRD_PARTY_POOL_RE =
 /3p|claude|anthropic|fable|gpt|openai|oss|sonnet|opus|haiku|third[-_\s]?party/i;
 function isThirdPartyPoolText(text) {
@@ -908,6 +908,11 @@ if (val < 1) return `${val.toFixed(2)}s`;
 if (val < 100) return `${val.toFixed(1)}s`;
 return `${Math.round(val)}s`;
 }
+function readPool5hRemainingPct(pool) {
+if (!pool || typeof pool !== 'object') return null;
+const raw = pool.remainingPct ?? pool.remaining5hPct;
+return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
 function readPoolWeeklyRemainingPct(pool) {
 if (!pool || typeof pool !== 'object') return null;
 const raw = pool.weeklyRemainingPct ?? pool.remainingWeeklyPct;
@@ -917,6 +922,34 @@ function isArgonPoolObject(pool) {
 if (!pool || typeof pool !== 'object') return false;
 if (pool.poolKey === 'Argon' || pool.family === 'Argon') return true;
 return /\bargon\b/i.test(String(pool.poolKey || pool.poolLabel || pool.family || ''));
+}
+function isClaudePoolObject(pool) {
+if (!pool || typeof pool !== 'object') return false;
+if (pool.poolKey === 'Claude & GPT' || pool.family === 'Claude & GPT') return true;
+return isThirdPartyPoolText(pool.poolKey || pool.poolLabel || pool.family || '');
+}
+function hasPoolQuotaNumbers(pool) {
+if (!pool || typeof pool !== 'object' || pool.isAvailable === false) return false;
+return readPool5hRemainingPct(pool) != null || readPoolWeeklyRemainingPct(pool) != null;
+}
+function hasAnyAvailableQuotaPool(quotas) {
+if (!quotas || typeof quotas !== 'object') return false;
+const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+if (pools.some(hasPoolQuotaNumbers)) return true;
+if (hasPoolQuotaNumbers(quotas.activePool)) return true;
+if (readPool5hRemainingPct(quotas.weekly) != null) return true;
+return false;
+}
+function hasClaudeQuotaPool(quotas) {
+if (!quotas || typeof quotas !== 'object') return false;
+const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+if (pools.some((p) => isClaudePoolObject(p) && hasPoolQuotaNumbers(p))) {
+return true;
+}
+if (isClaudePoolObject(quotas.activePool) && hasPoolQuotaNumbers(quotas.activePool)) {
+return true;
+}
+return false;
 }
 function hasArgonWeeklyQuotaPool(quotas) {
 if (!quotas || typeof quotas !== 'object') return false;
@@ -1192,7 +1225,88 @@ remainingSec,
 shouldAlert: false,
 };
 }
-return { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact, formatPromptCacheCountdown, formatPromptCacheContextSummary, evaluatePromptCacheStatus };
+const CONTEXT_ANCHOR_CHANNEL_KEYS = [
+'systemTools',
+'mcpTools',
+'skills',
+'systemPrompt',
+'userRules',
+'checkpoint',
+];
+const CONTEXT_DYNAMIC_CHANNEL_KEYS = [
+'userInput',
+'assistant',
+'toolResults',
+'subagent',
+];
+const ALL_CONTEXT_CHANNEL_KEYS = [
+...CONTEXT_DYNAMIC_CHANNEL_KEYS,
+...CONTEXT_ANCHOR_CHANNEL_KEYS,
+];
+function isReliableApiContextPrompt({
+promptTokens,
+cacheReadTokens = 0,
+rawBreakdownTotal,
+nonEvictableRawTotal = 0,
+prevPromptTokens = 0,
+}) {
+const prompt = Math.max(0, Number(promptTokens || 0));
+const rawTotal = Math.max(0, Number(rawBreakdownTotal || 0));
+if (prompt <= 0 || rawTotal <= 0) return false;
+if (prompt >= rawTotal * 0.5) return true;
+const cache = Math.max(0, Number(cacheReadTokens || 0));
+const nonEvictRaw = Math.max(0, Number(nonEvictableRawTotal || 0));
+const prevPrompt = Math.max(0, Number(prevPromptTokens || 0));
+if (prompt < 1500 || prompt < rawTotal * 0.08) return false;
+if (nonEvictRaw > 0 && prompt < nonEvictRaw * 0.45) return false;
+if (cache > 0) return true;
+if (prevPrompt > 0 && prompt < prevPrompt * 0.5) return false;
+const uncachedMinRatio = nonEvictRaw > 0 ? 0.12 : 0.2;
+return prompt >= rawTotal * uncachedMinRatio;
+}
+function alignContextChannelsToPrompt(channels, targetPromptTokens, options = {}) {
+const safeTarget = Math.max(0, Math.round(Number(targetPromptTokens || 0)));
+let anchorRaw = 0;
+let dynamicRaw = 0;
+for (const k of CONTEXT_ANCHOR_CHANNEL_KEYS) {
+anchorRaw += Math.max(0, Number(channels?.[k] || 0));
+}
+for (const k of CONTEXT_DYNAMIC_CHANNEL_KEYS) {
+dynamicRaw += Math.max(0, Number(channels?.[k] || 0));
+}
+const rawTotal = anchorRaw + dynamicRaw;
+if (safeTarget === 0 || rawTotal <= 0) {
+return scaleBucketsExact(channels || {}, ALL_CONTEXT_CHANNEL_KEYS, 0);
+}
+const overallScale = safeTarget / rawTotal;
+if (overallScale >= 0.65 || anchorRaw <= 0 || dynamicRaw <= 0) {
+return scaleBucketsExact(channels, ALL_CONTEXT_CHANNEL_KEYS, safeTarget);
+}
+const prefScale = Number(options?.preferredStaticScale || 0);
+const staticScale =
+Number.isFinite(prefScale) && prefScale >= 0.55 && prefScale <= 1.05
+? prefScale
+: 0.72;
+const desiredAnchor = Math.round(anchorRaw * staticScale);
+const maxAnchorShare = dynamicRaw >= anchorRaw ? 0.85 : 0.92;
+const cappedAnchor = Math.min(desiredAnchor, Math.round(safeTarget * maxAnchorShare));
+const minProportionalAnchor = Math.round(anchorRaw * overallScale);
+const anchorTarget = Math.max(minProportionalAnchor, Math.min(safeTarget, cappedAnchor));
+if (anchorTarget <= 0 || anchorTarget >= safeTarget) {
+return scaleBucketsExact(channels, ALL_CONTEXT_CHANNEL_KEYS, safeTarget);
+}
+const alignedAnchors = scaleBucketsExact(channels, CONTEXT_ANCHOR_CHANNEL_KEYS, anchorTarget);
+const alignedDynamic = scaleBucketsExact(
+channels,
+CONTEXT_DYNAMIC_CHANNEL_KEYS,
+safeTarget - anchorTarget
+);
+return {
+...alignedDynamic,
+...alignedAnchors,
+};
+}
+return { THIRD_PARTY_POOL_RE, isThirdPartyPoolText, classifySpeedTier, classifyCacheTier, classifyStepCostTier, classifyTtftTier, formatCompactTokens, formatCompactCapsuleCost, formatCompactCapsuleTtft, hasAnyAvailableQuotaPool, hasClaudeQuotaPool, hasArgonWeeklyQuotaPool, resolveCapsuleQuotaSlotPct, scaleBucketsExact, formatPromptCacheCountdown, formatPromptCacheContextSummary, evaluatePromptCacheStatus, CONTEXT_ANCHOR_CHANNEL_KEYS, CONTEXT_DYNAMIC_CHANNEL_KEYS, isReliableApiContextPrompt, alignContextChannelsToPrompt };
 })();
 const { WINDOW_BRIDGE_KEY, WINDOW_BRIDGE_ROUTE_KEY, WINDOW_BRIDGE_ENDPOINT_KEY, WINDOW_BRIDGE_ENDPOINT_HEADER, LOCAL_ENDPOINT_ID, WINDOW_OVERLAY_KEY, CONTEXT_WINDOWS_GLOBAL_KEY, EFFICIENCY_COMPARE_EVENT, EFFICIENCY_COMPARE_MSG_TYPES, PERF_TELEMETRY_MSG_TYPES, WINDOW_OVERLAY_METHODS, BRIDGE_API_ROUTE_DEFS, BRIDGE_API_PATHS, readInjectedWindowBridge } = (() => {
 const WINDOW_BRIDGE_KEY = '__AGUsageMonitorBridge';
@@ -4389,21 +4503,47 @@ return () => {};
 }
 const rootEl = document.documentElement;
 if (!rootEl) return () => {};
+const isTrustedHostOrigin = (origin) => {
+const raw = String(origin || '').trim();
+if (!raw) return true;
+return (
+/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(raw) ||
+/^vscode-file:\/\/vscode-app$/i.test(raw) ||
+/^(?:plugin|vscode-webview):\/\//i.test(raw)
+);
+};
 const onMessage = (event) => {
 const data = event?.data;
 if (!data || typeof data !== 'object') return;
-if (data.type !== 'ag-prism:theme-vars' && data.type !== 'obsidian-prism:theme') return;
-if (data.theme === 'light' || data.theme === 'dark') {
-setAttrIfChanged(rootEl, 'data-color-scheme', data.theme);
+const isParentSource = Boolean(window.parent && window.parent !== window && event?.source === window.parent);
+if (event?.source != null && !isParentSource && event.source !== window) return;
+if (event?.origin && !isTrustedHostOrigin(event.origin)) {
+if (!(event.origin === 'null' && isParentSource)) return;
 }
-if (data.palette === 'obsidian' || data.palette === 'warm') {
-setAttrIfChanged(rootEl, 'data-prism-palette', data.palette);
+const isPrismThemeMsg =
+data.type === 'ag-prism:theme-vars' ||
+data.type === 'obsidian-prism:theme' ||
+data.type === 'theme-change';
+if (!isPrismThemeMsg) return;
+const payload = data.payload && typeof data.payload === 'object' ? data.payload : null;
+const themeVal = data.theme || payload?.themeType;
+if (themeVal === 'light' || themeVal === 'dark') {
+setAttrIfChanged(rootEl, 'data-color-scheme', themeVal);
 }
-if (data.lightPreset === 'crystal' || data.lightPreset === 'alabaster') {
-setAttrIfChanged(rootEl, 'data-prism-light-preset', data.lightPreset);
+const paletteRaw = data.palette || payload?.palette;
+const paletteVal = paletteRaw === 'claude' ? 'warm' : paletteRaw;
+if (paletteVal === 'obsidian' || paletteVal === 'warm') {
+setAttrIfChanged(rootEl, 'data-prism-palette', paletteVal);
 }
-if (data.vars && typeof data.vars === 'object') {
-for (const [k, v] of Object.entries(data.vars)) {
+const lightPresetVal = data.lightPreset || payload?.lightPreset;
+if (lightPresetVal === 'crystal' || lightPresetVal === 'alabaster') {
+setAttrIfChanged(rootEl, 'data-prism-light-preset', lightPresetVal);
+}
+const varsObj =
+(data.vars && typeof data.vars === 'object' ? data.vars : null) ||
+(payload?.cssVariables && typeof payload.cssVariables === 'object' ? payload.cssVariables : null);
+if (varsObj) {
+for (const [k, v] of Object.entries(varsObj)) {
 if (!ALLOWED_SIDECAR_THEME_VARS.has(k)) continue;
 if (typeof v !== 'string' || v.length > 256 || /[;{}]/.test(v)) continue;
 setOrClearStyleVar(rootEl, k, v.trim());
@@ -9500,7 +9640,13 @@ stale?.reject(new Error('CDP queue superseded'));
 bridge.rpcQueue.push({ id: reqId, path, method, body });
 });
 }
-async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs = 3500 } = {}) {
+async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs } = {}) {
+const effectiveCdpTimeoutMs =
+cdpTimeoutMs != null
+? cdpTimeoutMs
+: path === '/api/update' || path === '/api/cloud-sync'
+? 30000
+: 3500;
 const upperMethod = method.toUpperCase();
 const activeEndpointId =
 String(getWindowBridgeConfig()?.[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
@@ -9586,7 +9732,7 @@ return await callViaCdpBridge(initialBridge, path, {
 method: upperMethod,
 body,
 signal,
-cdpTimeoutMs,
+cdpTimeoutMs: effectiveCdpTimeoutMs,
 });
 } catch (cdpErr) {
 if (signal?.aborted || cdpErr?.name === 'AbortError') {
@@ -10229,6 +10375,16 @@ const pathname = String(window.location?.pathname || '');
 const m = pathname.match(/^\/c\/([a-f0-9-]{36})(?:\/|$)/i);
 if (m && CASCADE_UUID_RE.test(m[1])) {
 return m[1];
+}
+const rawSearch = String(window.location?.search || '');
+if (rawSearch) {
+try {
+const qCid = String(new URLSearchParams(rawSearch).get('conversationId') || '').trim();
+if (qCid && CASCADE_UUID_RE.test(qCid)) return qCid;
+} catch {}
+}
+if (pathname === '/' || pathname === '') {
+return '';
 }
 const extBridgeRouteId = String(readInjectedWindowBridge()?.[WINDOW_BRIDGE_ROUTE_KEY] || '').trim();
 if (extBridgeRouteId && CASCADE_UUID_RE.test(extBridgeRouteId)) {
@@ -11166,6 +11322,26 @@ before.isLatestTurn !== after.isLatestTurn ||
 before.isRootLatestTurn !== after.isRootLatestTurn ||
 before.turnPrompt !== after.turnPrompt ||
 before.rootTurnPrompt !== after.rootTurnPrompt
+) {
+return false;
+}
+}
+const pSpark = pAct?.sparklineSteps;
+const nSpark = nAct?.sparklineSteps;
+if ((pSpark?.length || 0) !== (nSpark?.length || 0)) return false;
+for (let i = 0; pSpark !== nSpark && i < (pSpark?.length || 0); i += 1) {
+const bs = pSpark[i];
+const as = nSpark[i];
+if (
+bs?.tokPerSec !== as?.tokPerSec ||
+bs?.streamTokPerSec !== as?.streamTokPerSec ||
+bs?.ttftSec !== as?.ttftSec ||
+bs?.costUsd !== as?.costUsd ||
+bs?.cacheHitPct !== as?.cacheHitPct ||
+bs?.contextTokens !== as?.contextTokens ||
+bs?.inputTokens !== as?.inputTokens ||
+bs?.cacheReadTokens !== as?.cacheReadTokens ||
+bs?.outputTokens !== as?.outputTokens
 ) {
 return false;
 }
@@ -12815,6 +12991,10 @@ nextAgents = agents.map((ag) => (ag === mainAgent ? nextMain : ag));
 }
 let nextAgg = aggregated;
 if (hasSubagents && !Array.isArray(aggregated.recentSteps)) {
+const hasAnyRecentSteps =
+Array.isArray(active.recentSteps) ||
+nextAgents.some((ag) => Array.isArray(ag?.recentSteps));
+if (hasAnyRecentSteps) {
 const combined = [];
 for (const ag of nextAgents) {
 const steps = ag.isMain ? ag.recentSteps || active.recentSteps || [] : ag.recentSteps || [];
@@ -12827,6 +13007,9 @@ combined.sort(
 (b.stepIndex || 0) - (a.stepIndex || 0)
 );
 nextAgg = { ...aggregated, recentSteps: combined };
+} else if (Array.isArray(active.sparklineSteps) && !Array.isArray(aggregated.sparklineSteps)) {
+nextAgg = { ...aggregated, sparklineSteps: active.sparklineSteps };
+}
 }
 cached = { mainAgent: nextMain, aggregated: nextAgg, agents: nextAgents };
 if (rawActive && typeof rawActive === 'object') {
@@ -18961,6 +19144,44 @@ let currentMetric = 'tps';
 let hoveredIdx = -1;
 let lastSig = '';
 let lastUpdateParams = null;
+let lastFastReuseKey = null;
+let lastFastResult = null;
+const scatterDotPool = [];
+function syncScatterCircles(specs) {
+const existingLen = scatterDotPool.length;
+const needed = specs.length;
+let frag = null;
+for (let i = 0; i < needed; i += 1) {
+const sp = specs[i];
+let dot;
+if (i < existingLen) {
+dot = scatterDotPool[i];
+} else {
+dot = document.createElementNS(SVG_NS, 'circle');
+scatterDotPool.push(dot);
+if (!frag && typeof document.createDocumentFragment === 'function') {
+frag = document.createDocumentFragment();
+}
+(frag || scatterGroup).appendChild(dot);
+}
+patchAttr(dot, 'cx', sp.cx);
+patchAttr(dot, 'cy', sp.cy);
+patchAttr(dot, 'r', sp.r);
+patchAttr(dot, 'class', sp.cls);
+if (sp.accent) {
+patchStyleVar(dot, '--sstep-fit-accent', sp.accent);
+} else if (dot.style?.removeProperty) {
+dot.style.removeProperty('--sstep-fit-accent');
+} else {
+patchStyleVar(dot, '--sstep-fit-accent', '');
+}
+}
+if (frag) scatterGroup.appendChild(frag);
+while (scatterDotPool.length > needed) {
+const dead = scatterDotPool.pop();
+if (dead?.parentNode === scatterGroup) scatterGroup.removeChild(dead);
+}
+}
 let fitCacheMetric = '';
 const fitCache = new Map();
 function reusePublicationFit(key, xs, ys, maxVal, isMultiCompare) {
@@ -19116,6 +19337,7 @@ resizeObs = new ResizeObserver(() => {
 cachedFitSvgRect = null;
 if (syncViewWidth() && lastUpdateParams) {
 lastSig = '';
+lastFastReuseKey = null;
 update(lastUpdateParams);
 }
 });
@@ -19124,6 +19346,7 @@ resizeObs.observe(plotStage);
 onWinResize = () => {
 if (syncViewWidth() && lastUpdateParams) {
 lastSig = '';
+lastFastReuseKey = null;
 update(lastUpdateParams);
 }
 };
@@ -19259,6 +19482,40 @@ displaySettings,
 };
 currentMetric = metric;
 syncViewWidth();
+const curLocale = getEffectiveLocale();
+const fastKeysSig = Array.isArray(modelGroupKeys) ? modelGroupKeys.join('\u0001') : '';
+const fastSettingsSig = displaySettings
+? `${displaySettings.modelDisplayMode || ''}|${displaySettings.showUpstreamModel ? 1 : 0}|${displaySettings.orchestratorIdMode || ''}`
+: '';
+if (
+lastFastResult &&
+lastFastReuseKey &&
+lastSig &&
+lastFastReuseKey.steps === steps &&
+lastFastReuseKey.stepsLen === (Array.isArray(steps) ? steps.length : 0) &&
+lastFastReuseKey.modelGroupKey === modelGroupKey &&
+lastFastReuseKey.fastKeysSig === fastKeysSig &&
+lastFastReuseKey.modelColorByGroup === modelColorByGroup &&
+lastFastReuseKey.metric === metric &&
+lastFastReuseKey.showAgentPrefix === showAgentPrefix &&
+lastFastReuseKey.fastSettingsSig === fastSettingsSig &&
+lastFastReuseKey.viewW === viewW &&
+lastFastReuseKey.locale === curLocale
+) {
+return lastFastResult;
+}
+lastFastReuseKey = {
+steps,
+stepsLen: Array.isArray(steps) ? steps.length : 0,
+modelGroupKey,
+fastKeysSig,
+modelColorByGroup,
+metric,
+showAgentPrefix,
+fastSettingsSig,
+viewW,
+locale: curLocale,
+};
 patchStyleVar(rootEl, '--sstep-fit-accent', 'var(--ctx-cached)');
 const rawKeys =
 Array.isArray(modelGroupKeys) && modelGroupKeys.length > 0
@@ -19336,13 +19593,15 @@ while (multiCurveGroup.firstChild) multiCurveGroup.removeChild(multiCurveGroup.f
 while (gridGroup.firstChild) gridGroup.removeChild(gridGroup.firstChild);
 while (axesGroup.firstChild) axesGroup.removeChild(axesGroup.firstChild);
 while (scatterGroup.firstChild) scatterGroup.removeChild(scatterGroup.firstChild);
+scatterDotPool.length = 0;
 patchAttr(singleLegendEl, 'hidden', false);
 patchAttr(multiLegendEl, 'hidden', true);
 patchAttr(emptyHintEl, 'hidden', false);
 patchText(fitMethodLabelEl, t('chart.fit.loess'));
 patchText(fitStatsEl, 'n = 0');
 clearHover();
-return { sampleCount: 0, summaryBadge: t('chart.fit.zeroSamples') };
+lastFastResult = { sampleCount: 0, summaryBadge: t('chart.fit.zeroSamples') };
+return lastFastResult;
 }
 patchAttr(emptyHintEl, 'hidden', true);
 const minBound = 0;
@@ -19473,15 +19732,11 @@ metric,
 showAgentPrefix,
 });
 while (multiBandGroup.firstChild) multiBandGroup.removeChild(multiBandGroup.firstChild);
-while (scatterGroup.firstChild) scatterGroup.removeChild(scatterGroup.firstChild);
 while (multiCurveGroup.firstChild) multiCurveGroup.removeChild(multiCurveGroup.firstChild);
 const dotRadius =
 combinedSamples.length > 80 ? '1.8' : combinedSamples.length > 36 ? '2.1' : '2.4';
 const dedupOverdraw = combinedSamples.length > 200;
-const scatterTarget =
-typeof document.createDocumentFragment === 'function'
-? document.createDocumentFragment()
-: scatterGroup;
+const circleSpecs = [];
 const anomalyOverlayDots = [];
 for (const s of seriesList) {
 const binCounts = dedupOverdraw ? new Map() : null;
@@ -19496,13 +19751,13 @@ const prevCnt = binCounts.get(binKey) || 0;
 if (prevCnt >= 6) continue;
 binCounts.set(binKey, prevCnt + 1);
 }
-const dot = document.createElementNS(SVG_NS, 'circle');
-dot.setAttribute('cx', sp.x.toFixed(1));
-dot.setAttribute('cy', sp.rawY.toFixed(1));
-dot.setAttribute('r', dotRadius);
-dot.setAttribute('class', 'sstep-scatter-dot is-multi');
-patchStyleVar(dot, '--sstep-fit-accent', s.colorVar);
-scatterTarget.appendChild(dot);
+circleSpecs.push({
+cx: sp.x.toFixed(1),
+cy: sp.rawY.toFixed(1),
+r: dotRadius,
+cls: 'sstep-scatter-dot is-multi',
+accent: s.colorVar,
+});
 }
 if (s.samples.length === 1) {
 const sp = s.samples[0];
@@ -19553,19 +19808,15 @@ anomalyOverlayDots.sort((a, b) =>
 a.anomalySeverity === 'danger' ? 1 : b.anomalySeverity === 'danger' ? -1 : 0
 );
 for (const sp of anomalyOverlayDots) {
-const aDot = document.createElementNS(SVG_NS, 'circle');
-aDot.setAttribute('cx', sp.x.toFixed(1));
-aDot.setAttribute('cy', sp.rawY.toFixed(1));
-aDot.setAttribute('r', dotRadius);
-aDot.setAttribute(
-'class',
-`sstep-scatter-dot is-anomaly${sp.anomalySeverity === 'danger' ? ' is-danger' : ''}`
-);
-scatterTarget.appendChild(aDot);
+circleSpecs.push({
+cx: sp.x.toFixed(1),
+cy: sp.rawY.toFixed(1),
+r: dotRadius,
+cls: `sstep-scatter-dot is-anomaly${sp.anomalySeverity === 'danger' ? ' is-danger' : ''}`,
+accent: '',
+});
 }
-if (scatterTarget !== scatterGroup) {
-scatterGroup.appendChild(scatterTarget);
-}
+syncScatterCircles(circleSpecs);
 while (multiLegendEl.firstChild) multiLegendEl.removeChild(multiLegendEl.firstChild);
 for (const s of seriesList) {
 const swatch = h('span', { className: 'sstep-legend-line' });
@@ -19598,13 +19849,14 @@ clearHover();
 } else if (hoveredIdx >= 0) {
 showHoverAt(hoveredIdx);
 }
-return {
+lastFastResult = {
 sampleCount: combinedSamples.length,
 summaryBadge: t('chart.fit.multiBadge', {
 steps: combinedSamples.length,
 models: seriesList.length,
 }),
 };
+return lastFastResult;
 }
 while (multiBandGroup.firstChild) multiBandGroup.removeChild(multiBandGroup.firstChild);
 while (multiCurveGroup.firstChild) multiCurveGroup.removeChild(multiCurveGroup.firstChild);
@@ -19684,13 +19936,9 @@ plotRight,
 metric,
 showAgentPrefix,
 });
-while (scatterGroup.firstChild) scatterGroup.removeChild(scatterGroup.firstChild);
 const dotRadius = samples.length > 80 ? '1.8' : samples.length > 36 ? '2.1' : '2.4';
 const binCounts = samples.length > 200 ? new Map() : null;
-const scatterTarget =
-typeof document.createDocumentFragment === 'function'
-? document.createDocumentFragment()
-: scatterGroup;
+const circleSpecs = [];
 const singleAnomalyDots = [];
 for (const s of samples) {
 if (s.anomalySummary) {
@@ -19703,30 +19951,27 @@ const prevCnt = binCounts.get(binKey) || 0;
 if (prevCnt >= 6) continue;
 binCounts.set(binKey, prevCnt + 1);
 }
-const dot = document.createElementNS(SVG_NS, 'circle');
-dot.setAttribute('cx', s.x.toFixed(1));
-dot.setAttribute('cy', s.rawY.toFixed(1));
-dot.setAttribute('r', dotRadius);
-dot.setAttribute('class', 'sstep-scatter-dot');
-scatterTarget.appendChild(dot);
+circleSpecs.push({
+cx: s.x.toFixed(1),
+cy: s.rawY.toFixed(1),
+r: dotRadius,
+cls: 'sstep-scatter-dot',
+accent: '',
+});
 }
 singleAnomalyDots.sort((a, b) =>
 a.anomalySeverity === 'danger' ? 1 : b.anomalySeverity === 'danger' ? -1 : 0
 );
 for (const s of singleAnomalyDots) {
-const aDot = document.createElementNS(SVG_NS, 'circle');
-aDot.setAttribute('cx', s.x.toFixed(1));
-aDot.setAttribute('cy', s.rawY.toFixed(1));
-aDot.setAttribute('r', dotRadius);
-aDot.setAttribute(
-'class',
-`sstep-scatter-dot is-anomaly${s.anomalySeverity === 'danger' ? ' is-danger' : ''}`
-);
-scatterTarget.appendChild(aDot);
+circleSpecs.push({
+cx: s.x.toFixed(1),
+cy: s.rawY.toFixed(1),
+r: dotRadius,
+cls: `sstep-scatter-dot is-anomaly${s.anomalySeverity === 'danger' ? ' is-danger' : ''}`,
+accent: '',
+});
 }
-if (scatterTarget !== scatterGroup) {
-scatterGroup.appendChild(scatterTarget);
-}
+syncScatterCircles(circleSpecs);
 if (isSingle) {
 const yStr = samples[0].fitY.toFixed(1);
 patchAttr(fitPath, 'd', `M ${plotLeft.toFixed(1)} ${yStr} L ${plotRight.toFixed(1)} ${yStr}`);
@@ -19795,7 +20040,8 @@ clearHover();
 } else if (hoveredIdx >= 0) {
 showHoverAt(hoveredIdx);
 }
-return { sampleCount: samples.length, summaryBadge };
+lastFastResult = { sampleCount: samples.length, summaryBadge };
+return lastFastResult;
 }
 return { el: rootEl, update, destroy };
 }
@@ -21632,13 +21878,26 @@ onToggleResetFormat = null,
 ) {
 const safeQuotas = quotas || {};
 const activePool = safeQuotas.activePool || {};
-const rawPools =
+const incomingPools =
 Array.isArray(safeQuotas.pools) && safeQuotas.pools.length > 0
 ? safeQuotas.pools
 : [
 { poolKey: 'Gemini', poolLabel: 'Gemini', family: 'Gemini' },
 { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', family: 'Claude & GPT' },
 ];
+const hasUsablePool = (p) =>
+Boolean(
+p &&
+p.isAvailable !== false &&
+(p.usedPct != null ||
+p.remainingPct != null ||
+p.weeklyUsedPct != null ||
+p.weeklyRemainingPct != null)
+);
+const rawPools =
+!isPending && incomingPools.some(hasUsablePool)
+? incomingPools.filter(hasUsablePool)
+: incomingPools;
 const weekly = safeQuotas.weekly || {};
 const effDisplayMode = quotaDisplayMode === 'used' ? 'used' : 'remaining';
 const effResetFormat = quotaResetTimeFormat === 'exact' ? 'exact' : 'relative';
@@ -23544,18 +23803,17 @@ const idleFallbackKey = isKilledSub
 : 'live.done';
 const subLabel = sub.isRunning
 ? formatLiveActivityLabel(subAct, 'live.running')
-: formatLiveActivityLabel(subAct, idleFallbackKey);
+: t(idleFallbackKey);
 const subDetail = formatLiveActivityDetail(subAct);
-const subProg = subAct.stepProgress ? ` [${subAct.stepProgress}]` : '';
-const summaryStr = showSessionExtras
-? sub.isRunning
+const subProgClean = subAct.stepProgress
+? String(subAct.stepProgress).replace(/^\[|\]$/g, '').trim()
+: '';
+const subProg = subProgClean ? ` ${subProgClean}` : '';
+const summaryStr = sub.isRunning
+? showSessionExtras
 ? `${subLabel}${subProg}${subDetail ? ` · ${subDetail}` : ''}`
-: isKilledSub
-? t('live.killedWithSteps', { steps: sub.stepCount || 0 })
-: isWaitingSub
-? t('live.waitingWithSteps', { steps: sub.stepCount || 0 })
-: t('live.doneWithSteps', { steps: sub.stepCount || 0 })
-: [`${subLabel}${subProg}`.trim(), subDetail].filter(Boolean).join(' ');
+: [`${subLabel}${subProg}`.trim(), subDetail].filter(Boolean).join(' ')
+: subLabel;
 patchAttr(subRefs.subSummary, 'hidden', !summaryStr);
 patchText(subRefs.subSummary, summaryStr);
 if (interactive && !showSessionExtras) {
@@ -26961,6 +27219,7 @@ const renderOptions = JSON.stringify([
 cascadeId, locale, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
 effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, showStepSafetyReview, normTokenFmt,
 displaySettings.modelDisplayMode, displaySettings.showUpstreamModel,
+displaySettings.stepColumnConfigs || null, displaySettings.metricStageRules || null,
 displaySettings.orchestratorIdMode, normSortKey, normSortDir,
 ]);
 if (
@@ -37778,6 +38037,7 @@ if (!acc) {
 acc = {
 label: m.label || gk,
 shortName: m.shortName || gk,
+shortNameCounts: new Map(),
 rawModel: m.rawModel || '',
 upstreamName: m.upstreamName || m.upstreamModel || '',
 upstreamSet: new Set(
@@ -37820,6 +38080,12 @@ if (u) acc.upstreamSet.add(u);
 }
 }
 const calls = Math.max(0, Number(m.calls || 0));
+if (m.shortName) {
+acc.shortNameCounts.set(
+m.shortName,
+(acc.shortNameCounts.get(m.shortName) || 0) + Math.max(1, calls)
+);
+}
 const inTok = Math.max(0, Number(m.inputTokens || 0));
 const cacheTok = Math.max(0, Number(m.cacheReadTokens || 0));
 const outTok = Math.max(0, Number(m.outputTokens || 0));
@@ -37900,9 +38166,22 @@ const mergedModels = Array.from(modelMap.values())
 .map((acc) => {
 const promptTok = acc.inputTokens + acc.cacheReadTokens;
 const rawAvgTps = acc._speedSeconds > 0 ? acc._speedTokens / acc._speedSeconds : null;
+let primaryShortName = acc.shortName;
+let bestShortCount = -1;
+for (const [sn, cnt] of acc.shortNameCounts.entries()) {
+if (
+cnt > bestShortCount ||
+(cnt === bestShortCount &&
+(sn.length < primaryShortName.length ||
+(sn.length === primaryShortName.length && sn < primaryShortName)))
+) {
+primaryShortName = sn;
+bestShortCount = cnt;
+}
+}
 return {
 label: acc.label,
-shortName: acc.shortName,
+shortName: primaryShortName,
 rawModel: acc.rawModel,
 upstreamName: acc.upstreamName,
 upstreamModels: Array.from(acc.upstreamSet),
@@ -44303,7 +44582,7 @@ const onDocMouseDown = (e) => {
 if (popoverOpen && !isEventInside(e, popoverEl) && !isEventInside(e, capsuleHost)) {
 setPopoverOpen(false);
 }
-if (multiOpen && !isEventInside(e, multiPanelEl) && !isEventInside(e, capsuleHost)) {
+if (multiOpen && !multiPinned && !isEventInside(e, multiPanelEl) && !isEventInside(e, capsuleHost)) {
 setMultiOpen(false);
 }
 };
@@ -44313,7 +44592,7 @@ if (popoverOpen) {
 setPopoverOpen(false);
 return;
 }
-if (multiOpen) {
+if (multiOpen && (!multiPinned || isEventInside(e, multiPanelEl))) {
 setMultiOpen(false);
 }
 }
@@ -44465,8 +44744,20 @@ syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
 function flushHostDomMutationCheck() {
 if (disposed) return;
 const nowMs = Date.now();
-const pathnameMatch = String(window?.location?.pathname || '').match(/^\/c\/([a-f0-9-]{36})(?:\/|$)/i);
-const routeChangedSinceLast = Boolean(pathnameMatch && pathnameMatch[1] !== lastObservedRouteId);
+const locPathname = String(window?.location?.pathname || '');
+const pathnameMatch = locPathname.match(/^\/c\/([a-f0-9-]{36})(?:\/|$)/i);
+let urlRouteId = pathnameMatch ? pathnameMatch[1] : '';
+if (!urlRouteId && window?.location?.search) {
+try {
+const qCid = String(new URLSearchParams(window.location.search).get('conversationId') || '').trim();
+if (/^[a-f0-9-]{36}$/i.test(qCid)) urlRouteId = qCid;
+} catch {}
+}
+const isHomeRoute = (locPathname === '/' || locPathname === '') && !urlRouteId;
+const routeChangedSinceLast = Boolean(
+(urlRouteId && urlRouteId !== lastObservedRouteId) ||
+(isHomeRoute && lastObservedRouteId)
+);
 const shouldCheckRouteAndTurns =
 hostRouteDirty || routeChangedSinceLast || nowMs - lastHostRouteCheckAt >= 250;
 if (shouldCheckRouteAndTurns) {
@@ -44553,6 +44844,72 @@ attributes: true,
 attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
 });
 }
+const BENIGN_STREAM_TAGS = new Set([
+'SPAN', 'CODE', 'PRE', 'P', 'STRONG', 'EM', 'B', 'I', 'BR',
+'LI', 'UL', 'OL', 'A', 'SMALL', 'MARK',
+]);
+function isBenignStreamNode(node) {
+if (!node) return true;
+if (node.nodeType === 3) return true;
+if (node.nodeType !== 1) return false;
+const tag = String(node.tagName || '').toUpperCase();
+if (!BENIGN_STREAM_TAGS.has(tag)) return false;
+if (node.getAttribute?.('contenteditable') || node.getAttribute?.('role')) return false;
+if (
+node.getAttribute?.('data-cascade-id') ||
+node.getAttribute?.('data-selected') ||
+node.getAttribute?.('data-testid')
+) {
+return false;
+}
+const kids = node.childNodes;
+if (kids && kids.length > 8) return false;
+if (kids) {
+for (let i = 0; i < kids.length; i += 1) {
+const c = kids[i];
+if (c && c.nodeType !== 3 && !BENIGN_STREAM_TAGS.has(String(c.tagName || '').toUpperCase())) {
+return false;
+}
+}
+}
+return true;
+}
+function isPureBenignStreamingMutationBatch(records) {
+if (!Array.isArray(records) || records.length === 0) return false;
+if (
+popoverOpen ||
+tooltipOpen ||
+multiOpen ||
+!cacheAlertToastEl.hasAttribute('hidden')
+) {
+return false;
+}
+if (!capsuleHost?.isConnected || !capsuleHost.parentElement || !portalHost?.isConnected) {
+return false;
+}
+for (let i = 0; i < records.length; i += 1) {
+const r = records[i];
+if (!r || r.type !== 'childList') return false;
+const tgt = r.target;
+if (!tgt || tgt === document.body || tgt === document.documentElement) return false;
+if (tgt.getAttribute?.('role') === 'navigation' || tgt.getAttribute?.('data-testid')) {
+return false;
+}
+const added = r.addedNodes;
+if (added) {
+for (let j = 0; j < added.length; j += 1) {
+if (!isBenignStreamNode(added[j])) return false;
+}
+}
+const removed = r.removedNodes;
+if (removed) {
+for (let j = 0; j < removed.length; j += 1) {
+if (!isBenignStreamNode(removed[j])) return false;
+}
+}
+}
+return true;
+}
 if (document.body) {
 hostDomObserver = new MutationObserver((records) => {
 if (isSyncingTurnSummaries) return;
@@ -44572,6 +44929,9 @@ r.target?.getAttribute?.('contenteditable') === 'true' ||
 Boolean(r.target?.closest?.('[contenteditable="true"]'))))
 )
 ) {
+return;
+}
+if (isPureBenignStreamingMutationBatch(records)) {
 return;
 }
 if (Array.isArray(records)) {

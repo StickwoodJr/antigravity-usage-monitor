@@ -566,10 +566,17 @@
     }
   };
 
-  const postCommandToTarget = (targetWin, payload) => {
-    if (!targetWin || typeof targetWin.postMessage !== 'function') return false;
+  const resolveFramePostOrigin = (frameEl, fallbackOrigin = '') => {
+    const raw = String(frameEl?.getAttribute?.('src') ?? frameEl?.src ?? fallbackOrigin ?? '').trim();
+    if (!raw || /^(?:plugin|vscode-webview):\/\//i.test(raw) || raw === 'null') return '*';
+    const m = /^(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)(?:[/?#]|$)/i.exec(raw);
+    return m ? m[1] : null;
+  };
+
+  const postCommandToTarget = (targetWin, payload, targetOrigin = '*') => {
+    if (!targetWin || typeof targetWin.postMessage !== 'function' || !targetOrigin) return false;
     try {
-      targetWin.postMessage(payload, '*');
+      targetWin.postMessage(payload, targetOrigin);
       return true;
     } catch {
       return false;
@@ -588,7 +595,9 @@
     for (let i = 0; i < frames.length; i += 1) {
       const cw = frames[i] && frames[i].contentWindow;
       if (!cw || (excludeSource && cw === excludeSource)) continue;
-      if (postCommandToTarget(cw, payload)) sent += 1;
+      const targetOrigin = resolveFramePostOrigin(frames[i]);
+      if (!targetOrigin) continue;
+      if (postCommandToTarget(cw, payload, targetOrigin)) sent += 1;
     }
     return sent;
   };
@@ -1558,17 +1567,30 @@
     if (!enabled || destroyed || !ev) return;
     const msg = ev.data;
     if (!msg || typeof msg !== 'object') return;
+    if (
+      ev?.origin &&
+      !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(ev.origin) &&
+      !/^(?:plugin|vscode-webview|vscode-file):\/\//i.test(ev.origin) &&
+      ev.origin !== 'null'
+    ) {
+      return;
+    }
 
     if (msg.type === MSG_READY || msg.type === MSG_SIDECAR_READY) {
       const hasFreshPending = Boolean(pendingCommand && Date.now() - pendingCommand.ts < 15000);
       if (hasFreshPending || hasStoredKey()) {
         const items = readItems();
-        postCommandToTarget(ev.source, {
-          type: MSG_COMMAND,
-          action: hasFreshPending ? 'open' : 'sync',
-          items,
-          activeId: hasFreshPending ? pendingCommand.activeId : '',
-        });
+        const replyOrigin = resolveFramePostOrigin(null, ev?.origin);
+        postCommandToTarget(
+          ev.source,
+          {
+            type: MSG_COMMAND,
+            action: hasFreshPending ? 'open' : 'sync',
+            items,
+            activeId: hasFreshPending ? pendingCommand.activeId : '',
+          },
+          replyOrigin || '*'
+        );
       } else if (Array.isArray(msg.items) && msg.items.length > 0) {
         const adopted = sanitizeItems(msg.items);
         if (adopted.length > 0) {

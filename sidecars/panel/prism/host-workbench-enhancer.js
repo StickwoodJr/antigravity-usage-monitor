@@ -549,7 +549,7 @@
       const sig = `${themeType}|${themeLabel}|${sigParts.join(';')}`;
 
       cachedAttrKey = nextAttrKey;
-      cachedThemeSample = { themeType, themeLabel, vars, sig };
+      cachedThemeSample = { themeType, themeLabel, palette: pal, lightPreset: effectiveLp, vars, sig };
       return cachedThemeSample;
     }
 
@@ -559,13 +559,13 @@
       const low = raw.toLowerCase();
       if (low.startsWith('plugin://') || low.startsWith('vscode-webview://')) return '*';
       if (/^https?:\/\//i.test(raw)) {
-        const m = /^(https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)(?:[/?#]|$)/i.exec(raw);
+        const m = /^(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)(?:[/?#]|$)/i.exec(raw);
         if (!m) return null;
         if (typeof URL === 'function') {
           try {
             const u = new URL(raw);
             const h = u.hostname.toLowerCase();
-            return h === '127.0.0.1' || h === 'localhost' ? u.origin : null;
+            return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1' ? u.origin : null;
           } catch {
             return null;
           }
@@ -588,9 +588,15 @@
         cw.postMessage(
           {
             type: 'theme-change',
+            theme: sample.themeType,
+            palette: sample.palette,
+            lightPreset: sample.lightPreset,
+            vars: { ...sample.vars },
             payload: {
               theme: sample.themeLabel,
               themeType: sample.themeType,
+              palette: sample.palette,
+              lightPreset: sample.lightPreset,
               cssVariables: { ...sample.vars },
             },
           },
@@ -1625,8 +1631,22 @@
       }
     }
 
+    const TOP_BTN_RE =
+      /(?:scroll\s*to\s*top|back\s*to\s*top|\u9876\u90e8|\u9802\u90e8|\u5148\u982d|\ub9e8\s*\uc704|arriba|haut|oben|yukari|len\s*dau|topo)/i;
+
+    function isScrollTopBtn(el) {
+      if (!el) return false;
+      const cls = typeof el.className === 'string' ? el.className : String(ga(el, 'class') || '');
+      if (el.classList?.contains?.('bottom-4') || /\bbottom-\d+\b/.test(cls)) return false;
+      if (el.classList?.contains?.('top-4') || /\btop-\d+\b/.test(cls)) return true;
+      const meta = `${ga(el, 'aria-label') || ''} ${ga(el, 'title') || ''} ${ga(el, 'data-testid') || ''}`;
+      if (TOP_BTN_RE.test(meta) || (el.style?.top && !el.style?.bottom)) return true;
+      const pd = ga(qs(el, 'path'), 'd') || '';
+      return Boolean(pd && pd.includes('L480-780') && !pd.includes('L480-180'));
+    }
+
     function runFastScrollToBottom(btnEl) {
-      if (isDead() || !doc || !win) return false;
+      if (isDead() || !doc || !win || isScrollTopBtn(btnEl)) return false;
       const cfg = getConfig() || {};
       if (cfg.scrollBottomMotion === 'instant' || cfg.motionLevel === 'off' || win.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
         return false;
@@ -1944,7 +1964,7 @@
         }
         const sb = cl(t, '.agy-scroll-bottom');
         if (sb) {
-          if (runFastScrollToBottom(sb)) {
+          if (!isScrollTopBtn(sb) && runFastScrollToBottom(sb)) {
             ev.preventDefault?.();
             ev.stopPropagation?.();
           }

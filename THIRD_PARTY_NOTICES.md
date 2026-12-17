@@ -9,7 +9,7 @@
 
 ## 0. Primary Upstream Attribution (`Obsidian Prism`, `GPL-3.0-only`)
 
-This repository incorporates and adapts the Optical UI, motion engine, workbench enhancements, effort slider, Home Studio dashboard UI, Omni native browser/file viewer, local wallpaper channel, pixel mascot rig, Composer Drafts (`Ch25`), zero-dep CSS Nesting flattener (`css-flatten.cjs`), 3-channel WebGL2 dither, and opt-in Host Performance Accelerator (`Ch26`) from (`v1.0.9`), alongside selected telemetry features from `yuhuan-dev/antigravity-usage-monitor` (`v1.5.5`–`v1.6.2`):
+This repository incorporates and adapts the Optical UI, motion engine, workbench enhancements, effort slider, Home Studio dashboard UI, Omni native browser/file viewer, local wallpaper channel, pixel mascot rig, Composer Drafts (`Ch25`), zero-dep CSS Nesting flattener (`css-flatten.cjs`), 3-channel WebGL2 dither, and opt-in Host Performance Accelerator (`Ch26`) from Obsidian Prism (`v1.0.9`–`v1.1.0-beta.6`), alongside selected telemetry features, compatibility fixes, and SSD-wear/rendering optimizations from `yuhuan-dev/antigravity-usage-monitor` (`v1.5.5`–`v1.6.4` and targeted fix branches):
 
 - **Project**: Obsidian Prism (黑曜棱镜)
 - **Author**: `RMvdesi`
@@ -17,7 +17,11 @@ This repository incorporates and adapts the Optical UI, motion engine, workbench
 - **Copyright**: `Copyright (C) 2026 RMvdesi`
 - **License**: GNU General Public License v3.0 (`GPL-3.0-only`)
 
-All ported and adapted files carry modification headers noting the adaptation date (`2026-11-26`, and `2026-12-09` for `v1.5.5`–`v1.6.2` / Obsidian Prism `v1.0.9` merges) for `antigravity-usage-monitor`, and the combined work remains licensed under **`GPL-3.0-only`** with full attribution preserved in [`LICENSE`](./LICENSE), [`NOTICE`](./NOTICE), [`README.md`](./README.md), and the Settings UI.
+All ported and adapted files carry modification headers noting the adaptation date (`2026-11-26`, `2026-12-09` for `v1.5.5`–`v1.6.2` / Obsidian Prism `v1.0.9` merges, and `2026-12-17` for `v1.6.3`–`v1.6.4` / fix-branch & Obsidian Prism `v1.1.0-beta.6` compatibility and efficiency ports) for `antigravity-usage-monitor`, and the combined work remains licensed under **`GPL-3.0-only`** with full attribution preserved in [`LICENSE`](./LICENSE), [`NOTICE`](./NOTICE), [`README.md`](./README.md), and the Settings UI.
+
+### Key Ported Upstream Compatibility & Efficiency Commits (`2026-12-17`)
+- **`yuhuan-dev/antigravity-usage-monitor`** (`v1.5.5`–`v1.6.4` + fix branches): `48dde0a`, `69bb9dd`, `796c683`, `2daf568`, `4383b6a`, `12a3b5a`, `5036c19`, `eefef4f`, `9ce1c17`, `e8ea59c`, `cfa5d23`, `a5f9068`, `2e9f2ca`, `6533ac7`, `ebef0d8`, `33a044a`, `2adab3e`, `fae1db0`, `da74411`, `7b4120b`, `900adf0`, `9184412`.
+- **`RMvdesi/obsidian-prism`** (`v1.0.9`–`v1.1.0-beta.6`): `e384d5b3`, `d4bf5923`, `4eaf27f2`, `89b4beaf`, `2de8a56d`, `716cf90` (selected bugfixes and `Ch26` / observer-scoping optimizations only; excluded features remain omitted).
 
 ---
 

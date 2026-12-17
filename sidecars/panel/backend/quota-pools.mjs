@@ -31,8 +31,29 @@ import {
  *   description: string
  * } | null}
  */
+function isInformationalQuotaObj(rawObj) {
+  if (!rawObj || typeof rawObj !== 'object') return false;
+  return Boolean(
+    rawObj.informationalOnly === true ||
+      rawObj.informational_only === true ||
+      rawObj.isInformational === true ||
+      String(rawObj.mode || '').toUpperCase() === 'INFORMATIONAL'
+  );
+}
+
 function normalizeQuotaFraction(rawObj, nowMs = Date.now()) {
   if (!rawObj || typeof rawObj !== 'object') return null;
+  const isInformational = isInformationalQuotaObj(rawObj);
+  const rawRemAmt = rawObj.remainingAmount ?? rawObj.remaining_amount;
+  const rawTotalAmt =
+    rawObj.totalAmount ??
+    rawObj.total_amount ??
+    rawObj.maxAmount ??
+    rawObj.max_amount ??
+    rawObj.limit;
+  const hasRemAmt = rawRemAmt !== undefined && rawRemAmt !== null && Number.isFinite(Number(rawRemAmt));
+  const hasTotalAmt =
+    rawTotalAmt !== undefined && rawTotalAmt !== null && Number.isFinite(Number(rawTotalAmt)) && Number(rawTotalAmt) > 0;
   let remFrac = null;
   if (rawObj.disabled === true) {
     remFrac = 0;
@@ -42,8 +63,10 @@ function normalizeQuotaFraction(rawObj, nowMs = Date.now()) {
     Number.isFinite(Number(rawObj.remainingFraction))
   ) {
     remFrac = Math.max(0, Math.min(1, Number(rawObj.remainingFraction)));
-  } else if (typeof rawObj.resetTime === 'string' && rawObj.resetTime.trim().length > 0) {
-    // Proto3 在配额完全耗尽（0.0）时会省略默认数值字段；仅当 resetTime 是未来有效时间戳时才判定为 0% 剩余
+  } else if (hasRemAmt && hasTotalAmt) {
+    remFrac = Math.max(0, Math.min(1, Number(rawRemAmt) / Number(rawTotalAmt)));
+  } else if (!isInformational && typeof rawObj.resetTime === 'string' && rawObj.resetTime.trim().length > 0) {
+    // Proto3 在配额完全耗尽（0.0）时会省略默认数值字段；仅当 resetTime 是未来有效时间戳且非纯信息桶时才判定为 0% 剩余
     const resetMs = parseIsoMs(rawObj.resetTime);
     if (resetMs > nowMs) {
       remFrac = 0;
@@ -58,6 +81,14 @@ function normalizeQuotaFraction(rawObj, nowMs = Date.now()) {
     usedPct: +(usedFrac * 100).toFixed(1),
     resetTime: rawObj.resetTime || null,
     description: rawObj.description || '',
+    ...(isInformational ? { isInformational: true } : {}),
+    ...(hasRemAmt && hasTotalAmt
+      ? {
+          isCounted: true,
+          remainingAmount: Math.max(0, Number(rawRemAmt)),
+          totalAmount: Number(rawTotalAmt),
+        }
+      : {}),
   };
 }
 
@@ -203,6 +234,7 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
         poolKey,
         poolLabel,
         poolName,
+        seenInOfficialSummary: false,
         bucket5h: null,
         bucketWeekly: null,
         fallback5h: null,
@@ -225,13 +257,16 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
     const grpBuckets = Array.isArray(grp?.buckets) ? grp.buckets : [];
     for (const b of grpBuckets) {
       const norm = normalizeQuotaFraction(b, nowForQuotaMs);
-      if (!norm) continue;
+      if (!norm && isInformationalQuotaObj(b)) continue;
       const ident = classifyQuotaPoolIdentity({
         groupName: grp?.displayName,
         groupDesc: grp?.description,
         bucketId: b?.bucketId,
         bucketName: b?.displayName,
       });
+      const builder = ensurePoolBuilder(ident);
+      builder.seenInOfficialSummary = true;
+      if (!norm) continue;
       const win = classifyOfficialBucketWindow(b, grpBuckets.length, nowForQuotaMs);
       const entry = {
         ...norm,
@@ -239,7 +274,6 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
         groupName: grp?.displayName || ident.poolLabel,
         window: win,
       };
-      const builder = ensurePoolBuilder(ident);
       if (win === '5h') {
         if (!builder.bucket5h) {
           builder.bucket5h = entry;
@@ -369,7 +403,8 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
       builder.models.push(cfg.label);
     }
 
-    const cfgQuota = normalizeQuotaFraction(cfg?.quotaInfo, nowForQuotaMs);
+    const isModelDisabled = cfg?.disabled === true || cfg?.isDisabled === true;
+    const cfgQuota = isModelDisabled ? null : normalizeQuotaFraction(cfg?.quotaInfo, nowForQuotaMs);
     if (!builder.bucket5h && !builder.bucketWeekly && !builder.fallback5h && cfgQuota) {
       if (targetIdent.poolKey === 'Argon' || targetIdent.poolKey === 'Carbon') {
         builder.bucketWeekly = cfgQuota;
@@ -386,7 +421,7 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
       modelId: cfg.modelId || info.modelId,
       rawKey,
       family: targetIdent.poolKey,
-      isAvailable: Boolean(eff5h || effWk || cfgQuota),
+      isAvailable: !isModelDisabled && Boolean(eff5h || effWk || cfgQuota),
       remainingPct: hasValid5h ? eff5h.remainingPct : null,
       remainingIntPct: hasValid5h ? eff5h.remainingIntPct : null,
       usedPct: hasValid5h ? eff5h.usedPct : null,
@@ -413,7 +448,13 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
     const forecast5h = b5h ? computeQuotaForecast(b5h, '5h', nowForQuotaMs) : null;
     const forecastWeekly = bWk ? computeQuotaForecast(bWk, 'weekly', nowForQuotaMs) : null;
     const pace = computeGroupQuotaPaceFromForecasts([forecast5h, forecastWeekly]);
-    quotaPoolsMap.set(poolKey, {
+    const isInformational = Boolean(
+      (b5h?.isInformational || (!b5h && bWk?.isInformational)) &&
+        (!b5h || b5h.isInformational) &&
+        (!bWk || bWk.isInformational)
+    );
+    const countedSource = b5h?.isCounted ? b5h : bWk?.isCounted ? bWk : null;
+    const poolObj = {
       poolKey,
       poolLabel: builder.poolLabel,
       poolName: builder.poolName,
@@ -421,6 +462,14 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
       isAvailable: Boolean(b5h || bWk),
       has5h: Boolean(b5h),
       hasWeekly: Boolean(bWk),
+      ...(isInformational ? { isInformational: true } : {}),
+      ...(countedSource
+        ? {
+            isCounted: true,
+            remainingAmount: countedSource.remainingAmount,
+            totalAmount: countedSource.totalAmount,
+          }
+        : {}),
       remainingFraction: b5h?.remainingFraction ?? null,
       remainingPct: b5h?.remainingPct ?? null,
       remainingIntPct: b5h?.remainingIntPct ?? null,
@@ -435,7 +484,15 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
       forecastWeekly,
       pace,
       models: builder.models,
-    });
+    };
+    if (builder.seenInOfficialSummary) {
+      Object.defineProperty(poolObj, '_seenInOfficialSummary', {
+        value: true,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+    quotaPoolsMap.set(poolKey, poolObj);
   }
 
   return {
@@ -443,6 +500,27 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
     quotaPoolsMap,
     modelQuotas,
   };
+}
+
+/**
+ * Selects quota pools to display/track: hides unentitled empty fallback pools
+ * (e.g. `Claude & GPT` on Gemini-only plans) whenever at least one pool has usable
+ * quota or appeared in the official quota summary, while keeping full-outage fallbacks.
+ *
+ * @param {Map<string, object> | object[]} quotaPoolsMap
+ * @returns {object[]}
+ */
+export function selectVisibleQuotaPools(quotaPoolsMap) {
+  const allPools =
+    quotaPoolsMap instanceof Map
+      ? Array.from(quotaPoolsMap.values())
+      : Array.isArray(quotaPoolsMap)
+        ? quotaPoolsMap
+        : [];
+  const activePools = allPools.filter((pool) =>
+    Boolean(pool?.isAvailable || pool?._seenInOfficialSummary)
+  );
+  return activePools.length > 0 ? activePools : allPools;
 }
 
 /**

@@ -31,8 +31,9 @@ function inferFamilyFromProviderOrKey(
   const prov = String(apiProvider || '').toUpperCase();
   if (prov.includes('ANTHROPIC') || prov.includes('CLAUDE')) return 'Claude';
   if (prov.includes('OPENAI') || prov.includes('GPT')) return 'GPT';
-  if (prov.includes('GEMINI') || prov.includes('GOOGLE')) return 'Gemini';
 
+  // Inspect explicit model identifiers before broad GOOGLE/GEMINI provider strings,
+  // because 3P / external models (Claude, GPT, o-series) can carry API_PROVIDER_GOOGLE_GEMINI or GOOGLE_VERTEX.
   const combined = `${rawModelKey} ${modelId} ${displayLabel}`.toUpperCase();
   if (
     combined.includes('ANTHROPIC') ||
@@ -66,6 +67,7 @@ function inferFamilyFromProviderOrKey(
   ) {
     return 'Gemini';
   }
+  if (prov.includes('GEMINI') || prov.includes('GOOGLE')) return 'Gemini';
   return 'Other';
 }
 

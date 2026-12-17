@@ -1900,7 +1900,7 @@
     const ui = uiText(lang);
     const targetTitles = ['Appearance', '外观', '外觀', '外観', '외관', '모양', 'Apariencia', 'Apparence', 'Darstellung', 'Erscheinungsbild'];
     let panel = null;
-    for (const h2 of doc.querySelectorAll('[role="dialog"] h2')) {
+    for (const h2 of doc.querySelectorAll('[role="dialog"] h2, [data-testid="settings-main-scroller"] h2')) {
       if (targetTitles.includes((h2.textContent || '').trim())) {
         panel = h2.closest('div.p-6') || h2.parentElement?.parentElement;
         if (panel) break;

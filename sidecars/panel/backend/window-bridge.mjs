@@ -1213,10 +1213,10 @@ export function classifyWindowTargetEndpoint({
     };
   }
 
-  // 3. 2.33.0+ 省略 csrfToken 时的端口不匹配兜底：仅当存在已确认的本机对应协议端口或已确认本地窗口端口时启用
+  // 3. 2.33.0+ 省略 csrfToken 时的端口不匹配兜底：按窗口协议匹配对应的本机 Hub 端口集合（http / https）或已确认本地窗口端口
+  const isHttpOrigin = originProtocol === 'http:';
   const hasConfirmedLocalDesktopPort =
-    localHttpsPorts.size > 0 ||
-    (originProtocol === 'http:' && localHttpPorts.size > 0) ||
+    (isHttpOrigin ? localHttpPorts.size > 0 : localHttpsPorts.size > 0) ||
     knownLocalPorts.size > 0;
   if (originPort > 0 && hasConfirmedLocalDesktopPort && !matchesLocalPort) {
     return {
@@ -1382,6 +1382,116 @@ export function buildWindowRemoteRpcExpression(method, body = {}, timeoutMs = 50
   })()`;
 }
 
+const MAX_ALLOWED_DYNAMIC_ORIGINS = 64;
+const LOOPBACK_DYNAMIC_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)$/i;
+const WINDOWS_PROCESS_SCAN_MAX_PORTS = 16;
+const WINDOWS_PROCESS_SCAN_BASE_COOLDOWN_MS = 15_000;
+
+/**
+ * Bounded insertion of verified loopback window origins into the dynamic bridge allowlist.
+ *
+ * @param {Set<string>|null|undefined} allowedDynamicOrigins
+ * @param {unknown} rawOrigin
+ * @returns {boolean}
+ */
+export function rememberAllowedDynamicOrigin(allowedDynamicOrigins, rawOrigin) {
+  if (!(allowedDynamicOrigins instanceof Set)) return false;
+  const origin = String(rawOrigin || '').trim();
+  if (!origin || !LOOPBACK_DYNAMIC_ORIGIN_RE.test(origin)) return false;
+  if (allowedDynamicOrigins.size >= MAX_ALLOWED_DYNAMIC_ORIGINS && !allowedDynamicOrigins.has(origin)) {
+    const oldest = allowedDynamicOrigins.values().next().value;
+    if (oldest !== undefined) allowedDynamicOrigins.delete(oldest);
+  }
+  allowedDynamicOrigins.add(origin);
+  return true;
+}
+
+/**
+ * Runtime secondary verification for Antigravity 2.40+/2.41+ plain HTTP desktop targets:
+ * rejects non-local-Hub HTTP pages whose runtime probe confirmed `window.__APP_CONFIG__ === null`
+ * (embedded preview pages), and records verified window origins into `allowedDynamicOrigins`.
+ */
+export function filterVerifiedDesktopHttpTargets({
+  targets,
+  desktopTargets,
+  probedByWsUrl,
+  localHubInfo,
+  allowedDynamicOrigins,
+}) {
+  const rejectedHttpWsUrls = new Set();
+  for (const target of desktopTargets) {
+    const rawUrl = String(target?.url || '').trim();
+    if (!/^http:\/\//i.test(rawUrl)) continue;
+    const wsUrl = String(target.webSocketDebuggerUrl || '');
+    const probedInfo = probedByWsUrl.get(wsUrl) || null;
+    let origin = String(probedInfo?.origin || '').trim();
+    if (!origin) {
+      try {
+        origin = new URL(rawUrl).origin;
+      } catch {
+        origin = '';
+      }
+    }
+    const originPort = Number(LOOPBACK_DYNAMIC_ORIGIN_RE.exec(origin)?.[1] || 0);
+    const isKnownLocalHub = Boolean(originPort > 0 && localHubInfo?.allPorts?.has(originPort));
+    if (
+      !isKnownLocalHub &&
+      probedInfo &&
+      typeof probedInfo === 'object' &&
+      probedInfo.appConfig === null
+    ) {
+      rejectedHttpWsUrls.add(wsUrl);
+      continue;
+    }
+    rememberAllowedDynamicOrigin(allowedDynamicOrigins, origin);
+  }
+  if (rejectedHttpWsUrls.size === 0) {
+    return { targets, desktopTargets, rejectedCount: 0 };
+  }
+  return {
+    targets: targets.filter((t) => !rejectedHttpWsUrls.has(String(t.webSocketDebuggerUrl || ''))),
+    desktopTargets: desktopTargets.filter(
+      (t) => !rejectedHttpWsUrls.has(String(t.webSocketDebuggerUrl || ''))
+    ),
+    rejectedCount: rejectedHttpWsUrls.size,
+  };
+}
+
+/**
+ * Parses `netstat -ano -p TCP` output on Windows (localized-safe: matches LISTENING or 0.0.0.0:0 / [::]:0)
+ * for loopback listening ports belonging to known host PIDs.
+ *
+ * @param {string} netstatOut
+ * @param {Map<string, string>} pidToProduct
+ * @returns {Array<{ product: string, port: number }>}
+ */
+export function parseWindowsNetstatListeningPorts(netstatOut, pidToProduct) {
+  if (typeof netstatOut !== 'string' || !(pidToProduct instanceof Map) || pidToProduct.size === 0) {
+    return [];
+  }
+  const found = [];
+  const seenPorts = new Set();
+  for (const rawLine of netstatOut.split(/\r?\n/)) {
+    const cols = rawLine.trim().split(/\s+/);
+    if (cols.length < 5 || !/^TCP$/i.test(cols[0])) continue;
+    const foreignAddr = cols[2] || '';
+    const isListening =
+      /\bLISTENING\b/i.test(rawLine) || foreignAddr === '0.0.0.0:0' || foreignAddr === '[::]:0';
+    if (!isListening) continue;
+    const pid = cols[cols.length - 1];
+    const product = pidToProduct.get(pid);
+    if (!product) continue;
+    const addrMatch = /^(?:127\.0\.0\.1|\[::1\]):(\d+)$/.exec(cols[1]);
+    if (!addrMatch) continue;
+    const port = Number(addrMatch[1]);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || seenPorts.has(port)) continue;
+    seenPorts.add(port);
+    found.push({ product, port });
+    if (found.length >= WINDOWS_PROCESS_SCAN_MAX_PORTS) break;
+  }
+  return found;
+}
+
 /**
  * 校验桥接请求的 `Origin` 是否来自本机 Antigravity 2.0 HTTPS 回环源或 Antigravity IDE `vscode-file` 源。
  *
@@ -1455,6 +1565,7 @@ export function createWindowBridgeController(options) {
     localHostname = '',
     evaluateOnTargetFn = null,
     onRemoteEndpointSynced = null,
+    hasOtherHostAliveFn = null,
   } = options || {};
 
   function isPidAlive(pid) {
@@ -1466,6 +1577,103 @@ export function createWindowBridgeController(options) {
     } catch (err) {
       return err?.code === 'EPERM';
     }
+  }
+
+  const hostRole = env?.USAGE_MONITOR_HOST_PPID ? 'daemon' : 'sidecar';
+  const LEASE_PEER_TTL_MS = 30_000;
+  const LEASE_PEER_HEARTBEAT_MS = 10_000;
+  const MAX_LEASE_PEERS = 32;
+  let lastPeerTouchMs = 0;
+
+  function pruneLeasePeers(rawPeers, now = Date.now(), { excludePid = 0 } = {}) {
+    if (!rawPeers || typeof rawPeers !== 'object') return {};
+    const valid = [];
+    for (const [key, entry] of Object.entries(rawPeers)) {
+      const pid = Number(key);
+      if (!Number.isInteger(pid) || pid <= 0 || pid === excludePid) continue;
+      const updatedAtMs = Number(entry?.updatedAtMs || 0);
+      const ageMs = now - updatedAtMs;
+      if (!(updatedAtMs > 0 && ageMs >= 0 && ageMs < LEASE_PEER_TTL_MS)) continue;
+      if (!isPidAlive(pid)) continue;
+      valid.push([
+        String(pid),
+        {
+          role: entry?.role === 'daemon' ? 'daemon' : 'sidecar',
+          updatedAtMs,
+        },
+      ]);
+    }
+    if (valid.length > MAX_LEASE_PEERS) {
+      valid.sort((a, b) => b[1].updatedAtMs - a[1].updatedAtMs);
+      valid.length = MAX_LEASE_PEERS;
+    }
+    return Object.fromEntries(valid);
+  }
+
+  function buildMergedLeasePeers(baseLease = null, { includeSelf = true, now = Date.now() } = {}) {
+    const diskLease = leaseFilePath ? loadJson(leaseFilePath, null) : null;
+    const mergedRaw = {
+      ...(baseLease?.peers && typeof baseLease.peers === 'object' ? baseLease.peers : {}),
+      ...(diskLease?.peers && typeof diskLease.peers === 'object' ? diskLease.peers : {}),
+    };
+    const peers = pruneLeasePeers(mergedRaw, now, { excludePid: includeSelf ? 0 : process.pid });
+    if (includeSelf) {
+      peers[String(process.pid)] = { role: hostRole, updatedAtMs: now };
+      lastPeerTouchMs = now;
+    }
+    return peers;
+  }
+
+  function saveLeaseWithPeers(payload, { includeSelf = true, baseLease = null } = {}) {
+    if (!leaseFilePath) return;
+    const now = Date.now();
+    const peers = buildMergedLeasePeers(baseLease, { includeSelf, now });
+    saveJson(leaseFilePath, {
+      ...payload,
+      peers,
+    });
+  }
+
+  function touchSelfPeerInLease({ force = false } = {}) {
+    if (!leaseFilePath) return;
+    const now = Date.now();
+    const curLease = loadJson(leaseFilePath, null);
+    const selfEntry = curLease?.peers?.[String(process.pid)];
+    const selfAgeMs = selfEntry ? now - Number(selfEntry.updatedAtMs || 0) : Infinity;
+    if (
+      !force &&
+      selfAgeMs >= 0 &&
+      selfAgeMs < LEASE_PEER_HEARTBEAT_MS &&
+      now - lastPeerTouchMs < LEASE_PEER_HEARTBEAT_MS
+    ) {
+      return;
+    }
+    try {
+      saveLeaseWithPeers(
+        curLease && typeof curLease === 'object' ? curLease : { pid: 0, updatedAtMs: 0 },
+        { includeSelf: true, baseLease: curLease }
+      );
+    } catch {
+      // Ignore lease peer heartbeat write errors
+    }
+  }
+
+  function hasOtherLiveUsageMonitorHost(currentLease = null) {
+    const lease = currentLease ?? (leaseFilePath ? loadJson(leaseFilePath, null) : null);
+    const leasePid = Number(lease?.pid || 0);
+    if (leasePid > 0 && leasePid !== process.pid && isPidAlive(leasePid)) {
+      return true;
+    }
+    if (typeof hasOtherHostAliveFn === 'function') {
+      try {
+        return Boolean(hasOtherHostAliveFn());
+      } catch {
+        return false;
+      }
+    }
+    if (!lease || typeof lease !== 'object') return false;
+    const liveOtherPeers = pruneLeasePeers(lease.peers, Date.now(), { excludePid: process.pid });
+    return Object.keys(liveOtherPeers).length > 0;
   }
 
   let server = null;
@@ -1503,8 +1711,23 @@ export function createWindowBridgeController(options) {
   const targetClassifyCache = new Map();
   let nodeDepsPromise = null;
   const allowedDynamicOrigins = new Set();
+  const recoveredWinPorts = new Set();
+  const winScanState = { lastScanAtMs: 0, consecutiveMisses: 0, staleSig: '' };
   let persistedAssetCache = null;
   let inFlightAssetLoad = null;
+
+  function isAllowedLocalHubHttpOrigin(origin) {
+    const match = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)$/i.exec(String(origin || '').trim());
+    if (!match || typeof getLocalHubPortsFn !== 'function') return false;
+    const port = Number(match[1]);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return false;
+    try {
+      const hubInfo = getLocalHubPortsFn();
+      return Boolean(hubInfo?.httpPorts?.has(port) || hubInfo?.allPorts?.has(port));
+    } catch {
+      return false;
+    }
+  }
 
   async function getBridgeAssets(ver) {
     const key = String(ver || '');
@@ -1635,7 +1858,11 @@ export function createWindowBridgeController(options) {
         // 注意：主窗口为 https://127.0.0.1，桥接为 http://127.0.0.1，跨协议请求在 Chromium 中必然携带
         // Sec-Fetch-Site: cross-site；此处通过严格 Origin 白名单 + Host 校验 + 256-bit 随机令牌保障回环安全。
         const origin = String(req.headers.origin || '').trim();
-        if (!isAllowedBridgeOrigin(origin) && !allowedDynamicOrigins.has(origin)) {
+        if (
+          !isAllowedBridgeOrigin(origin) &&
+          !allowedDynamicOrigins.has(origin) &&
+          !isAllowedLocalHubHttpOrigin(origin)
+        ) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Forbidden origin' }));
           return;
@@ -1814,7 +2041,7 @@ export function createWindowBridgeController(options) {
       bridgePort = typeof addr === 'object' && addr ? Number(addr.port || 0) : 0;
       server = srv;
       if (leaseFilePath && bridgePort > 0) {
-        saveJson(leaseFilePath, {
+        saveLeaseWithPeers({
           pid: process.pid,
           bundleVersion: String(getBundleVersionFn() || ''),
           bridgePort,
@@ -1860,26 +2087,128 @@ export function createWindowBridgeController(options) {
     return ports;
   }
 
-  async function listMainWindowTargets(cdpPort) {
+  async function fetchLocalDevToolsJson(cdpPort, urlPath, timeoutMs = 1500) {
     const { http } = await loadNodeDeps();
     const rawBody = await new Promise((resolve, reject) => {
-      const req = http.get(`http://127.0.0.1:${cdpPort}/json/list`, (res) => {
-        if (res.statusCode !== 200) {
-          res.resume();
-          reject(new Error(`CDP HTTP ${res.statusCode}`));
-          return;
+      let settled = false;
+      const finish = (err, val) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(val);
+      };
+      const req = http.get(
+        {
+          hostname: '127.0.0.1',
+          port: cdpPort,
+          path: urlPath,
+          agent: false,
+          headers: { Connection: 'close' },
+        },
+        (res) => {
+          res.on('error', (err) => finish(err));
+          res.on('aborted', () => finish(new Error(`CDP ${urlPath} aborted`)));
+          if (res.statusCode !== 200) {
+            res.resume();
+            finish(new Error(`CDP HTTP ${res.statusCode}`));
+            return;
+          }
+          let text = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            text += chunk;
+          });
+          res.on('end', () => {
+            if (res.complete === false) {
+              finish(new Error(`CDP ${urlPath} incomplete`));
+              return;
+            }
+            finish(null, text);
+          });
+          res.on('close', () => {
+            if (!settled && res.complete === false) {
+              finish(new Error(`CDP ${urlPath} incomplete`));
+            }
+          });
         }
-        let text = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          text += chunk;
-        });
-        res.on('end', () => resolve(text));
-      });
-      req.setTimeout(1500, () => req.destroy(new Error('CDP list timeout')));
-      req.on('error', reject);
+      );
+      req.setTimeout(timeoutMs, () => req.destroy(new Error(`CDP ${urlPath} timeout`)));
+      req.on('error', (err) => finish(err));
     });
-    const parsed = JSON.parse(rawBody);
+    return JSON.parse(rawBody);
+  }
+
+  async function tryRecoverStaleWindowsCdpPorts(stalePorts) {
+    if (platform !== 'win32' || !Array.isArray(stalePorts) || stalePorts.length === 0) return [];
+    const staleSig = stalePorts.join(',');
+    const nowMs = Date.now();
+    if (winScanState.staleSig !== staleSig) {
+      winScanState.staleSig = staleSig;
+      winScanState.consecutiveMisses = 0;
+      winScanState.lastScanAtMs = 0;
+    }
+    const cooldownMs =
+      winScanState.consecutiveMisses <= 1
+        ? WINDOWS_PROCESS_SCAN_BASE_COOLDOWN_MS
+        : winScanState.consecutiveMisses === 2
+          ? WINDOWS_PROCESS_SCAN_BASE_COOLDOWN_MS * 4
+          : WINDOWS_PROCESS_SCAN_BASE_COOLDOWN_MS * 20;
+    if (winScanState.lastScanAtMs > 0 && nowMs - winScanState.lastScanAtMs < cooldownMs) {
+      return [...recoveredWinPorts];
+    }
+    winScanState.lastScanAtMs = nowMs;
+    try {
+      const { execFile } = await import('node:child_process');
+      const runCmd = (cmd, args) =>
+        new Promise((resolve, reject) => {
+          execFile(
+            cmd,
+            args,
+            { timeout: 2500, windowsHide: true, maxBuffer: 512 * 1024 },
+            (err, stdout) => (err ? reject(err) : resolve(String(stdout || '')))
+          );
+        });
+      const taskOut = await runCmd('tasklist', ['/FO', 'CSV', '/NH']);
+      const pidToProduct = new Map();
+      for (const line of taskOut.split(/\r?\n/)) {
+        const m = /^"([^"]+)","(\d+)"/.exec(line.trim());
+        if (!m) continue;
+        const img = m[1].toLowerCase();
+        if (img.includes('antigravity')) {
+          pidToProduct.set(m[2], img.includes('ide') ? 'ide' : 'desktop');
+        }
+      }
+      if (pidToProduct.size === 0) {
+        winScanState.consecutiveMisses += 1;
+        return [];
+      }
+      const netstatOut = await runCmd('netstat', ['-ano', '-p', 'TCP']);
+      const candidates = parseWindowsNetstatListeningPorts(netstatOut, pidToProduct);
+      const valid = [];
+      for (const cand of candidates) {
+        if (stalePorts.includes(cand.port)) continue;
+        try {
+          const ver = await fetchLocalDevToolsJson(cand.port, '/json/version', 900);
+          const bWs = String(ver?.webSocketDebuggerUrl || '');
+          if (/\/devtools\/browser\/[^\s/]+$/i.test(bWs)) {
+            valid.push(cand.port);
+          }
+        } catch {
+          // Ignore non-browser / Node inspector ports
+        }
+      }
+      recoveredWinPorts.clear();
+      for (const p of valid) recoveredWinPorts.add(p);
+      winScanState.consecutiveMisses = valid.length > 0 ? 0 : winScanState.consecutiveMisses + 1;
+      return valid;
+    } catch {
+      winScanState.consecutiveMisses += 1;
+      return [];
+    }
+  }
+
+  async function listMainWindowTargets(cdpPort) {
+    const parsed = await fetchLocalDevToolsJson(cdpPort, '/json/list', 1500);
     if (!Array.isArray(parsed)) return [];
     const associated = associateSidecarWebviewTargets(
       parsed,
@@ -1890,20 +2219,25 @@ export function createWindowBridgeController(options) {
       ),
       { cdpPort }
     );
+    const localHubPorts =
+      typeof getLocalHubPortsFn === 'function' ? getLocalHubPortsFn()?.allPorts : null;
     for (const mainT of associated) {
       try {
-        const mainOrigin = new URL(String(mainT?.url || '')).origin;
-        if (mainOrigin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(mainOrigin)) {
-          allowedDynamicOrigins.add(mainOrigin);
+        const parsedMain = new URL(String(mainT?.url || ''));
+        const mainOrigin = parsedMain.origin;
+        const mainPort = Number(parsedMain.port || 0);
+        if (
+          parsedMain.protocol === 'https:' ||
+          (parsedMain.protocol === 'http:' && mainPort > 0 && localHubPorts?.has?.(mainPort))
+        ) {
+          rememberAllowedDynamicOrigin(allowedDynamicOrigins, mainOrigin);
         }
       } catch {
         // Ignore non-HTTP main target URLs (e.g., vscode-file://)
       }
       if (Array.isArray(mainT.ideChatTargets)) {
         for (const ct of mainT.ideChatTargets) {
-          if (ct.origin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(ct.origin)) {
-            allowedDynamicOrigins.add(ct.origin);
-          }
+          rememberAllowedDynamicOrigin(allowedDynamicOrigins, ct.origin);
         }
       }
     }
@@ -2032,21 +2366,24 @@ export function createWindowBridgeController(options) {
       const sig = `${nextState}:${lastBridgeStatus.aliveCount}:${lastBridgeStatus.targets}:${lastBridgeStatus.argvUpdatedThisBoot ? 1 : 0}:${lastBridgeStatus.launcherConfigured ? 1 : 0}:${lastBridgeStatus.hasReadOnlyShortcuts ? 1 : 0}:${lastBridgeStatus.canRelaunch ? 1 : 0}`;
       if (sig !== lastPersistedLeaseSig) {
         lastPersistedLeaseSig = sig;
-        saveJson(leaseFilePath, {
-          pid: process.pid,
-          bundleVersion,
-          bridgePort: bridgePort > 0 ? bridgePort : Number(prevLease?.bridgePort || 0) || undefined,
-          bridgeToken: bridgeToken || String(prevLease?.bridgeToken || '') || undefined,
-          syncState: lastBridgeStatus.state,
-          aliveCount: lastBridgeStatus.aliveCount,
-          targets: lastBridgeStatus.targets,
-          argvUpdatedThisBoot: lastBridgeStatus.argvUpdatedThisBoot,
-          argvConfigured: lastBridgeStatus.argvConfigured,
-          launcherConfigured: lastBridgeStatus.launcherConfigured,
-          hasReadOnlyShortcuts: lastBridgeStatus.hasReadOnlyShortcuts,
-          canRelaunch: lastBridgeStatus.canRelaunch,
-          updatedAtMs: Date.now(),
-        });
+        saveLeaseWithPeers(
+          {
+            pid: process.pid,
+            bundleVersion,
+            bridgePort: bridgePort > 0 ? bridgePort : Number(prevLease?.bridgePort || 0) || undefined,
+            bridgeToken: bridgeToken || String(prevLease?.bridgeToken || '') || undefined,
+            syncState: lastBridgeStatus.state,
+            aliveCount: lastBridgeStatus.aliveCount,
+            targets: lastBridgeStatus.targets,
+            argvUpdatedThisBoot: lastBridgeStatus.argvUpdatedThisBoot,
+            argvConfigured: lastBridgeStatus.argvConfigured,
+            launcherConfigured: lastBridgeStatus.launcherConfigured,
+            hasReadOnlyShortcuts: lastBridgeStatus.hasReadOnlyShortcuts,
+            canRelaunch: lastBridgeStatus.canRelaunch,
+            updatedAtMs: Date.now(),
+          },
+          { baseLease: prevLease }
+        );
       }
     }
   }
@@ -2176,21 +2513,24 @@ export function createWindowBridgeController(options) {
       leasedBySelf = true;
       const mergedLauncherConfigured = Boolean(argvConfigured || launcherConfigured);
       lastPersistedLeaseSig = `${lastBridgeStatus.state}:${lastBridgeStatus.aliveCount}:${lastBridgeStatus.targets}:${Boolean(argvUpdatedThisBoot) ? 1 : 0}:${mergedLauncherConfigured ? 1 : 0}:${Boolean(hasReadOnlyShortcuts) ? 1 : 0}:${Boolean(canRelaunch) ? 1 : 0}`;
-      saveJson(leaseFilePath, {
-        pid: process.pid,
-        bundleVersion,
-        bridgePort: bridgePort > 0 ? bridgePort : Number(lease?.bridgePort || 0) || undefined,
-        bridgeToken: bridgeToken || String(lease?.bridgeToken || '') || undefined,
-        syncState: lastBridgeStatus.state,
-        aliveCount: lastBridgeStatus.aliveCount,
-        targets: lastBridgeStatus.targets,
-        argvUpdatedThisBoot: Boolean(argvUpdatedThisBoot),
-        argvConfigured: mergedLauncherConfigured,
-        launcherConfigured: mergedLauncherConfigured,
-        hasReadOnlyShortcuts: Boolean(hasReadOnlyShortcuts),
-        canRelaunch: Boolean(canRelaunch),
-        updatedAtMs: Date.now(),
-      });
+      saveLeaseWithPeers(
+        {
+          pid: process.pid,
+          bundleVersion,
+          bridgePort: bridgePort > 0 ? bridgePort : Number(lease?.bridgePort || 0) || undefined,
+          bridgeToken: bridgeToken || String(lease?.bridgeToken || '') || undefined,
+          syncState: lastBridgeStatus.state,
+          aliveCount: lastBridgeStatus.aliveCount,
+          targets: lastBridgeStatus.targets,
+          argvUpdatedThisBoot: Boolean(argvUpdatedThisBoot),
+          argvConfigured: mergedLauncherConfigured,
+          launcherConfigured: mergedLauncherConfigured,
+          hasReadOnlyShortcuts: Boolean(hasReadOnlyShortcuts),
+          canRelaunch: Boolean(canRelaunch),
+          updatedAtMs: Date.now(),
+        },
+        { baseLease: lease }
+      );
     }
 
     const cdpPorts = findActiveDevToolsPorts();
@@ -2206,7 +2546,15 @@ export function createWindowBridgeController(options) {
       return { ok: false, enabled, reason: missingReason, injected: 0 };
     }
 
-    const { reachableCount, targets } = await collectAllMainWindowTargets(cdpPorts);
+    let { reachableCount, targets } = await collectAllMainWindowTargets(cdpPorts);
+    if (reachableCount === 0 && platform === 'win32') {
+      const recoveredPorts = await tryRecoverStaleWindowsCdpPorts(cdpPorts);
+      if (recoveredPorts.length > 0) {
+        const retry = await collectAllMainWindowTargets(recoveredPorts);
+        reachableCount = retry.reachableCount;
+        targets = retry.targets;
+      }
+    }
     if (reachableCount === 0) {
       pruneStaleRemoteEndpoints(new Set());
       const unreachableReason = detectHeadlessRemoteHost(env, platform) ? 'remote_host' : 'cdp_unreachable';
@@ -2283,9 +2631,11 @@ export function createWindowBridgeController(options) {
 
     const nowClassifyMs = Date.now();
     const localHubInfo =
-      typeof getLocalHubPortsFn === 'function' ? getLocalHubPortsFn() : { allPorts: new Set(), httpsPorts: new Set(), csrfTokens: new Set() };
+      typeof getLocalHubPortsFn === 'function'
+        ? getLocalHubPortsFn()
+        : { allPorts: new Set(), httpPorts: new Set(), httpsPorts: new Set(), csrfTokens: new Set() };
     const probedByWsUrl = new Map();
-    const desktopTargets = targets.filter((t) => !t.isIdeWorkbench && t.webSocketDebuggerUrl);
+    let desktopTargets = targets.filter((t) => !t.isIdeWorkbench && t.webSocketDebuggerUrl);
 
     await Promise.allSettled(
       desktopTargets.map(async (target) => {
@@ -2321,6 +2671,26 @@ export function createWindowBridgeController(options) {
       for (const [k, rec] of targetClassifyCache.entries()) {
         if (nowClassifyMs - rec.ts > 30_000) targetClassifyCache.delete(k);
       }
+    }
+
+    const verifiedHttpPass = filterVerifiedDesktopHttpTargets({
+      targets,
+      desktopTargets,
+      probedByWsUrl,
+      localHubInfo,
+      allowedDynamicOrigins,
+    });
+    targets = verifiedHttpPass.targets;
+    desktopTargets = verifiedHttpPass.desktopTargets;
+    if (verifiedHttpPass.rejectedCount > 0 && !targets.length) {
+      pruneStaleRemoteEndpoints(new Set());
+      updateBridgeStatus(enabled ? 'no_targets' : 'disabled', {
+        enabled,
+        leasedBySelf,
+        bundleVersion,
+        prevLease: currentLease,
+      });
+      return { ok: true, enabled, reason: 'no_targets', injected: 0 };
     }
 
     // 两趟分类：第一趟确认明确归属本机的 Desktop 窗口端口，第二趟据此精准识别 SSH 远端窗口
@@ -3019,6 +3389,9 @@ export function createWindowBridgeController(options) {
   function start() {
     stopped = false;
     contextWindowBootId = `${process.pid}:${Date.now()}`;
+    if (leaseFilePath) {
+      touchSelfPeerInLease({ force: true });
+    }
     if (bindRemoteRpcInvoker) {
       setRemoteWindowRpcInvoker(invokeRemoteWindowRpc);
       setRemoteSidecarHomeSnapshotInvoker(invokeRemoteSidecarHomeSnapshot);
@@ -3057,7 +3430,33 @@ export function createWindowBridgeController(options) {
       clearTimeout(pollTimer);
       pollTimer = null;
     }
-    if (disposeWindows && (hadInjectedTargets || hadInjectedChatFrames || hadContextWindows)) {
+    let shouldDisposeWindows = Boolean(
+      disposeWindows && (hadInjectedTargets || hadInjectedChatFrames || hadContextWindows)
+    );
+    let leaseReleasedInStop = false;
+    if (leaseFilePath) {
+      const currentLease = loadJson(leaseFilePath, null);
+      const leasePid = Number(currentLease?.pid || 0);
+      if (hasOtherLiveUsageMonitorHost(currentLease)) {
+        shouldDisposeWindows = false;
+      }
+      if (currentLease && typeof currentLease === 'object') {
+        const isSelfLeader = leasePid === process.pid;
+        const hadSelfPeer = Boolean(currentLease?.peers?.[String(process.pid)]);
+        if (isSelfLeader || hadSelfPeer) {
+          try {
+            saveLeaseWithPeers(
+              isSelfLeader ? { ...currentLease, pid: 0, updatedAtMs: 0 } : currentLease,
+              { includeSelf: false, baseLease: currentLease }
+            );
+            leaseReleasedInStop = true;
+          } catch {
+            // Ignore lease release write errors
+          }
+        }
+      }
+    }
+    if (shouldDisposeWindows) {
       const prevStopped = stopped;
       stopped = false;
       try {

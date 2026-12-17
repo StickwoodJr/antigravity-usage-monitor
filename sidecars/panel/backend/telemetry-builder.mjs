@@ -12,7 +12,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { derivePromptCacheModelGroupId } from '../shared/settings-normalization.mjs';
 import { LOCAL_ENDPOINT_ID } from '../shared/window-bridge-protocol.mjs';
-import { scaleBucketsExact } from '../shared/telemetry-display-rules.mjs';
+import {
+  alignContextChannelsToPrompt,
+  isReliableApiContextPrompt,
+  scaleBucketsExact,
+} from '../shared/telemetry-display-rules.mjs';
 import {
   extractLiveActivity,
   parseIsoMs,
@@ -31,6 +35,7 @@ import {
   loadSettings,
   lsRuntimeEndpoint,
   roundMetric,
+  saveCliStatusSnapshotWithPolicy,
   saveJson,
   saveJsonAsync,
 } from './config.mjs';
@@ -49,7 +54,7 @@ import {
   isCarbonModelIdentifier,
 } from './model-pricing.mjs';
 import { getCloudStatus, getPricingPhaseEpoch, pricingCatalogRevision } from './pricing-catalog.mjs';
-import { buildOfficialQuotaPools } from './quota-pools.mjs';
+import { buildOfficialQuotaPools, selectVisibleQuotaPools } from './quota-pools.mjs';
 import {
   SM_DAY_MS,
   SM_RETENTION_MS,
@@ -615,6 +620,36 @@ function extractActiveContextTelemetry(
   let detailBaseChannels = latestBreakdown ? { ...channels } : null;
   let fallbackPreCompactionLimit = 0;
 
+  const findPrevSegmentPromptTokens = (beforeIdx, boundaryIdx) => {
+    for (let i = beforeIdx - 1; i > boundaryIdx; i--) {
+      const st = enrichedActiveSteps[i];
+      if (!st || st.isCompactionStep) break;
+      if (st.isImageGenStep || st.isFailedAttemptStep || st.isReverted) continue;
+      const prompt = Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0);
+      if (prompt > 0) return prompt;
+    }
+    return 0;
+  };
+
+  const resolveObservedStaticScale = (targetChannels, startIdx, endIdx) => {
+    for (let i = Math.max(0, startIdx); i < endIdx; i++) {
+      const st = enrichedActiveSteps[i];
+      if (!st || st.isCompactionStep || st.isImageGenStep || st.isFailedAttemptStep || st.isReverted) {
+        continue;
+      }
+      if (!st.contextBreakdown) continue;
+      const stChannels = extractRawBreakdownChannels(st.contextBreakdown);
+      const stRawTotal = CONTEXT_CHANNEL_KEYS.reduce((sum, k) => sum + stChannels[k], 0);
+      const stPrompt = Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0);
+      if (stRawTotal <= 0 || stPrompt <= 0) continue;
+      const ratio = stPrompt / stRawTotal;
+      if (ratio >= 0.65 && ratio <= 1.05) {
+        return ratio;
+      }
+    }
+    return 0;
+  };
+
   if (latestBreakdown && breakdownIdx > lastCompactionIdx) {
     const rawBreakdownTotal = CONTEXT_CHANNEL_KEYS.reduce((sum, k) => sum + channels[k], 0);
     if (rawBreakdownTotal > 0) {
@@ -622,9 +657,28 @@ function extractActiveContextTelemetry(
       const bdPromptTokens =
         Number(bdStep?.inputTokens || 0) + Number(bdStep?.cacheReadTokens || 0);
       const bdOutTokens = resolveStepOutputTokens(bdStep);
-      // 仅当模型 API 返回了完整的请求级输入（排除省略 cacheReadTokens 的残缺网关或极小合成桩数据）时对齐至真实分词口径
-      if (bdPromptTokens >= rawBreakdownTotal * 0.5) {
-        channels = scaleBucketsExact(channels, CONTEXT_CHANNEL_KEYS, bdPromptTokens);
+      const nonEvictableRawTotal =
+        STATIC_CONTEXT_CHANNEL_KEYS.reduce((sum, k) => sum + channels[k], 0) +
+        channels.checkpoint;
+      const prevPromptTokens = findPrevSegmentPromptTokens(breakdownIdx, lastCompactionIdx);
+      // 校验云端回执具备完整请求级输入（放行多图高估和历史思考剥离导致的 < 0.5 真实回执，拦截漏传缓存的残缺网关或微型合成假桩）
+      if (
+        isReliableApiContextPrompt({
+          promptTokens: bdPromptTokens,
+          cacheReadTokens: bdStep?.cacheReadTokens,
+          rawBreakdownTotal,
+          nonEvictableRawTotal,
+          prevPromptTokens,
+        })
+      ) {
+        const preferredStaticScale = resolveObservedStaticScale(
+          channels,
+          lastCompactionIdx + 1,
+          breakdownIdx
+        );
+        channels = alignContextChannelsToPrompt(channels, bdPromptTokens, {
+          preferredStaticScale,
+        });
         channels.assistant += bdOutTokens;
         let runningTotal = bdPromptTokens + bdOutTokens;
 
@@ -634,8 +688,12 @@ function extractActiveContextTelemetry(
           if (stepM.isImageGenStep) continue;
           const mPrompt =
             Number(stepM.inputTokens || 0) + Number(stepM.cacheReadTokens || 0);
+          const mCache = Number(stepM.cacheReadTokens || 0);
           const mOut = resolveStepOutputTokens(stepM);
-          if (mPrompt >= runningTotal * 0.5) {
+          if (
+            mPrompt >= runningTotal * 0.5 ||
+            (mCache > 0 && mPrompt >= 1500 && mPrompt >= runningTotal * 0.15)
+          ) {
             if (mPrompt > runningTotal) {
               const delta = mPrompt - runningTotal;
               if (enrichedActiveSteps[m - 1]?.hasToolCalls) {
@@ -644,7 +702,9 @@ function extractActiveContextTelemetry(
                 channels.userInput += delta;
               }
             } else if (mPrompt < runningTotal) {
-              channels = scaleBucketsExact(channels, CONTEXT_CHANNEL_KEYS, mPrompt);
+              channels = alignContextChannelsToPrompt(channels, mPrompt, {
+                preferredStaticScale,
+              });
             }
             channels.assistant += mOut;
             runningTotal = mPrompt + mOut;
@@ -655,9 +715,11 @@ function extractActiveContextTelemetry(
   } else if (lastCompactionIdx >= 0) {
     const compactionStep = enrichedActiveSteps[lastCompactionIdx];
     let preStep = null;
+    let preIdx = -1;
     for (let i = lastCompactionIdx - 1; i >= 0; i--) {
       if (enrichedActiveSteps[i]?.contextBreakdown) {
         preStep = enrichedActiveSteps[i];
+        preIdx = i;
         break;
       }
     }
@@ -669,8 +731,35 @@ function extractActiveContextTelemetry(
       const preRawTotal = CONTEXT_CHANNEL_KEYS.reduce((sum, k) => sum + preChannels[k], 0);
       const prePromptTokens =
         Number(preStep.inputTokens || 0) + Number(preStep.cacheReadTokens || 0);
-      if (preRawTotal > 0 && prePromptTokens >= preRawTotal * 0.5) {
-        preChannels = scaleBucketsExact(preChannels, CONTEXT_CHANNEL_KEYS, prePromptTokens);
+      const preNonEvictRaw =
+        STATIC_CONTEXT_CHANNEL_KEYS.reduce((sum, k) => sum + preChannels[k], 0) +
+        preChannels.checkpoint;
+      let prevCompactIdx = -1;
+      for (let i = preIdx - 1; i >= 0; i--) {
+        if (enrichedActiveSteps[i]?.isCompactionStep) {
+          prevCompactIdx = i;
+          break;
+        }
+      }
+      const prePrevPrompt = findPrevSegmentPromptTokens(preIdx, prevCompactIdx);
+      if (
+        preRawTotal > 0 &&
+        isReliableApiContextPrompt({
+          promptTokens: prePromptTokens,
+          cacheReadTokens: preStep?.cacheReadTokens,
+          rawBreakdownTotal: preRawTotal,
+          nonEvictableRawTotal: preNonEvictRaw,
+          prevPromptTokens: prePrevPrompt,
+        })
+      ) {
+        const preferredStaticScale = resolveObservedStaticScale(
+          preChannels,
+          prevCompactIdx + 1,
+          preIdx
+        );
+        preChannels = alignContextChannelsToPrompt(preChannels, prePromptTokens, {
+          preferredStaticScale,
+        });
       }
       channels.systemTools = preChannels.systemTools;
       channels.mcpTools = preChannels.mcpTools;
@@ -1082,6 +1171,7 @@ function selectSessionsForRequestedConv(sessions, requestedConvId) {
     return sessions;
   }
   return {
+    ...sessions,
     conversations,
     activeConvSummary,
     activeCascadeId,
@@ -2631,21 +2721,57 @@ export async function buildTelemetryPayloadInternal(
         (/^g1-ultra(?:-[a-z0-9]+)?-tier$/i.test(tierIdLower) && !/lite|5x/i.test(tierIdLower))
       ? '20x'
       : '';
+  const tierCombined = `${rawTierId} ${rawTierName} ${rawPlanName} ${rawTierDesc}`;
+  const isTeamPremiumTier = /\bteam[-_\s]?premium\b/i.test(tierCombined);
+  const isTeamStandardTier = /\bteam[-_\s]?standard\b/i.test(tierCombined);
+  const isTeamTier = isTeamPremiumTier || isTeamStandardTier || /\bteam\b/i.test(`${rawTierId} ${rawTierName} ${rawPlanName}`);
+  const isWorkspaceTier = /\bworkspace\b/i.test(`${rawTierId} ${rawTierName} ${rawPlanName}`);
+  const isEnterpriseTier = /\benterprise\b|\bbusiness\b/i.test(`${rawTierId} ${rawTierName} ${rawPlanName}`);
+  const isStarterTier = /\bstarter\b/i.test(`${rawTierId} ${rawTierName} ${rawPlanName}`);
+  const isPaygTier = /\bpayg\b|pay[-_\s]?as[-_\s]?you[-_\s]?go|\bprepaid\b/i.test(`${rawTierId} ${rawTierName} ${rawPlanName}`);
   const resolvedTierName =
     rawTierName ||
     (/ultra/i.test(tierIdLower)
       ? 'Google AI Ultra'
-      : /pro/i.test(tierIdLower)
-        ? 'Google AI Pro'
-        : /free|standard/i.test(tierIdLower)
-          ? 'Google AI Free'
-          : 'Google AI');
+      : isTeamPremiumTier
+        ? 'Antigravity Team Premium'
+        : isTeamStandardTier
+          ? 'Antigravity Team Standard'
+          : isWorkspaceTier
+            ? 'Google Workspace'
+            : isEnterpriseTier
+              ? 'Enterprise'
+              : isStarterTier
+                ? 'Starter'
+                : isPaygTier
+                  ? 'Pay-as-you-go'
+                  : /pro/i.test(tierIdLower)
+                    ? 'Google AI Pro'
+                    : /free|standard/i.test(tierIdLower)
+                      ? 'Google AI Free'
+                      : 'Google AI');
   const isUltraTier = /\bultra\b/i.test(resolvedTierName) || /ultra/i.test(tierIdLower);
-  const inferredPlanFallback = /\bfree\b/i.test(resolvedTierName)
-    ? 'Free'
-    : isUltraTier
-      ? resolvedTierMultiplier || 'Ultra'
-      : 'Pro';
+  const inferredPlanFallback = isUltraTier
+    ? resolvedTierMultiplier || 'Ultra'
+    : isTeamPremiumTier
+      ? 'Team Premium'
+      : isTeamStandardTier
+        ? 'Team Standard'
+        : isTeamTier
+          ? 'Team'
+          : isWorkspaceTier
+            ? 'Workspace'
+            : isEnterpriseTier
+              ? 'Enterprise'
+              : isStarterTier
+                ? 'Starter'
+                : isPaygTier
+                  ? 'PAYG'
+                  : /\bfree\b/i.test(resolvedTierName)
+                    ? 'Free'
+                    : /\bpro\b/i.test(`${rawTierId} ${resolvedTierName}`)
+                      ? 'Pro'
+                      : rawTierName || rawTierId || 'Standard';
   // Google 上游对 Ultra 订阅的 planStatus.planInfo.planName 仍会返回 "Pro"，按 userTier.id 还原 5x / 20x
   const resolvedPlanName = isUltraTier
     ? resolvedTierMultiplier ||
@@ -2658,15 +2784,29 @@ export async function buildTelemetryPayloadInternal(
       ? resolvedTierMultiplier
         ? `ultra-${resolvedTierMultiplier}`
         : 'ultra'
-      : /\bfree\b|standard/i.test(`${rawTierId} ${resolvedTierName} ${rawPlanName}`)
-        ? 'free'
-        : /\bpro\b/i.test(`${rawTierId} ${resolvedTierName} ${rawPlanName}`)
-          ? 'pro'
-          : String(rawTierId || resolvedPlanName || resolvedTierName)
-              .trim()
-              .toLowerCase()
-              .replace(/\s+/g, '-')
-              .slice(0, 32);
+      : isTeamPremiumTier
+        ? 'team-premium'
+        : isTeamStandardTier
+          ? 'team-standard'
+          : isTeamTier
+            ? 'team'
+            : isWorkspaceTier
+              ? 'workspace'
+              : isEnterpriseTier
+                ? 'enterprise'
+                : isStarterTier
+                  ? 'starter'
+                  : isPaygTier
+                    ? 'payg'
+                    : /\bfree\b|standard/i.test(`${rawTierId} ${resolvedTierName} ${rawPlanName}`)
+                      ? 'free'
+                      : /\bpro\b/i.test(`${rawTierId} ${resolvedTierName} ${rawPlanName}`)
+                        ? 'pro'
+                        : String(rawTierId || resolvedPlanName || resolvedTierName)
+                            .trim()
+                            .toLowerCase()
+                            .replace(/\s+/g, '-')
+                            .slice(0, 32);
 
   const nowMs = Date.now();
   const safetyMonitorSnapshot = !isRemote
@@ -2865,6 +3005,11 @@ export async function buildTelemetryPayloadInternal(
               startedAtMs: subModMs,
               signature: `done:${stepCount}`,
             };
+      const subSteps = subEntry?.steps || [];
+      const lastSubStep = subSteps.length > 0 ? subSteps[subSteps.length - 1] : null;
+      const subContextUsedPct = lastSubStep
+        ? extractActiveContextTelemetry(subSteps, lastSubStep, 0, 0).context.compactionUsedPct
+        : null;
       return {
         cascadeId: subCid,
         index: subIndex,
@@ -2881,6 +3026,7 @@ export async function buildTelemetryPayloadInternal(
         isRunning: isSubRunning,
         status: subSum.status || 'IDLE',
         stepCount,
+        contextUsedPct: subContextUsedPct,
         lastModifiedMs: subModMs,
         liveActivity,
       };
@@ -2898,7 +3044,7 @@ export async function buildTelemetryPayloadInternal(
       const pendingIndex = subItems.length + 1;
       const pendingCustomRole = mainLiveAct.detail || '';
       if (isPendingSwarmSpawn) {
-        const pendingSwarmOrd = ++runSwarmIdx;
+        const pendingSwarmOrd = ++runCounters.swarm;
         const pendingRole = pendingCustomRole || `Swarm #${pendingSwarmOrd}`;
         subItems.push({
           cascadeId: `${rootConv.cascadeId}:pending-swarm-${pendingIndex}`,
@@ -2928,7 +3074,7 @@ export async function buildTelemetryPayloadInternal(
           },
         });
       } else {
-        const pendingNormOrd = ++runNormalSubIdx;
+        const pendingNormOrd = ++runCounters.normal;
         const pendingRole = pendingCustomRole || 'Subagent';
         subItems.push({
           cascadeId: `${rootConv.cascadeId}:pending-sub-${pendingIndex}`,
@@ -3009,7 +3155,7 @@ export async function buildTelemetryPayloadInternal(
     });
   }
 
-  const sortedQuotaPools = Array.from(quotaPoolsMap.values()).sort((a, b) => {
+  const sortedQuotaPools = selectVisibleQuotaPools(quotaPoolsMap).sort((a, b) => {
     const order = { Gemini: 0, Argon: 1, Carbon: 2, 'Claude & GPT': 3 };
     return (order[a.family] ?? 99) - (order[b.family] ?? 99);
   });
@@ -3232,7 +3378,10 @@ export async function buildTelemetryPayloadInternal(
   if (!isRemote && lsRuntimeEndpoint.addr !== 'test.invalid') {
     const nowMs = Date.now();
     try {
-      saveJsonAsync(CLI_STATUS_SNAPSHOT_FILE, buildCliStatusSnapshot(finalPayload, nowMs));
+      persistCliStatusSnapshot(finalPayload, nowMs, {
+        enableCliStatusLine:
+          settings.enableCliStatusLine !== false && finalPayload?.cliStatusLine?.installed !== false,
+      });
     } catch {
       // 快照落盘属于旁路辅助能力，任何异常绝不阻断主遥测响应
     }
@@ -3244,6 +3393,20 @@ export async function buildTelemetryPayloadInternal(
   }
 
   return finalPayload;
+}
+
+const CLI_STATUS_SNAPSHOT_HEARTBEAT_MS = 8000;
+const CLI_STATUS_SNAPSHOT_LIVE_MIN_INTERVAL_MS = 3000;
+const CLI_STATUS_SNAPSHOT_QUOTA_ONLY_HEARTBEAT_MS = 5 * 60_000;
+
+export function persistCliStatusSnapshot(finalPayload, updatedAtMs = Date.now(), options = {}) {
+  const snapshot = buildCliStatusSnapshot(finalPayload, updatedAtMs);
+  return saveCliStatusSnapshotWithPolicy(CLI_STATUS_SNAPSHOT_FILE, snapshot, updatedAtMs, {
+    enableCliStatusLine: options?.enableCliStatusLine !== false,
+    heartbeatMs: CLI_STATUS_SNAPSHOT_HEARTBEAT_MS,
+    liveMinIntervalMs: CLI_STATUS_SNAPSHOT_LIVE_MIN_INTERVAL_MS,
+    quotaOnlyHeartbeatMs: CLI_STATUS_SNAPSHOT_QUOTA_ONLY_HEARTBEAT_MS,
+  });
 }
 
 function resolveValidFastSnapshot(endpoint = null) {

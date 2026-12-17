@@ -137,12 +137,17 @@
     cachedPinnedSet = new Set();
   };
 
+  let cachedFiberKey = '';
   const findFiber = (el) => {
     if (!el || typeof el !== 'object') return null;
     try {
+      if (cachedFiberKey && cachedFiberKey in el) return el[cachedFiberKey];
       const keys = Object.keys(el);
       for (let i = 0; i < keys.length; i += 1) {
-        if (keys[i].startsWith('__reactFiber$')) return el[keys[i]];
+        if (keys[i].startsWith('__reactFiber$')) {
+          cachedFiberKey = keys[i];
+          return el[keys[i]];
+        }
       }
     } catch {}
     return null;
@@ -713,12 +718,15 @@
     try {
       const sp = new URLSearchParams(curSearch);
       const obj = {};
-      if (sp.has('useWebSocket')) {
-        const v = sp.get('useWebSocket');
-        obj.useWebSocket = v === 'true' ? true : v === 'false' ? false : v;
+      for (const [k, v] of sp.entries()) {
+        if (k === 'conversationId') continue;
+        if (k === 'useWebSocket') {
+          obj.useWebSocket = v === 'true' ? true : v === 'false' ? false : v;
+        } else {
+          obj[k] = v;
+        }
       }
-      if (sp.has('tab')) obj.tab = sp.get('tab');
-      return obj;
+      return Object.keys(obj).length > 0 ? obj : undefined;
     } catch {
       return undefined;
     }
@@ -732,8 +740,10 @@
     try {
       const sp = new URLSearchParams(curSearch);
       const keep = new URLSearchParams();
-      if (sp.has('useWebSocket')) keep.set('useWebSocket', sp.get('useWebSocket'));
-      if (sp.has('tab')) keep.set('tab', sp.get('tab'));
+      for (const [k, v] of sp.entries()) {
+        if (k === 'conversationId') continue;
+        keep.set(k, v);
+      }
       const qs = keep.toString();
       return qs ? `${targetPath}?${qs}` : targetPath;
     } catch {
@@ -748,8 +758,10 @@
     try {
       const sp = new URLSearchParams(curSearch);
       const keep = new URLSearchParams();
-      if (sp.has('useWebSocket')) keep.set('useWebSocket', sp.get('useWebSocket'));
-      if (sp.has('tab')) keep.set('tab', sp.get('tab'));
+      for (const [k, v] of sp.entries()) {
+        if (k === 'conversationId') continue;
+        keep.set(k, v);
+      }
       const qs = keep.toString();
       return qs ? `/?${qs}` : '/';
     } catch {
@@ -1226,9 +1238,21 @@
 
   const findTopRightControlsOverlay = (D) => {
     if (!D) return null;
-    const auxToggle = D.querySelector?.('[data-testid="toggle-aux-sidebar"]');
-    if (!auxToggle) return null;
-    return auxToggle.closest?.('div.absolute.right-0') || auxToggle;
+    const auxToggle = D.querySelector?.(
+      '[data-testid="toggle-aux-sidebar"], [data-testid="toggle-side-panel"], [data-testid="toggle-right-sidebar"], [data-testid="aux-sidebar-toggle"]'
+    );
+    if (auxToggle) {
+      const container = auxToggle.closest?.('div.absolute.right-0') || auxToggle;
+      if (isUsableOverlayEl(container)) return container;
+      return container;
+    }
+    const candidates = D.querySelectorAll?.('div.absolute.right-0.top-0');
+    if (candidates && candidates.length) {
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (isUsableOverlayEl(candidates[i])) return candidates[i];
+      }
+    }
+    return null;
   };
 
   const observeLayoutTargets = (host, overlay, rightOverlay) => {

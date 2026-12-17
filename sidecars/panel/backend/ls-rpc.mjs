@@ -178,14 +178,23 @@ export function getContextModelCatalog(endpoint = null) {
       cached.csrfToken !== csrfToken ||
       Date.now() >= cached.expiresAt
     ) {
-      endpoint.contextModelCatalog = {
+      const entry = {
         baseUrl,
         csrfToken,
         expiresAt: Date.now() + 30000,
-        promise: callLsRpc('GetAvailableModels', {}, 2500, endpoint)
-          .then((data) => data?.response?.models)
-          .catch(() => null),
+        promise: null,
       };
+      entry.promise = callLsRpc('GetAvailableModels', {}, 2500, endpoint)
+        .then((data) => {
+          const models = data?.response?.models;
+          if (!models) entry.expiresAt = Date.now() + 3000;
+          return models;
+        })
+        .catch(() => {
+          entry.expiresAt = Date.now() + 3000;
+          return null;
+        });
+      endpoint.contextModelCatalog = entry;
     }
     return endpoint.contextModelCatalog.promise;
   }
@@ -197,14 +206,23 @@ export function getContextModelCatalog(endpoint = null) {
     contextModelCatalog.csrfToken !== csrfToken ||
     Date.now() >= contextModelCatalog.expiresAt
   ) {
-    contextModelCatalog = {
+    const entry = {
       baseUrl,
       csrfToken,
       expiresAt: Date.now() + 30000,
-      promise: callLsRpc('GetAvailableModels', {}, 1500)
-        .then((data) => data?.response?.models)
-        .catch(() => null),
+      promise: null,
     };
+    entry.promise = callLsRpc('GetAvailableModels', {}, 1500)
+      .then((data) => {
+        const models = data?.response?.models;
+        if (!models) entry.expiresAt = Date.now() + 3000;
+        return models;
+      })
+      .catch(() => {
+        entry.expiresAt = Date.now() + 3000;
+        return null;
+      });
+    contextModelCatalog = entry;
   }
   return contextModelCatalog.promise;
 }
@@ -437,8 +455,17 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
   try {
     const res = await callLsRpc('RetrieveUserQuotaSummary', { forceRefresh: true }, 6000, endpoint);
     const { userStatus } = await callLsRpc('GetUserStatus', {}, 2500, endpoint);
-    if ((userStatus?.email || userStatus?.name || '') !== accountName) return {};
-    if (generation !== qCache.accountGeneration) return {};
+    const accountSwitchedResult = () => ({
+      data: null,
+      fetchedAtMs: 0,
+      isStale: false,
+      refreshFailed: false,
+      error: null,
+      fromCache: false,
+      accountSwitched: true,
+    });
+    if ((userStatus?.email || userStatus?.name || '') !== accountName) return accountSwitchedResult();
+    if (generation !== qCache.accountGeneration) return accountSwitchedResult();
     const payload = res?.response !== undefined ? res.response : res;
     if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
       const normalized =
@@ -461,7 +488,17 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
     }
     qCache.error = 'Quota summary empty';
   } catch (err) {
-    if (generation !== qCache.accountGeneration) return {};
+    if (generation !== qCache.accountGeneration) {
+      return {
+        data: null,
+        fetchedAtMs: 0,
+        isStale: false,
+        refreshFailed: false,
+        error: null,
+        fromCache: false,
+        accountSwitched: true,
+      };
+    }
     if (isQuotaRpcUnsupportedError(err)) {
       qCache.unsupportedRpc = true;
       qCache.error = err.message;

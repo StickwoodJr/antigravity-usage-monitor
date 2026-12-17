@@ -133,7 +133,13 @@ function callViaCdpBridge(bridge, path, { method, body, signal, cdpTimeoutMs }) 
   });
 }
 
-export async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs = 3500 } = {}) {
+export async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs } = {}) {
+  const effectiveCdpTimeoutMs =
+    cdpTimeoutMs != null
+      ? cdpTimeoutMs
+      : path === '/api/update' || path === '/api/cloud-sync'
+        ? 30000
+        : 3500;
   const upperMethod = method.toUpperCase();
   const activeEndpointId =
     String(getWindowBridgeConfig()?.[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
@@ -224,7 +230,7 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
         method: upperMethod,
         body,
         signal,
-        cdpTimeoutMs,
+        cdpTimeoutMs: effectiveCdpTimeoutMs,
       });
     } catch (cdpErr) {
       if (signal?.aborted || cdpErr?.name === 'AbortError') {

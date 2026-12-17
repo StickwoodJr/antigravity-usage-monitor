@@ -860,7 +860,15 @@
             tr.setEnd(textNode, end);
             const trRect = pickValidRect(tr.getClientRects?.(), true) || (isPositiveCaretRect(tr.getBoundingClientRect?.()) ? tr.getBoundingClientRect() : null);
             if (trRect) {
-              return { collapsed: true, left: rtl ? trRect.left : trRect.right, top: trRect.top, height: trRect.height };
+              let edgeLeft = rtl ? trRect.left : trRect.right;
+              const er = getEdRect();
+              if (!rtl && er && er.width > 0 && edgeLeft > er.right - 1) {
+                const ws = typeof getComputedStyle === 'function' ? String(getComputedStyle(ed)?.whiteSpace || '') : '';
+                if (/pre-wrap|break-spaces/i.test(ws)) {
+                  edgeLeft = Math.max(er.left, er.right - 1);
+                }
+              }
+              return { collapsed: true, left: edgeLeft, top: trRect.top, height: trRect.height };
             }
           } catch {}
           break;

@@ -126,11 +126,12 @@ function discoverLocalConversationFiles() {
       for (const { name, cascadeId } of cachedListing.uuidItems) {
         nextBrainUuidSet.add(cascadeId);
         const transcriptPath = join(dir, name, '.system_generated', 'logs', 'transcript.jsonl');
-        if (!knownExistingTranscriptPaths.has(transcriptPath)) {
-          if (!existsSync(transcriptPath)) continue;
-          if (dirMtimeMs > 0) {
-            knownExistingTranscriptPaths.add(transcriptPath);
-          }
+        if (!existsSync(transcriptPath)) {
+          knownExistingTranscriptPaths.delete(transcriptPath);
+          continue;
+        }
+        if (dirMtimeMs > 0) {
+          knownExistingTranscriptPaths.add(transcriptPath);
         }
         if (!map.has(cascadeId)) map.set(cascadeId, []);
         map.get(cascadeId).push(transcriptPath);
@@ -488,19 +489,15 @@ function findSwarmMembersPath(cascadeId) {
   const normId = String(cascadeId).trim().toLowerCase();
   if (!UUID_RE.test(normId)) return '';
   const dirs = Array.isArray(BRAIN_DIRS) && BRAIN_DIRS.length > 0 ? BRAIN_DIRS : [BRAIN_DIR];
-  if (
-    knownBrainCascadeSet &&
-    knownBrainCascadeSetRootsKey === dirs.join('|') &&
-    !knownBrainCascadeSet.has(normId)
-  ) {
-    return '';
-  }
   let bestPath = '';
   let bestMtime = -1;
   for (const dir of dirs) {
     if (!dir) continue;
     const candidate = join(dir, normId, '.system_generated', 'swarm', 'members.json');
     if (!existsSync(candidate)) continue;
+    if (knownBrainCascadeSet && knownBrainCascadeSetRootsKey === dirs.join('|')) {
+      knownBrainCascadeSet.add(normId);
+    }
     if (dirs.length === 1) return candidate;
     try {
       const mtime = Number(statSync(candidate)?.mtimeMs || 0);
@@ -915,7 +912,16 @@ function loadOfflineTranscriptConversation(conv, diskFiles, externalByLower, loc
   if (!cidLower) return null;
   const extMatch = externalByLower?.get(cidLower) || null;
   const sqliteDbPath = findBestSqliteDbPath(diskFiles);
-  const sqliteTraj = sqliteDbPath ? readLocalSqliteTrajectory(sqliteDbPath) : null;
+  const isOfflineRunning = Boolean(
+    localSummary?.status === 'CASCADE_RUN_STATUS_RUNNING' ||
+      conv?.status === 'CASCADE_RUN_STATUS_RUNNING'
+  );
+  const sqliteTraj = sqliteDbPath
+    ? readLocalSqliteTrajectory(sqliteDbPath, {
+        cascadeId: cidLower,
+        isRunning: isOfflineRunning,
+      })
+    : null;
   const transcriptPath = findTranscriptPath(cidLower);
 
   const transcriptLines = [];
@@ -1850,6 +1856,15 @@ export async function enumerateAndSyncConversations({
     if (item) {
       const lastModifiedMs =
         summaryMtimeMs || diskMtimeMs || cached?.lastModifiedMs || 0;
+      const itemTouchMs = Math.max(lastModifiedMs || 0, diskMtimeMs || 0, localSum?.lastModifiedMs || 0);
+      const isStaleLocalDbRunning = Boolean(
+        item?.fromLocalDb === true &&
+          item?.status === 'CASCADE_RUN_STATUS_RUNNING' &&
+          itemTouchMs > 0 &&
+          nowSweepMs - itemTouchMs > STALE_LOCAL_RUNNING_MAX_AGE_MS
+      );
+      const effectiveItemStatus =
+        isKilled || isStaleLocalDbRunning ? 'IDLE' : item?.status || '';
       const rawSummaryStepCount = Number(item?.stepCount || 0);
       const modelStepCount = Array.isArray(cached?.steps)
         ? cached.steps.length
@@ -1868,7 +1883,7 @@ export async function enumerateAndSyncConversations({
           ]) || (isSideQuestion ? 'Side Question' : cascadeId.slice(0, 8)),
         stepCount: modelStepCount,
         rawStepCount: rawSummaryStepCount,
-        status: isKilled ? 'IDLE' : item?.status || '',
+        status: effectiveItemStatus,
         killed: isKilled,
         lastModifiedTime,
         lastModifiedMs,
@@ -1998,8 +2013,9 @@ export async function enumerateAndSyncConversations({
     if (!Object.prototype.hasOwnProperty.call(lastCachedStep, 'contextBreakdown')) {
       return true;
     }
-    const { missingResponseModel, missingToolResultsTokens } = readStepFieldChecks(steps);
-    return missingResponseModel || missingToolResultsTokens;
+    const { missingResponseModel, missingToolResultsTokens, missingEfficiencyTelemetry } =
+      readStepFieldChecks(steps);
+    return missingResponseModel || missingToolResultsTokens || missingEfficiencyTelemetry;
   }
 
   function readStepFieldChecks(steps) {
@@ -2674,8 +2690,27 @@ export async function enumerateAndSyncConversations({
       cacheDirty = true;
       sigMatches = true;
     }
+    const isConfirmedParkedSwarmWait = () => {
+      if (isRemote || forceRefresh || !isRunning || !sigMatches) return false;
+      if (!conv.dbPath || !sqliteAvailable) return false;
+      if (cached.wasRunning || !cached.parkedOnSwarmWait) return false;
+      if (Array.isArray(conv.activeBackgroundTasks) && conv.activeBackgroundTasks.length > 0) {
+        return false;
+      }
+      const tailSteps = readTranscriptTailSteps(conv.cascadeId);
+      if (tailSteps.length > 0 && !isParkedOnSwarmWait(tailSteps)) {
+        return false;
+      }
+      conv.status = 'IDLE';
+      conv.liveActivity = null;
+      activeLiveActivityMemo.delete(lowerCid);
+      return true;
+    };
     if (!conv.inSummaries) {
       if (conv.dbPath && sqliteAvailable) {
+        if (isConfirmedParkedSwarmWait()) {
+          return false;
+        }
         if (Boolean(isRunning) !== Boolean(cached.wasRunning) || !sigMatches) {
           return true;
         }
@@ -3054,7 +3089,10 @@ export async function enumerateAndSyncConversations({
         const parkedByCache =
           Boolean(cachedConv?.parkedOnSwarmWait) &&
           cachedConv.signature === buildConvSig(conv);
-        const tailSteps = isRemote ? [] : readTranscriptTailSteps(conv.cascadeId);
+        const tailSteps =
+          isRemote || (parkedByCache && !forceRefresh)
+            ? []
+            : readTranscriptTailSteps(conv.cascadeId);
         const isParked = tailSteps.length > 0 ? isParkedOnSwarmWait(tailSteps) : parkedByCache;
         if (isParked) {
           conv.status = 'IDLE';

@@ -125,11 +125,13 @@ async function fetchLocalJson(url, timeoutMs = CDP_HTTP_TIMEOUT_MS) {
   }
 }
 
-function isHostTargetCandidate(target) {
+export function isHostTargetCandidate(target) {
   if (!target || target.type !== 'page') return false;
   const wsUrl = String(target.webSocketDebuggerUrl || '');
   if (!wsUrl) return false;
-  const url = String(target.url || '').toLowerCase();
+  if (String(target.parentId || '').trim()) return false;
+  const rawUrl = String(target.url || '').trim();
+  const url = rawUrl.toLowerCase();
   const title = String(target.title || '').trim();
   if (/^(?:devtools:\/\/|data:|chrome:|chrome-extension:|edge:|blob:|plugin:|vscode-webview:)/.test(url)) {
     return false;
@@ -137,13 +139,27 @@ function isHostTargetCandidate(target) {
   if (/sharedprocess/i.test(url)) {
     return false;
   }
-  if (/^(?:untitled|launchpad)$/i.test(title) || /\/launchpad(?:\.html)?(?:[?#]|$)/i.test(url)) {
+  if (/[?&]extension(?:View|Variant)=/i.test(rawUrl)) {
+    return false;
+  }
+  if (
+    /^(?:untitled|launchpad|usage(?:\s*&\s*speed)?\s*monitor)$/i.test(title) ||
+    /\/launchpad(?:\.html)?(?:[?#]|$)/i.test(url)
+  ) {
     return false;
   }
   if (/^https?:/.test(url)) {
     const m = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/[^?#]*)?/i.exec(url);
     if (!m) return false;
-    if (/^\/(?:viewer(?:\/|$)|sandbox(?:\/|$)|stream(?:\/|$)|api(?:\/|$))/.test((m[1] || '/').toLowerCase())) {
+    if (/^\/(?:viewer(?:\/|$)|sandbox(?:\/|$)|stream(?:\/|$)|api(?:\/|$)|launchpad(?:\.html)?(?:\/|$))/.test((m[1] || '/').toLowerCase())) {
+      return false;
+    }
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'http:' && parsed.searchParams.has('conversationId')) {
+        return false;
+      }
+    } catch {
       return false;
     }
   }
@@ -345,8 +361,8 @@ class MinimalCdpSocket {
 export function createPrismCdpHost(options = {}) {
   let stopped = false;
   let started = false;
-  let browserSocket = null;
-  let browserPort = 0;
+  /** @type {Map<number, MinimalCdpSocket>} */
+  const browserSockets = new Map();
   let rescanTimer = null;
 
   /** @type {Map<string, object>} */
@@ -827,6 +843,7 @@ export function createPrismCdpHost(options = {}) {
 
     const promoteMainFrameContexts = (frameId) => {
       if (!frameId) return;
+      session.allowedMainContextIds.clear();
       const recorded = session.defaultContextIdsByFrame.get(frameId);
       if (!recorded) return;
       for (const ctxId of recorded) {
@@ -852,7 +869,7 @@ export function createPrismCdpHost(options = {}) {
               }
               set.add(ctx.id);
             }
-            if (!session.mainFrameId || frameId === session.mainFrameId) {
+            if (session.mainFrameId ? frameId === session.mainFrameId : !frameId) {
               session.allowedMainContextIds.add(ctx.id);
             }
           }
@@ -887,9 +904,13 @@ export function createPrismCdpHost(options = {}) {
         sock.close();
         return;
       }
-      const [, treeRes] = await Promise.all([
-        sock.send('Page.enable'),
-        sock.send('Page.getFrameTree').catch(() => null),
+      await sock.send('Page.enable');
+      const treeRes = await sock.send('Page.getFrameTree').catch(() => null);
+      if (treeRes?.frameTree?.frame?.id) {
+        session.mainFrameId = String(treeRes.frameTree.frame.id);
+        promoteMainFrameContexts(session.mainFrameId);
+      }
+      await Promise.all([
         sock.send('Runtime.enable'),
         sock.send('Runtime.addBinding', { name: '__agPrismSetting' }).catch(() => {}),
         sock.send('Runtime.addBinding', { name: '__agPrismHomeCall' }).catch(() => {}),
@@ -897,8 +918,7 @@ export function createPrismCdpHost(options = {}) {
         sock.send('Runtime.addBinding', { name: '__agPrismWallpaperCall' }).catch(() => {}),
         sock.send('Runtime.addBinding', { name: DRAFTS_RPC_BINDING }).catch(() => {}),
       ]);
-      if (treeRes?.frameTree?.frame?.id) {
-        session.mainFrameId = String(treeRes.frameTree.frame.id);
+      if (session.mainFrameId) {
         promoteMainFrameContexts(session.mainFrameId);
       }
       await injectAllChannelsIntoSession(session);
@@ -971,63 +991,72 @@ export function createPrismCdpHost(options = {}) {
         return { port, list };
       })
     );
-    const matched = probeResults.find((r) => Array.isArray(r.list) && r.list.length > 0);
-    if (!matched || stopped) return;
+    const matchedPorts = probeResults.filter((r) => Array.isArray(r.list) && r.list.length > 0);
+    if (matchedPorts.length === 0 || stopped) return;
 
-    const { port, list } = matched;
-    const tasks = [];
-
-    if (!browserSocket || browserSocket.closed || browserPort !== port) {
-      tasks.push(
-        (async () => {
-          const ver = await fetchLocalJson(`http://127.0.0.1:${port}/json/version`, CDP_PORT_PROBE_TIMEOUT_MS);
-          const bWs = ver?.webSocketDebuggerUrl;
-          if (!bWs || stopped) return;
-          browserSocket?.close?.();
-          const sock = new MinimalCdpSocket(bWs, {
-            onEvent(method, params) {
-              if (
-                method === 'Target.targetCreated' ||
-                method === 'Target.targetInfoChanged' ||
-                method === 'Target.targetDestroyed'
-              ) {
-                try {
-                  options.onTargetEvent?.(method, params);
-                } catch {}
-                if (method === 'Target.targetDestroyed' && params?.targetId) {
-                  const dead = pageSessions.get(String(params.targetId));
-                  if (dead) {
-                    dead.closed = true;
-                    dead.socket?.close?.();
-                    pageSessions.delete(String(params.targetId));
-                  }
-                } else if (isHostTargetCandidate(params?.targetInfo)) {
-                  void scanAndAttachTargets();
-                }
-              }
-            },
-            onClose() {
-              if (browserSocket === sock) {
-                browserSocket = null;
-                browserPort = 0;
-              }
-            },
-          });
-          try {
-            await sock.connect(2000);
-            await sock.send('Target.setDiscoverTargets', { discover: true });
-            browserSocket = sock;
-            browserPort = port;
-          } catch {
-            sock.close();
-          }
-        })()
-      );
+    const activePortSet = new Set(matchedPorts.map((r) => r.port));
+    for (const [stalePort, staleSock] of browserSockets.entries()) {
+      if (!activePortSet.has(stalePort) || !staleSock || staleSock.closed) {
+        try { staleSock?.close?.(); } catch {}
+        browserSockets.delete(stalePort);
+      }
     }
 
-    for (const t of list) {
-      if (isHostTargetCandidate(t)) {
-        tasks.push(attachPageTarget(t));
+    const tasks = [];
+
+    for (const { port, list } of matchedPorts) {
+      const existingSock = browserSockets.get(port);
+      if (!existingSock || existingSock.closed) {
+        tasks.push(
+          (async () => {
+            const ver = await fetchLocalJson(`http://127.0.0.1:${port}/json/version`, CDP_PORT_PROBE_TIMEOUT_MS);
+            const bWs = ver?.webSocketDebuggerUrl;
+            if (!bWs || stopped) return;
+            const prevSock = browserSockets.get(port);
+            if (prevSock && !prevSock.closed) return;
+            const sock = new MinimalCdpSocket(bWs, {
+              onEvent(method, params) {
+                if (
+                  method === 'Target.targetCreated' ||
+                  method === 'Target.targetInfoChanged' ||
+                  method === 'Target.targetDestroyed'
+                ) {
+                  try {
+                    options.onTargetEvent?.(method, params);
+                  } catch {}
+                  if (method === 'Target.targetDestroyed' && params?.targetId) {
+                    const dead = pageSessions.get(String(params.targetId));
+                    if (dead) {
+                      dead.closed = true;
+                      dead.socket?.close?.();
+                      pageSessions.delete(String(params.targetId));
+                    }
+                  } else if (isHostTargetCandidate(params?.targetInfo)) {
+                    void scanAndAttachTargets();
+                  }
+                }
+              },
+              onClose() {
+                if (browserSockets.get(port) === sock) {
+                  browserSockets.delete(port);
+                }
+              },
+            });
+            try {
+              await sock.connect(2000);
+              await sock.send('Target.setDiscoverTargets', { discover: true });
+              browserSockets.set(port, sock);
+            } catch {
+              sock.close();
+            }
+          })()
+        );
+      }
+
+      for (const t of list) {
+        if (isHostTargetCandidate(t)) {
+          tasks.push(attachPageTarget(t));
+        }
       }
     }
     if (tasks.length > 0) {
@@ -1043,7 +1072,14 @@ export function createPrismCdpHost(options = {}) {
     clearTimeout(rescanTimer);
     rescanTimer = setTimeout(async () => {
       if (stopped) return;
-      if (!browserSocket || browserSocket.closed) {
+      const ports = findReadOnlyDevToolsPorts();
+      const needsScan =
+        browserSockets.size === 0 ||
+        ports.some((p) => {
+          const s = browserSockets.get(p);
+          return !s || s.closed;
+        });
+      if (needsScan) {
         await scanAndAttachTargets().catch(() => {});
       }
       schedulePoll(5000);
@@ -1091,9 +1127,10 @@ export function createPrismCdpHost(options = {}) {
     try {
       setPrismBridgeHooks({ onSettingsChanged: null, onWallpaperAction: null, getOmniStatus: null });
     } catch {}
-    browserSocket?.close?.();
-    browserSocket = null;
-    browserPort = 0;
+    for (const sock of browserSockets.values()) {
+      try { sock?.close?.(); } catch {}
+    }
+    browserSockets.clear();
     for (const s of pageSessions.values()) {
       s.closed = true;
       s.socket?.close?.();
@@ -1111,7 +1148,8 @@ export function createPrismCdpHost(options = {}) {
       started,
       stopped,
       attachedPages: pageSessions.size,
-      browserConnected: Boolean(browserSocket && !browserSocket.closed),
+      browserConnected: [...browserSockets.values()].some((s) => s && !s.closed),
+      connectedPorts: [...browserSockets.keys()],
       omniRunning: Boolean(omniServer?.running),
       wallpaperRunning: Boolean(wallpaperService?.getConfigSync?.()?.serverRunning),
     }),

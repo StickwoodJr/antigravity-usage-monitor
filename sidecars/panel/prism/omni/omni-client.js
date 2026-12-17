@@ -422,7 +422,7 @@
             return objPath;
           }
         }
-        if (Array.isArray(p.artifactUris) && typeof p.artifactUris[0] === 'string') {
+        if (Array.isArray(p.artifactUris) && p.artifactUris.length === 1 && typeof p.artifactUris[0] === 'string') {
           return p.artifactUris[0];
         }
         if (typeof p.title === 'string' && (p.title.startsWith('file://') || /^[A-Za-z]:[\\/]/.test(p.title) || p.title.startsWith('/'))) {
@@ -2337,6 +2337,41 @@
       }
     }
 
+    const ARTIFACT_SHELL_SEL = '[data-testid="artifact-view"], [data-testid="commentable-content"]';
+    const AUX_SUB_REF_IGNORE_SEL =
+      'a, button, .ag-omni-pill, .inline-pill, [data-testid="entity-pill"], [data-testid="artifact-card"], [data-testid="bubble-artifact-card"], [data-testid="artifact-row"], [data-testid="user-message-document-chip"], [data-testid="commentable-content"], .markdown-body';
+    const ALLOWED_AUX_TAB_TYPES = new Set(['fileView', 'artifactView', 'virtualFileView']);
+
+    function readAuxFiberTabType(startEl) {
+      let cur = startEl;
+      for (let depth = 0; cur && depth < 6; cur = cur.parentElement, depth++) {
+        let fk = '';
+        try {
+          const keys = Object.keys(cur);
+          fk = keys.find((k) => k.startsWith('__reactFiber')) || '';
+        } catch (_) {}
+        if (!fk || !cur[fk]) continue;
+        let fib = cur[fk];
+        for (let hops = 0; fib && hops < 16; fib = fib.return, hops++) {
+          const mp = fib.memoizedProps;
+          const tabType = mp?.tab?.content?.type || mp?.content?.type;
+          if (typeof tabType === 'string' && tabType) return tabType;
+        }
+      }
+      return '';
+    }
+
+    function isAllowedAuxFiberTab(startEl) {
+      const tabType = readAuxFiberTabType(startEl);
+      return !tabType || ALLOWED_AUX_TAB_TYPES.has(tabType);
+    }
+
+    function isArtifactShell(shell) {
+      if (!shell) return false;
+      if (findClosest(shell, ARTIFACT_SHELL_SEL) || shell.querySelector?.(ARTIFACT_SHELL_SEL)) return true;
+      return readAuxFiberTabType(shell) === 'artifactView';
+    }
+
     function extractAuxFileRef(viewEl) {
       if (!viewEl) return '';
       const directAttr =
@@ -2348,16 +2383,6 @@
         '';
       if (directAttr) return directAttr;
 
-      const subNode = viewEl.querySelector?.('[data-active-file-uri], [data-file-uri], [data-uri]');
-      if (subNode) {
-        const subAttr =
-          subNode.getAttribute('data-active-file-uri') ||
-          subNode.getAttribute('data-file-uri') ||
-          subNode.getAttribute('data-uri') ||
-          '';
-        if (subAttr) return subAttr;
-      }
-
       const fromSelfFiber = readFiberFileHint(viewEl, 20);
       if (fromSelfFiber) return fromSelfFiber;
 
@@ -2368,6 +2393,18 @@
       if (viewEl.parentElement && viewEl.parentElement !== D?.body && viewEl.parentElement !== D?.documentElement) {
         const fromParentFiber = readFiberFileHint(viewEl.parentElement, 20);
         if (fromParentFiber) return fromParentFiber;
+      }
+
+      const subNodes = viewEl.querySelectorAll?.('[data-active-file-uri], [data-file-uri], [data-uri]') || [];
+      for (let i = 0; i < subNodes.length; i++) {
+        const subNode = subNodes[i];
+        if (!subNode || findClosest(subNode, AUX_SUB_REF_IGNORE_SEL)) continue;
+        const subAttr =
+          subNode.getAttribute('data-active-file-uri') ||
+          subNode.getAttribute('data-file-uri') ||
+          subNode.getAttribute('data-uri') ||
+          '';
+        if (subAttr) return subAttr;
       }
       return '';
     }
@@ -2459,6 +2496,7 @@
 
     function isAutoPreviewAuxShell(shell) {
       if (!isValidAuxShell(shell)) return false;
+      if (!isAllowedAuxFiberTab(shell)) return false;
       if (!findClosest(shell, '[data-testid="aux-pane-split"]')) return false;
       if (findClosest(shell, '[data-testid="csv-file-viewer"], video')) return false;
       if (shell.querySelector?.('[data-testid="conversation-view"], aside, .agy-home, [data-testid="csv-file-viewer"], video')) {
@@ -2467,6 +2505,10 @@
       const rawRef = extractAuxFileRef(shell);
       if (!rawRef) return false;
       const { filePath } = parseFileUriToPath(rawRef);
+      if (isArtifactShell(shell)) {
+        const ext = getFileExt(filePath);
+        if (!ext || ext === 'md' || ext === 'markdown' || ext === 'mdx') return false;
+      }
       return isAutoPreviewFilePath(filePath);
     }
 

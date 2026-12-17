@@ -12,6 +12,7 @@
 import { parseIsoMs } from '../trajectory-metrics.mjs';
 import {
   QUOTA_RESERVATION_STATE_FILE,
+  createDeferredPersistTimer,
   loadJson,
   lsRuntimeEndpoint,
   saveJson,
@@ -82,6 +83,12 @@ export const QR_UNCONFIRMED_NORMAL_PCT_EVICT = 0.25;
 export const QR_UNCONFIRMED_RATIO_FLOOR = 0.72;
 export const QR_TENTATIVE_NORMAL_STEPS_EVICT = 2;
 export const QR_TENTATIVE_NORMAL_PCT_EVICT = 0.12;
+export const QR_TENTATIVE_MIN_AGE_SOLO_MS = 45 * 1000;
+export const QR_TENTATIVE_MIN_AGE_CONCURRENT_MS = 90 * 1000;
+export const QR_TENTATIVE_CONCURRENT_STEPS_EVICT = 4;
+export const QR_TENTATIVE_SOLO_LEASE_SHARE_EVICT = 0.3;
+export const QR_TENTATIVE_CONCURRENT_LEASE_SHARE_EVICT = 0.45;
+export const QR_DUAL_REFUND_SYNC_MAX_GAP_MS = 5 * 60 * 1000;
 export const QR_TENTATIVE_LEASE_TTL_MS = 3 * 60 * 1000;
 const QR_MAX_MODELS_PER_BUCKET = 16;
 const QR_MAX_VARIANTS_PER_BUCKET = 32;
@@ -103,7 +110,7 @@ const QR_COLD_RATIO_WK_MIN_COST_USD = 0.25;
 const QR_DENSITY_MIN_TOKENS = 10_000;
 const QR_DENSITY_MIN_COST_USD = 0.05;
 const QR_MAX_EVENT_LOG = 500;
-const QR_PERSIST_MIN_INTERVAL_MS = 5000;
+const QR_PERSIST_MIN_INTERVAL_MS = 30_000;
 const QR_STATE_SCHEMA_VERSION = 2;
 
 function qrClamp(val, min, max) {
@@ -1288,6 +1295,29 @@ function qrComputeBucketDeltaPreview(
   return { rate, deltaOfficial, expectedDeltaPct, excessPct, effectiveDeltaCost };
 }
 
+function qrIsSingleWindowPostRefundBounce(st, params, preview) {
+  if (!st || !preview || preview.effectiveDeltaCost > 1e-6) return false;
+  const nowMs = Number(params?.nowMs) || 0;
+  const refundAtMs = Number(st.lastRefundAtMs) || 0;
+  const highWaterPct = Number(st.lastRefundHighWaterPct) || 0;
+  const refundPct = Number(st.lastRefundPct) || 0;
+  if (!(refundAtMs > 0) || !(nowMs >= refundAtMs) || nowMs - refundAtMs > QR_REPLICA_BOUNCE_MEMORY_MS) {
+    return false;
+  }
+  if (!(highWaterPct > 0) || !(refundPct > 0)) return false;
+  const safeUsed = qrClamp(Number(params?.officialUsedPct) || 0, 0, 100);
+  return (
+    safeUsed <= highWaterPct + QR_REFUND_EPSILON_PCT &&
+    preview.deltaOfficial <= refundPct + QR_REFUND_EPSILON_PCT
+  );
+}
+
+function qrIsDualWindowPostRefundReplicaBounce(st5h, stWk, params5h, paramsWk, p5, pw) {
+  if (!qrIsSingleWindowPostRefundBounce(st5h, params5h, p5)) return false;
+  if (!qrIsSingleWindowPostRefundBounce(stWk, paramsWk, pw)) return false;
+  return Math.abs((Number(st5h.lastRefundAtMs) || 0) - (Number(stWk.lastRefundAtMs) || 0)) <= QR_DUAL_REFUND_SYNC_MAX_GAP_MS;
+}
+
 function qrDetectProportionalExternalJump(
   st5h,
   stWk,
@@ -1299,6 +1329,7 @@ function qrDetectProportionalExternalJump(
   const p5 = qrComputeBucketDeltaPreview(st5h, params5h);
   const pw = qrComputeBucketDeltaPreview(stWk, paramsWk);
   if (!p5 || !pw) return false;
+  if (qrIsDualWindowPostRefundReplicaBounce(st5h, stWk, params5h, paramsWk, p5, pw)) return false;
   if (
     hasRunningLocalSession &&
     !externalActiveRecently &&
@@ -1894,13 +1925,18 @@ export function createQuotaReservationTracker({
   loadState = null,
   saveState = null,
   onSettledDelta = null,
+  persistMinIntervalMs = QR_PERSIST_MIN_INTERVAL_MS,
+  enableTrailingTimer = false,
 } = {}) {
   const buckets = new Map();
   const eventLog = [];
   let hydrated = typeof loadState !== 'function';
   let lastPersistMs = 0;
+  let dirty = false;
   let batchingDepth = 0;
   let batchPendingEvent = null;
+  const minPersistIntervalMs = Math.max(0, Number(persistMinIntervalMs) || 0);
+  const persistTimer = createDeferredPersistTimer(() => flush(Date.now()), enableTrailingTimer);
 
   function ensureHydrated() {
     if (hydrated) return;
@@ -2019,6 +2055,20 @@ export function createQuotaReservationTracker({
     };
   }
 
+  function persistNow(nowMs) {
+    if (typeof saveState !== 'function') return false;
+    persistTimer.clear();
+    lastPersistMs = nowMs;
+    dirty = false;
+    try {
+      saveState(serializeState(nowMs));
+      return true;
+    } catch {
+      // 持久化失败不影响内存态主流程
+      return false;
+    }
+  }
+
   function persistIfNeeded(eventKind, nowMs) {
     if (typeof saveState !== 'function') return;
     if (
@@ -2044,15 +2094,23 @@ export function createQuotaReservationTracker({
       }
       return;
     }
-    if (!isUrgent && lastPersistMs > 0 && nowMs - lastPersistMs < QR_PERSIST_MIN_INTERVAL_MS) {
-      return;
+    dirty = true;
+    if (!isUrgent && lastPersistMs > 0 && minPersistIntervalMs > 0) {
+      const elapsed = nowMs - lastPersistMs;
+      if (elapsed >= 0 && elapsed < minPersistIntervalMs) {
+        persistTimer.schedule(minPersistIntervalMs - elapsed);
+        return;
+      }
     }
-    lastPersistMs = nowMs;
-    try {
-      saveState(serializeState(nowMs));
-    } catch {
-      // 持久化失败不影响内存态主流程
+    persistNow(nowMs);
+  }
+
+  function flush(nowMs = Date.now()) {
+    if (!dirty) {
+      persistTimer.clear();
+      return false;
     }
+    return persistNow(nowMs);
   }
 
   function appendEventLog(entry, nowMs) {
@@ -2946,11 +3004,32 @@ export function createQuotaReservationTracker({
             if (!lease.tentative && safeSess10m > 1) continue;
             lease.unabsorbedNormalSteps = (lease.unabsorbedNormalSteps || 0) + 1;
             lease.unabsorbedExpectedPct = (lease.unabsorbedExpectedPct || 0) + expectedDeltaPct;
-            const hitEvict = lease.tentative
-              ? lease.unabsorbedNormalSteps >= QR_TENTATIVE_NORMAL_STEPS_EVICT &&
-                lease.unabsorbedExpectedPct >= QR_TENTATIVE_NORMAL_PCT_EVICT
-              : lease.unabsorbedNormalSteps >= QR_UNCONFIRMED_NORMAL_STEPS_EVICT &&
+            let hitEvict = false;
+            if (lease.tentative) {
+              const leaseAgeMs =
+                Number(lease.createdAtMs) > 0 && nowMs >= Number(lease.createdAtMs)
+                  ? nowMs - Number(lease.createdAtMs)
+                  : 0;
+              const leaseBaseAmt = Math.max(Number(lease.amountPct) || 0, Number(lease.remainingPct) || 0);
+              const isConcurrentTentative = safeSess10m > 1;
+              const minTentativeAgeMs = isConcurrentTentative
+                ? QR_TENTATIVE_MIN_AGE_CONCURRENT_MS
+                : QR_TENTATIVE_MIN_AGE_SOLO_MS;
+              const minTentativeSteps = isConcurrentTentative
+                ? QR_TENTATIVE_CONCURRENT_STEPS_EVICT
+                : QR_TENTATIVE_NORMAL_STEPS_EVICT;
+              const minTentativePct = isConcurrentTentative
+                ? Math.max(QR_UNCONFIRMED_NORMAL_PCT_EVICT, leaseBaseAmt * QR_TENTATIVE_CONCURRENT_LEASE_SHARE_EVICT)
+                : Math.max(QR_TENTATIVE_NORMAL_PCT_EVICT, leaseBaseAmt * QR_TENTATIVE_SOLO_LEASE_SHARE_EVICT);
+              hitEvict =
+                leaseAgeMs >= minTentativeAgeMs &&
+                lease.unabsorbedNormalSteps >= minTentativeSteps &&
+                lease.unabsorbedExpectedPct >= minTentativePct;
+            } else {
+              hitEvict =
+                lease.unabsorbedNormalSteps >= QR_UNCONFIRMED_NORMAL_STEPS_EVICT &&
                 lease.unabsorbedExpectedPct >= QR_UNCONFIRMED_NORMAL_PCT_EVICT;
+            }
             if (hitEvict) {
               const droppedPct = Math.max(0, Number(lease.remainingPct) || 0);
               const hadOtherConfirmedLease = st.activeLeases.some((l, idx) => idx !== i && l.confirmed);
@@ -3725,10 +3804,14 @@ export function createQuotaReservationTracker({
       }
     } finally {
       batchingDepth = Math.max(0, batchingDepth - 1);
-      if (batchingDepth === 0 && batchPendingEvent) {
-        const pending = batchPendingEvent;
-        batchPendingEvent = null;
-        persistIfNeeded(pending, nowMs);
+      if (batchingDepth === 0) {
+        if (batchPendingEvent) {
+          const pending = batchPendingEvent;
+          batchPendingEvent = null;
+          persistIfNeeded(pending, nowMs);
+        } else if (dirty) {
+          persistIfNeeded('normal', nowMs);
+        }
       }
     }
   }
@@ -3880,7 +3963,9 @@ export function createQuotaReservationTracker({
   function reset() {
     buckets.clear();
     eventLog.length = 0;
+    persistTimer.clear();
     lastPersistMs = 0;
+    dirty = false;
     batchingDepth = 0;
     batchPendingEvent = null;
     hydrated = true;
@@ -3891,6 +3976,7 @@ export function createQuotaReservationTracker({
     updatePools,
     getLogSnapshot,
     getCalibratedRateMap,
+    flush,
     reset,
     _buckets: buckets,
   };
@@ -3910,12 +3996,13 @@ const defaultQuotaReservationTracker = createQuotaReservationTracker({
   },
   saveState: (payload) => {
     if (qrIsTestRuntime()) return;
-    saveJson(QUOTA_RESERVATION_STATE_FILE, payload);
+    saveJson(QUOTA_RESERVATION_STATE_FILE, payload, { indent: 0 });
   },
   onSettledDelta: (entry) => {
     if (qrIsTestRuntime()) return;
     recordQuotaLedgerDelta(entry);
   },
+  enableTrailingTimer: true,
 });
 
 /**
@@ -3930,6 +4017,13 @@ export function updatePoolQuotaReservationEstimates(params) {
  */
 export function getQuotaReservationLogSnapshot() {
   return defaultQuotaReservationTracker.getLogSnapshot();
+}
+
+/**
+ * 在退出或热重载前强制将待落盘的配额预占状态刷入磁盘。
+ */
+export function flushQuotaReservationStateNow(nowMs = Date.now()) {
+  return defaultQuotaReservationTracker.flush(nowMs);
 }
 
 /**

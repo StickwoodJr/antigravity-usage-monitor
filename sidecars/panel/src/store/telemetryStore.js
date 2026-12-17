@@ -87,6 +87,16 @@ export function extractHostRouteCascadeId() {
   if (m && CASCADE_UUID_RE.test(m[1])) {
     return m[1];
   }
+  const rawSearch = String(window.location?.search || '');
+  if (rawSearch) {
+    try {
+      const qCid = String(new URLSearchParams(rawSearch).get('conversationId') || '').trim();
+      if (qCid && CASCADE_UUID_RE.test(qCid)) return qCid;
+    } catch {}
+  }
+  if (pathname === '/' || pathname === '') {
+    return '';
+  }
   const extBridgeRouteId = String(readInjectedWindowBridge()?.[WINDOW_BRIDGE_ROUTE_KEY] || '').trim();
   if (extBridgeRouteId && CASCADE_UUID_RE.test(extBridgeRouteId)) {
     return extBridgeRouteId;
@@ -1082,6 +1092,26 @@ export function isEquivalentTelemetry(prev, next) {
       before.isRootLatestTurn !== after.isRootLatestTurn ||
       before.turnPrompt !== after.turnPrompt ||
       before.rootTurnPrompt !== after.rootTurnPrompt
+    ) {
+      return false;
+    }
+  }
+  const pSpark = pAct?.sparklineSteps;
+  const nSpark = nAct?.sparklineSteps;
+  if ((pSpark?.length || 0) !== (nSpark?.length || 0)) return false;
+  for (let i = 0; pSpark !== nSpark && i < (pSpark?.length || 0); i += 1) {
+    const bs = pSpark[i];
+    const as = nSpark[i];
+    if (
+      bs?.tokPerSec !== as?.tokPerSec ||
+      bs?.streamTokPerSec !== as?.streamTokPerSec ||
+      bs?.ttftSec !== as?.ttftSec ||
+      bs?.costUsd !== as?.costUsd ||
+      bs?.cacheHitPct !== as?.cacheHitPct ||
+      bs?.contextTokens !== as?.contextTokens ||
+      bs?.inputTokens !== as?.inputTokens ||
+      bs?.cacheReadTokens !== as?.cacheReadTokens ||
+      bs?.outputTokens !== as?.outputTokens
     ) {
       return false;
     }
@@ -2905,18 +2935,25 @@ export function resolveScopedConversation(
       }
       let nextAgg = aggregated;
       if (hasSubagents && !Array.isArray(aggregated.recentSteps)) {
-        const combined = [];
-        for (const ag of nextAgents) {
-          const steps = ag.isMain ? ag.recentSteps || active.recentSteps || [] : ag.recentSteps || [];
-          for (const step of steps) combined.push(step);
+        const hasAnyRecentSteps =
+          Array.isArray(active.recentSteps) ||
+          nextAgents.some((ag) => Array.isArray(ag?.recentSteps));
+        if (hasAnyRecentSteps) {
+          const combined = [];
+          for (const ag of nextAgents) {
+            const steps = ag.isMain ? ag.recentSteps || active.recentSteps || [] : ag.recentSteps || [];
+            for (const step of steps) combined.push(step);
+          }
+          combined.sort(
+            (a, b) =>
+              (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
+              (b.agentIndex || 0) - (a.agentIndex || 0) ||
+              (b.stepIndex || 0) - (a.stepIndex || 0)
+          );
+          nextAgg = { ...aggregated, recentSteps: combined };
+        } else if (Array.isArray(active.sparklineSteps) && !Array.isArray(aggregated.sparklineSteps)) {
+          nextAgg = { ...aggregated, sparklineSteps: active.sparklineSteps };
         }
-        combined.sort(
-          (a, b) =>
-            (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
-            (b.agentIndex || 0) - (a.agentIndex || 0) ||
-            (b.stepIndex || 0) - (a.stepIndex || 0)
-        );
-        nextAgg = { ...aggregated, recentSteps: combined };
       }
       cached = { mainAgent: nextMain, aggregated: nextAgg, agents: nextAgents };
       if (rawActive && typeof rawActive === 'object') {

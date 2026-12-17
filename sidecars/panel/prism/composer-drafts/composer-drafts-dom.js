@@ -36,7 +36,12 @@
     if (!el || el.hidden === true || el.isConnected === false) return false;
     var st = el.style;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
-    return !closestSafe(el, '[hidden],.hidden');
+    if (closestSafe(el, '[hidden],.hidden')) return false;
+    if (isFn(el.getBoundingClientRect)) {
+      var rect = el.getBoundingClientRect();
+      if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+    }
+    return true;
   }
 
   function extractBlockPlainText(rootNode) {
@@ -234,6 +239,20 @@
           }
         };
         if (isLexical) {
+          var norm = normNewlines(text);
+          var runLexicalExec = () => {
+            if (!isFn(doc.execCommand)) return false;
+            try {
+              setFocusSel();
+              var lines = norm.split('\n'), stepOk = true;
+              for (var lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+                if (lineIdx > 0 && !doc.execCommand('insertLineBreak', false, '')) { stepOk = false; break; }
+                if (lines[lineIdx] !== '' && !doc.execCommand('insertText', false, lines[lineIdx])) { stepOk = false; break; }
+              }
+              return stepOk;
+            } catch { return false; }
+          };
+          var pasteAccepted = false;
           try {
             var DT = pickCtor(win, 'DataTransfer'), CEv = pickCtor(win, 'ClipboardEvent');
             if (DT && CEv && isFn(ed.dispatchEvent)) {
@@ -243,22 +262,30 @@
               if (pasteEv.clipboardData !== dt) { try { Object.defineProperty(pasteEv, 'clipboardData', { value: dt, configurable: true }); } catch {} }
               setFocusSel();
               ed.dispatchEvent(pasteEv);
-              var norm = normNewlines(text), afterPaste = readEditorPlainText(ed);
-              if (isEmptyText(norm) ? isEmptyText(afterPaste) : (afterPaste === norm || afterPaste.indexOf(norm) >= 0)) ok = true;
+              var afterPaste = readEditorPlainText(ed);
+              if (isEmptyText(norm) ? isEmptyText(afterPaste) : (afterPaste === norm || afterPaste.indexOf(norm) >= 0)) {
+                ok = true;
+              } else if (pasteEv.defaultPrevented === true) {
+                ok = true;
+                pasteAccepted = true;
+              }
             }
           } catch {}
-          if (!ok && isFn(doc.execCommand)) {
-            try {
-              setFocusSel();
-              var lines = normNewlines(text).split('\n'), stepOk = true;
-              for (var lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-                if (lineIdx > 0 && !doc.execCommand('insertLineBreak', false, '')) { stepOk = false; break; }
-                if (lines[lineIdx] !== '' && !doc.execCommand('insertText', false, lines[lineIdx])) { stepOk = false; break; }
-              }
-              if (stepOk) ok = true;
-            } catch {}
-          }
+          if (!ok && runLexicalExec()) ok = true;
           restoreFocus();
+          if (pasteAccepted && !isEmptyText(norm) && isFn(doc.execCommand)) {
+            Promise.resolve().then(() => {
+              if (ed.isConnected === false) return;
+              var curText = readEditorPlainText(ed);
+              if (!isEmptyText(curText) && (curText === norm || curText.indexOf(norm) >= 0)) return;
+              var curActive = doc.activeElement || null;
+              if (isOtherEl(curActive)) return;
+              prevActive = curActive;
+              didFocusEd = false;
+              runLexicalExec();
+              restoreFocus();
+            });
+          }
         } else {
           try {
             if (isFn(doc.execCommand) && isFn(doc.createRange) && isFn(doc.getSelection)) {

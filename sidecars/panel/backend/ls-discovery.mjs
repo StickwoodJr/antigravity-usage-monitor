@@ -9,6 +9,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import https from 'node:https';
 import { join } from 'node:path';
 import { DAEMON_DIRS, lsRuntimeEndpoint, setLsRuntimeEndpoint } from './config.mjs';
 
@@ -186,7 +187,6 @@ function readHubDaemonCandidates(daemonDirs, preferredPids, isPidAliveFn) {
         const st = statSync(fullPath);
         const parsed = JSON.parse(readFileSync(fullPath, 'utf8'));
         const csrfToken = String(parsed?.csrfToken || parsed?.csrf_token || '').trim();
-        if (!csrfToken) continue;
         const pid = Number(parsed?.pid) || 0;
         if (pid > 0 && !isPidAliveFn(pid)) continue;
         const httpPort = Number(parsed?.httpPort || parsed?.port) || 0;
@@ -378,19 +378,69 @@ async function findListeningPortsForPid(pid, platform, execCmdFn, procFs = null)
   }
 }
 
+async function probeSelfSignedHttpsLs(port, csrfToken, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Length': 2,
+      Connection: 'close',
+    };
+    if (csrfToken) {
+      headers['x-codeium-csrf-token'] = csrfToken;
+    }
+    const req = https.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/exa.language_server_pb.LanguageServerService/GetUserStatus',
+        method: 'POST',
+        rejectUnauthorized: false,
+        agent: false,
+        headers,
+      },
+      (res) => {
+        res.resume();
+        done(Boolean(res.statusCode && res.statusCode >= 200 && res.statusCode < 300));
+      }
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      done(false);
+    });
+    req.on('error', () => done(false));
+    req.write('{}');
+    req.end();
+  });
+}
+
 async function probeLsCandidate(port, csrfToken, fetchFn, protos = ['http', 'https']) {
+  const isDefaultFetch = typeof globalThis.fetch === 'function' && fetchFn === globalThis.fetch;
   for (const proto of protos) {
     try {
       const addr = `127.0.0.1:${port}`;
       const baseUrl = `${proto}://${addr}`;
+      if (proto === 'https' && isDefaultFetch) {
+        const ok = await probeSelfSignedHttpsLs(port, csrfToken, 1500);
+        if (ok) {
+          return { addr: `https://${addr}`, baseUrl, csrfToken };
+        }
+        continue;
+      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (csrfToken) {
+        headers['x-codeium-csrf-token'] = csrfToken;
+      }
       const res = await fetchFn(
         `${baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-codeium-csrf-token': csrfToken,
-          },
+          headers,
           body: '{}',
           signal: AbortSignal.timeout(1500),
         }
@@ -465,7 +515,8 @@ export async function discoverAntigravityLsEndpoint(options = {}) {
   const parsedCandidates = [];
   for (const proc of rawProcs) {
     const info = parseLsArgsFromCommandLine(proc.commandLine);
-    if (!info.csrfToken || (!info.isHub && !info.isLanguageServer)) continue;
+    if (!info.isHub && !info.isLanguageServer) continue;
+    if (!info.csrfToken && !info.hubPort) continue;
     let priority = 50;
     if (preferredPids.has(proc.pid)) {
       priority = 100;

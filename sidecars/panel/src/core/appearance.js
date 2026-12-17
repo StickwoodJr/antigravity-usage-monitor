@@ -489,21 +489,48 @@ export function installPrismHostMessageThemeSync(getSettingsFn = null) {
   const rootEl = document.documentElement;
   if (!rootEl) return () => {};
 
+  const isTrustedHostOrigin = (origin) => {
+    const raw = String(origin || '').trim();
+    if (!raw) return true;
+    return (
+      /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(raw) ||
+      /^vscode-file:\/\/vscode-app$/i.test(raw) ||
+      /^(?:plugin|vscode-webview):\/\//i.test(raw)
+    );
+  };
+
   const onMessage = (event) => {
     const data = event?.data;
     if (!data || typeof data !== 'object') return;
-    if (data.type !== 'ag-prism:theme-vars' && data.type !== 'obsidian-prism:theme') return;
-    if (data.theme === 'light' || data.theme === 'dark') {
-      setAttrIfChanged(rootEl, 'data-color-scheme', data.theme);
+    const isParentSource = Boolean(window.parent && window.parent !== window && event?.source === window.parent);
+    if (event?.source != null && !isParentSource && event.source !== window) return;
+    if (event?.origin && !isTrustedHostOrigin(event.origin)) {
+      if (!(event.origin === 'null' && isParentSource)) return;
     }
-    if (data.palette === 'obsidian' || data.palette === 'warm') {
-      setAttrIfChanged(rootEl, 'data-prism-palette', data.palette);
+    const isPrismThemeMsg =
+      data.type === 'ag-prism:theme-vars' ||
+      data.type === 'obsidian-prism:theme' ||
+      data.type === 'theme-change';
+    if (!isPrismThemeMsg) return;
+    const payload = data.payload && typeof data.payload === 'object' ? data.payload : null;
+    const themeVal = data.theme || payload?.themeType;
+    if (themeVal === 'light' || themeVal === 'dark') {
+      setAttrIfChanged(rootEl, 'data-color-scheme', themeVal);
     }
-    if (data.lightPreset === 'crystal' || data.lightPreset === 'alabaster') {
-      setAttrIfChanged(rootEl, 'data-prism-light-preset', data.lightPreset);
+    const paletteRaw = data.palette || payload?.palette;
+    const paletteVal = paletteRaw === 'claude' ? 'warm' : paletteRaw;
+    if (paletteVal === 'obsidian' || paletteVal === 'warm') {
+      setAttrIfChanged(rootEl, 'data-prism-palette', paletteVal);
     }
-    if (data.vars && typeof data.vars === 'object') {
-      for (const [k, v] of Object.entries(data.vars)) {
+    const lightPresetVal = data.lightPreset || payload?.lightPreset;
+    if (lightPresetVal === 'crystal' || lightPresetVal === 'alabaster') {
+      setAttrIfChanged(rootEl, 'data-prism-light-preset', lightPresetVal);
+    }
+    const varsObj =
+      (data.vars && typeof data.vars === 'object' ? data.vars : null) ||
+      (payload?.cssVariables && typeof payload.cssVariables === 'object' ? payload.cssVariables : null);
+    if (varsObj) {
+      for (const [k, v] of Object.entries(varsObj)) {
         if (!ALLOWED_SIDECAR_THEME_VARS.has(k)) continue;
         if (typeof v !== 'string' || v.length > 256 || /[;{}]/.test(v)) continue;
         setOrClearStyleVar(rootEl, k, v.trim());

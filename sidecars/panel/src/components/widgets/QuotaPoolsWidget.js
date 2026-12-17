@@ -159,13 +159,26 @@ export function buildQuotaPoolItems(
 ) {
   const safeQuotas = quotas || {};
   const activePool = safeQuotas.activePool || {};
-  const rawPools =
+  const incomingPools =
     Array.isArray(safeQuotas.pools) && safeQuotas.pools.length > 0
       ? safeQuotas.pools
       : [
           { poolKey: 'Gemini', poolLabel: 'Gemini', family: 'Gemini' },
           { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', family: 'Claude & GPT' },
         ];
+  const hasUsablePool = (p) =>
+    Boolean(
+      p &&
+        p.isAvailable !== false &&
+        (p.usedPct != null ||
+          p.remainingPct != null ||
+          p.weeklyUsedPct != null ||
+          p.weeklyRemainingPct != null)
+    );
+  const rawPools =
+    !isPending && incomingPools.some(hasUsablePool)
+      ? incomingPools.filter(hasUsablePool)
+      : incomingPools;
   const weekly = safeQuotas.weekly || {};
   const effDisplayMode = quotaDisplayMode === 'used' ? 'used' : 'remaining';
   const effResetFormat = quotaResetTimeFormat === 'exact' ? 'exact' : 'relative';

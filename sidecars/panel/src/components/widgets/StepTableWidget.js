@@ -1693,6 +1693,7 @@ export const StepTableWidget = defineComponent({
         cascadeId, locale, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
         effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, showStepSafetyReview, normTokenFmt,
         displaySettings.modelDisplayMode, displaySettings.showUpstreamModel,
+        displaySettings.stepColumnConfigs || null, displaySettings.metricStageRules || null,
         displaySettings.orchestratorIdMode, normSortKey, normSortDir,
       ]);
       if (

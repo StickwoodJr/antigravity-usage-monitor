@@ -2198,6 +2198,7 @@
     };
 
     const spawnChromaBurst = (cx, cy, count = 12, gentle = false) => {
+      if (isWindowBlurred()) return;
       for (let i = 0; i < count; i++) {
         if (chromaSparks.length >= 48) chromaSparks.shift();
         const ang = gentle
@@ -3594,13 +3595,14 @@
       }
 
       const settleId = (subRoot.flying += 1);
+      subRoot.flightOwner = settleId;
       subRoot.ballisticActive = true;
       syncDirectMotionDomAttr(subRoot, isMiniEnt(subRoot) ? subRoot.canvas : subRoot.el);
       let vy = 0.65;
       let prev = nowMs();
       const step = (now) => {
         if (disposed || settleId !== subRoot.flying || subRoot.dragging) {
-          if (disposed || subRoot.dragging) subRoot.ballisticActive = false;
+          if (disposed || subRoot.dragging || subRoot.flightOwner === settleId) subRoot.ballisticActive = false;
           return;
         }
         const k = max(0.5, min(2.5, (now - prev) / 16.6667));
@@ -3807,6 +3809,7 @@
     const launchEntity = (ent, vx0, vy0, bopts = {}) => {
       const mini = isMiniEnt(ent);
       const flightId = (ent.flying += 1);
+      ent.flightOwner = flightId;
       const hasReboundTarget = !mini && typeof bopts.reboundTargetX === 'number' && isFin(bopts.reboundTargetX);
       const vLim = mini ? 14 : 18;
       const maxVx = hasReboundTarget ? 64 : vLim;
@@ -3827,7 +3830,7 @@
       let prev = nowMs();
       const step = (now) => {
         if (disposed || flightId !== ent.flying || ent.dragging) {
-          if (disposed || ent.dragging) ent.ballisticActive = false;
+          if (disposed || ent.dragging || ent.flightOwner === flightId) ent.ballisticActive = false;
           return;
         }
         if (isDocHidden() || isHostSleeping() || parked) {
@@ -4416,7 +4419,11 @@
         (reducedMotion && !inTrans())
       ) {
         syncHeartbeat(now);
-        if (isVramSleepState()) reclaimStageVram();
+        if (isWindowBlurred() && chromaSparks.length > 0) {
+        chromaSparks.length = 0;
+        try { if (typeof releaseFxCanvas === 'function') releaseFxCanvas(); } catch {}
+      }
+      if (isVramSleepState()) reclaimStageVram();
         return;
       }
       tickIdx += 1;
@@ -4447,6 +4454,10 @@
         theaterTimer = 0;
       } else if (!theaterTimer) {
         scheduleTheater();
+      }
+      if (isWindowBlurred() && chromaSparks.length > 0) {
+        chromaSparks.length = 0;
+        try { if (typeof releaseFxCanvas === 'function') releaseFxCanvas(); } catch {}
       }
       if (isVramSleepState()) reclaimStageVram();
       if (targetMs === currentTickMs) return;

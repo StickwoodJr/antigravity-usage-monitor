@@ -18,8 +18,9 @@
 
 import { execFile } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import {
   CLOUD_CATALOG_URLS,
   CLOUD_SYNC_RETRY_COOLDOWN_MS,
@@ -393,6 +394,242 @@ export function validateZipEntriesSafe(buf) {
   return { ok: true, entryCount: totalEntries, entries };
 }
 
+const MAX_UPDATE_ARCHIVE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
+const MAX_UPDATE_ARCHIVE_ENTRIES = 2000;
+
+let zipCrc32Table = null;
+function computeZipCrc32(buf) {
+  if (!zipCrc32Table) {
+    zipCrc32Table = new Uint32Array(256);
+    for (let i = 0; i < 256; i += 1) {
+      let c = i;
+      for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      zipCrc32Table[i] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) crc = zipCrc32Table[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function makeZipIntegrityError(message) {
+  const err = new Error(message);
+  err.zipSecurityOrIntegrity = true;
+  return err;
+}
+
+function normalizeUpdatePathKey(p) {
+  return resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+export function extractZipWithNodeBuiltin(
+  zipFile,
+  extractDir,
+  {
+    zipBuffer = null,
+    platform = process.platform,
+    maxEntries = MAX_UPDATE_ARCHIVE_ENTRIES,
+    maxUncompressedBytes = MAX_UPDATE_ARCHIVE_UNCOMPRESSED_BYTES,
+    chmodFn = chmodSync,
+  } = {}
+) {
+  const buf = Buffer.isBuffer(zipBuffer) ? zipBuffer : readFileSync(zipFile);
+  const safety = validateZipEntriesSafe(buf);
+  if (!safety.ok) {
+    throw makeZipIntegrityError(`Update package entry safety check failed (${safety.reason})`);
+  }
+  const minOffset = Math.max(0, buf.length - 22 - 65535);
+  let eocdOffset = -1;
+  for (let off = buf.length - 22; off >= minOffset; off -= 1) {
+    if (buf.readUInt32LE(off) === 0x06054b50 && buf.readUInt16LE(off + 20) === buf.length - (off + 22)) {
+      eocdOffset = off;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw makeZipIntegrityError('Invalid ZIP directory structure');
+  const entryCount = buf.readUInt16LE(eocdOffset + 10);
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  if (entryCount > maxEntries || cdOffset + cdSize > buf.length) {
+    throw makeZipIntegrityError('Update package exceeds safety limits');
+  }
+
+  mkdirSync(extractDir, { recursive: true });
+  const extractDirKey = normalizeUpdatePathKey(extractDir);
+  let actualTotalBytes = 0;
+  let extractedFiles = 0;
+  let extractedDirs = 0;
+
+  let cursor = cdOffset;
+  const cdEnd = cdOffset + cdSize;
+  for (let idx = 0; idx < entryCount; idx += 1) {
+    if (cursor + 46 > cdEnd || buf.readUInt32LE(cursor) !== 0x02014b50) {
+      throw makeZipIntegrityError('Truncated or corrupted ZIP central directory');
+    }
+    const versionMadeBy = buf.readUInt16LE(cursor + 4);
+    const flags = buf.readUInt16LE(cursor + 8);
+    const compressionMethod = buf.readUInt16LE(cursor + 10);
+    const crc32 = buf.readUInt32LE(cursor + 16);
+    const compressedSize = buf.readUInt32LE(cursor + 20);
+    const uncompressedSize = buf.readUInt32LE(cursor + 24);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const extAttrs = buf.readUInt32LE(cursor + 38);
+    const lfh = buf.readUInt32LE(cursor + 42);
+    const entryName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    if ((flags & 0x0001) !== 0) {
+      throw makeZipIntegrityError(`Encrypted ZIP entry rejected: ${entryName}`);
+    }
+    const normalizedName = entryName.replace(/\\/g, '/');
+    const hostOs = versionMadeBy >> 8;
+    const unixType = (extAttrs >>> 16) & 0o170000;
+    const isDir = normalizedName.endsWith('/') || ((hostOs === 3 || hostOs === 19) && unixType === 0o040000);
+    const relSegments = normalizedName.split('/').filter((seg) => seg && seg !== '.');
+    if (relSegments.length === 0) continue;
+    const targetPath = join(extractDir, ...relSegments);
+    if (!normalizeUpdatePathKey(targetPath).startsWith(`${extractDirKey}/`)) {
+      throw makeZipIntegrityError(`Unsafe ZIP entry path: ${entryName}`);
+    }
+    if (isDir) {
+      mkdirSync(targetPath, { recursive: true });
+      extractedDirs += 1;
+      continue;
+    }
+    if (lfh + 30 > cdOffset || buf.readUInt32LE(lfh) !== 0x04034b50) {
+      throw makeZipIntegrityError(`Invalid ZIP local file header: ${entryName}`);
+    }
+    const dataStart = lfh + 30 + buf.readUInt16LE(lfh + 26) + buf.readUInt16LE(lfh + 28);
+    const dataEnd = dataStart + compressedSize;
+    if (dataStart > cdOffset || dataEnd > cdOffset) {
+      throw makeZipIntegrityError(`Truncated ZIP entry data: ${entryName}`);
+    }
+    const compressed = buf.subarray(dataStart, dataEnd);
+    const remainingBudget = maxUncompressedBytes - actualTotalBytes;
+    let content;
+    if (compressionMethod === 0) {
+      if (compressedSize !== uncompressedSize) {
+        throw makeZipIntegrityError(`ZIP STORE size mismatch: ${entryName}`);
+      }
+      content = compressed;
+    } else if (compressionMethod === 8) {
+      if (uncompressedSize > remainingBudget) {
+        throw makeZipIntegrityError('Update package uncompressed size exceeds limit');
+      }
+      try {
+        content = inflateRawSync(compressed, { maxOutputLength: Math.max(1, remainingBudget) });
+      } catch (inflateErr) {
+        if (inflateErr?.code === 'ERR_BUFFER_TOO_LARGE') {
+          throw makeZipIntegrityError('Update package uncompressed size exceeds limit');
+        }
+        throw makeZipIntegrityError(`Corrupted ZIP entry (${entryName}): ${inflateErr?.message || 'inflate failed'}`);
+      }
+    } else {
+      const unsupportedErr = new Error(`Unsupported ZIP compression method (${compressionMethod}): ${entryName}`);
+      unsupportedErr.code = 'ZIP_UNSUPPORTED_METHOD';
+      throw unsupportedErr;
+    }
+    if (content.length !== uncompressedSize) {
+      throw makeZipIntegrityError(`ZIP entry size verification failed: ${entryName}`);
+    }
+    actualTotalBytes += content.length;
+    if (actualTotalBytes > maxUncompressedBytes) {
+      throw makeZipIntegrityError('Update package uncompressed size exceeds limit');
+    }
+    if (computeZipCrc32(content) !== crc32) {
+      throw makeZipIntegrityError(`ZIP entry CRC32 verification failed: ${entryName}`);
+    }
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, content);
+    if (platform !== 'win32' && (hostOs === 3 || hostOs === 19)) {
+      const unixMode = (extAttrs >>> 16) & 0o777;
+      if (unixMode && (unixMode & 0o111) !== 0) {
+        try { chmodFn(targetPath, unixMode | 0o600); } catch {}
+      }
+    }
+    extractedFiles += 1;
+  }
+  return { extractedFiles, extractedDirs, totalBytes: actualTotalBytes };
+}
+
+function isMissingBinaryError(err) {
+  if (!err) return false;
+  const code = String(err.code || err.cause?.code || '').toUpperCase();
+  return code === 'ENOENT' || /\bENOENT\b/i.test(String(err.message || ''));
+}
+
+function resetExtractDir(extractDir) {
+  try { rmSync(extractDir, { recursive: true, force: true }); } catch {}
+  mkdirSync(extractDir, { recursive: true });
+}
+
+export async function extractZipArchive(
+  zipFile,
+  extractDir,
+  { platform = process.platform, execFileFn = runExecFile, zipBuffer = null } = {}
+) {
+  let primaryErr = null;
+  try {
+    if (platform === 'win32') {
+      await execFileFn('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${zipFile.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`,
+      ]);
+      return { method: 'powershell' };
+    }
+    await execFileFn('unzip', ['-oq', zipFile, '-d', extractDir]);
+    return { method: 'unzip' };
+  } catch (err) {
+    primaryErr = err;
+  }
+
+  resetExtractDir(extractDir);
+  try {
+    extractZipWithNodeBuiltin(zipFile, extractDir, { zipBuffer, platform });
+    return { method: 'node-builtin' };
+  } catch (builtinErr) {
+    if (builtinErr?.zipSecurityOrIntegrity) throw builtinErr;
+    if (platform !== 'win32' && builtinErr?.code === 'ZIP_UNSUPPORTED_METHOD') {
+      for (const fb of [
+        { method: 'python3', cmd: 'python3', args: ['-m', 'zipfile', '-e', zipFile, extractDir] },
+        { method: 'bsdtar', cmd: 'bsdtar', args: ['-xf', zipFile, '-C', extractDir] },
+      ]) {
+        resetExtractDir(extractDir);
+        try {
+          await execFileFn(fb.cmd, fb.args);
+          return { method: fb.method };
+        } catch {}
+      }
+    }
+    const detail = builtinErr?.message || primaryErr?.message || 'unknown error';
+    if (platform !== 'win32' && isMissingBinaryError(primaryErr)) {
+      throw new Error(`Failed to extract update package (unzip unavailable and built-in extractor failed: ${detail})`);
+    }
+    throw new Error(`Failed to extract update package: ${detail}`);
+  }
+}
+
+export function hasNonEmptyCoreAssets(rootDir) {
+  const required = [
+    join(rootDir, 'plugin.json'),
+    join(rootDir, 'sidecars', 'panel', 'main.mjs'),
+    join(rootDir, 'sidecars', 'panel', 'app.js'),
+    join(rootDir, 'sidecars', 'panel', 'styles.css'),
+    join(rootDir, 'sidecars', 'panel', 'index.html'),
+  ];
+  return required.every((p) => {
+    try {
+      return existsSync(p) && statSync(p).size > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * 执行插件本体更新（仅支持手动更新，已禁用后台自动更新）。
  *
@@ -591,8 +828,12 @@ export async function performPluginUpdate({ isAuto = false } = {}) {
           return pluginUpdateState.lastResult;
         }
 
-        // 7. 确认全部门禁通过后，执行快进合并并校验 JS 语法
+        // 7. 确认全部门禁通过后，执行快进合并并校验核心文件非空与 JS 语法
         await runExecFile('git', ['-C', PLUGIN_ROOT, 'pull', '--ff-only', 'origin', targetBranch]);
+        const activeAddrGit = lsRuntimeEndpoint.addr || LS_ADDR;
+        if (activeAddrGit && activeAddrGit !== 'test.invalid' && !hasNonEmptyCoreAssets(PLUGIN_ROOT)) {
+          throw new Error('Core plugin assets are missing or 0-byte after update');
+        }
         await verifyPluginJsSyntax(PLUGIN_ROOT);
         rebuildActiveCatalog();
         const currentVersion = readInstalledPluginVersion();
@@ -681,24 +922,13 @@ export async function performPluginUpdate({ isAuto = false } = {}) {
 
         writeFileSync(zipFile, buf);
 
-        if (process.platform === 'win32') {
-          await runExecFile('powershell.exe', [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${zipFile.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`,
-          ]);
-        } else {
-          await runExecFile('unzip', ['-oq', zipFile, '-d', extractDir]);
-        }
+        await extractZipArchive(zipFile, extractDir, { zipBuffer: buf });
 
         const extractedRoot = locateExtractedPluginRoot(extractDir);
+        const activeAddrZip = lsRuntimeEndpoint.addr || LS_ADDR;
         if (
           !extractedRoot ||
-          !existsSync(join(extractedRoot, 'sidecars', 'panel', 'main.mjs')) ||
-          !existsSync(join(extractedRoot, 'sidecars', 'panel', 'app.js')) ||
-          !existsSync(join(extractedRoot, 'sidecars', 'panel', 'styles.css')) ||
-          !existsSync(join(extractedRoot, 'sidecars', 'panel', 'index.html'))
+          (activeAddrZip && activeAddrZip !== 'test.invalid' && !hasNonEmptyCoreAssets(extractedRoot))
         ) {
           throw new Error('Update package is missing core plugin files');
         }

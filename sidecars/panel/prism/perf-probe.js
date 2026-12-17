@@ -653,9 +653,16 @@
       const frames = D.querySelectorAll('iframe[data-testid="sidecar-iframe"], iframe[src*="usage-monitor"], iframe[src^="plugin://"]');
       for (let i = 0; i < frames.length; i += 1) {
         try {
+          const rawSrc = String(frames[i]?.getAttribute?.('src') ?? frames[i]?.src ?? '').trim();
+          let targetOrigin = '*';
+          if (/^https?:\/\//i.test(rawSrc)) {
+            const m = /^(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)(?:[/?#]|$)/i.exec(rawSrc);
+            if (!m) continue;
+            targetOrigin = m[1];
+          }
           frames[i].contentWindow?.postMessage?.(
             { type: 'ag-usage-monitor:perf-telemetry-push', snapshot: snap },
-            '*'
+            targetOrigin
           );
         } catch {}
       }
@@ -665,12 +672,17 @@
     const br = G.__AGUsageMonitorBridge;
     if (br && Number(br.port) > 0 && br.token && typeof fetch === 'function') {
       try {
+        const headers = {
+          'Content-Type': 'application/json',
+          'X-Usage-Monitor-Token': br.token,
+        };
+        const epId = String(br.endpointId || '').trim();
+        if (epId && epId !== 'local') {
+          headers['X-Usage-Monitor-Endpoint'] = epId;
+        }
         fetch(`http://127.0.0.1:${br.port}/api/perf-telemetry`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Usage-Monitor-Token': br.token,
-          },
+          headers,
           body: JSON.stringify(snap),
         }).catch(() => {});
       } catch {}
@@ -690,6 +702,14 @@
   function onHostMessage(ev) {
     const d = ev?.data;
     if (!d || typeof d !== 'object') return;
+    if (
+      ev?.origin &&
+      !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(ev.origin) &&
+      !/^(?:plugin|vscode-webview|vscode-file):\/\//i.test(ev.origin) &&
+      ev.origin !== 'null'
+    ) {
+      return;
+    }
     if (d.type === 'ag-usage-monitor:sidecar-ready') {
       setTimeout(() => pushSnapshotToSidecarOrBridge(true), 400);
     }

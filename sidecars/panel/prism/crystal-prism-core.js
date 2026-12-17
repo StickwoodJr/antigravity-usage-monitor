@@ -883,10 +883,13 @@ void main() {
       rendererMode = '2d';
     }
 
+    let contextLost = false;
     const onContextLost = (e) => {
+      contextLost = true;
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
     };
     const onContextRestored = () => {
+      contextLost = false;
       if (glState && glState.gl) {
         try {
           glState = initWebGL2(glState.gl);
@@ -1122,6 +1125,9 @@ void main() {
     return {
       step,
       isIdle,
+      isContextLost() {
+        return contextLost || Boolean(glState?.gl?.isContextLost?.());
+      },
       setReduceMotion(flag) {
         const next = Boolean(flag);
         if (reduceMotion !== next) {

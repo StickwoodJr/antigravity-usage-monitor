@@ -8,6 +8,7 @@
  */
 
 import { existsSync, statSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 export const SQLITE_IN_CHUNK_SIZE = 400;
 
@@ -102,22 +103,57 @@ export function isSqliteBusyError(err) {
   return /SQLITE_BUSY|database is locked/i.test(msg);
 }
 
+function hasNonEmptySqliteWalFile(dbPath) {
+  try {
+    const st = statSync(`${dbPath}-wal`, { throwIfNoEntry: false });
+    return Boolean(st && Number(st.size || 0) > 0);
+  } catch {
+    return true;
+  }
+}
+
+export function buildImmutableSqliteUri(dbPath) {
+  if (!dbPath || typeof dbPath !== 'string' || dbPath === ':memory:') return '';
+  try {
+    const url = pathToFileURL(dbPath);
+    url.searchParams.set('mode', 'ro');
+    url.searchParams.set('immutable', '1');
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 以只读模式打开 SQLite 数据库执行查询并在 `finally` 中立即关闭连接，避免长连接阻塞宿主 WAL checkpoint。
  * 遇到瞬时锁竞争（`SQLITE_BUSY`）时自动重试 1 次。
+ * 对已归档的历史只读库（`options.immutable === true` 且无非空 `-wal` 文件），优先采用 SQLite URI
+ * `?mode=ro&immutable=1` 打开以避免创建或触碰 `.db-shm` 侧文件，失败时自动回退标准只读打开。
  *
  * @template T
  * @param {string} dbPath
  * @param {(db: any) => T} queryFn
+ * @param {{ immutable?: boolean }} [options]
  * @returns {T | null}
  */
-export function withReadOnlySqliteDb(dbPath, queryFn) {
+export function withReadOnlySqliteDb(dbPath, queryFn, options = {}) {
   const DatabaseSync = getNodeSqliteDatabaseSync();
   if (!DatabaseSync) return null;
+  const wantImmutable = Boolean(options?.immutable) && !hasNonEmptySqliteWalFile(dbPath);
+  const immutableUri = wantImmutable ? buildImmutableSqliteUri(dbPath) : '';
+
   for (let attempt = 0; attempt < 2; attempt++) {
     let db = null;
     try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
+      if (immutableUri) {
+        try {
+          db = new DatabaseSync(immutableUri, { readOnly: true });
+        } catch {
+          db = new DatabaseSync(dbPath, { readOnly: true });
+        }
+      } else {
+        db = new DatabaseSync(dbPath, { readOnly: true });
+      }
       try {
         db.exec('PRAGMA busy_timeout = 1000;');
       } catch {

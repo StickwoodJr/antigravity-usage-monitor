@@ -290,6 +290,23 @@ function finalizeUsageBucket(bucket) {
   };
 }
 
+function resolvePrimaryShortName(shortNameCounts, fallback = '') {
+  if (!(shortNameCounts instanceof Map) || shortNameCounts.size === 0) return fallback;
+  let bestName = fallback;
+  let bestCount = -1;
+  for (const [name, count] of shortNameCounts.entries()) {
+    if (
+      count > bestCount ||
+      (count === bestCount &&
+        (name.length < bestName.length || (name.length === bestName.length && name < bestName)))
+    ) {
+      bestName = name;
+      bestCount = count;
+    }
+  }
+  return bestName;
+}
+
 /**
  * 将单步统计数据累加至按模型分组的映射表中（供单代理、主+子汇总与全局时间范围共用）。
  *
@@ -315,6 +332,7 @@ function accumulateStepIntoModelMap(perModelStats, st, mInfo, stepCost) {
     perModelStats.set(modelGroupKey, {
       label: modelGroupKey,
       shortName: mInfo.shortName,
+      shortNameCounts: new Map(),
       fallbackModelId:
         mInfo.modelId && mInfo.modelId !== 'unknown'
           ? formatUpstreamModelId(mInfo.modelId, mInfo)
@@ -340,6 +358,9 @@ function accumulateStepIntoModelMap(perModelStats, st, mInfo, stepCost) {
     });
   }
   const agg = perModelStats.get(modelGroupKey);
+  if (mInfo.shortName) {
+    agg.shortNameCounts.set(mInfo.shortName, (agg.shortNameCounts.get(mInfo.shortName) || 0) + 1);
+  }
   if (st.responseModel) {
     const formattedResp = formatUpstreamModelId(st.responseModel, mInfo);
     agg.upstreamModelCounts.set(
@@ -407,6 +428,7 @@ function finalizeModelBreakdownMap(perModelStats) {
     .map(
       ({
         speedAccumulator,
+        shortNameCounts,
         upstreamModelCounts,
         fallbackModelId,
         ttftSumSec,
@@ -418,11 +440,14 @@ function finalizeModelBreakdownMap(perModelStats) {
         anomalyByKind,
         ...m
       }) => {
+        const primaryShortName = resolvePrimaryShortName(shortNameCounts, m.shortName);
         const sortedUpstream = Array.from((upstreamModelCounts || new Map()).entries())
           .sort((a, b) => b[1] - a[1])
           .map(([name]) => name);
         const primaryUpstream =
-          sortedUpstream.length > 0 ? sortedUpstream[0] : fallbackModelId || m.shortName || m.label;
+          sortedUpstream.length > 0
+            ? sortedUpstream[0]
+            : fallbackModelId || primaryShortName || m.label;
         const finishedSpeed = finishSpeed(speedAccumulator);
         const promptTokens = m.inputTokens + m.cacheReadTokens;
         const cacheHitPct =
@@ -432,6 +457,7 @@ function finalizeModelBreakdownMap(perModelStats) {
         const hasAnomalies = Number(anomalyCount || 0) > 0;
         return {
           ...m,
+          shortName: primaryShortName,
           upstreamName: primaryUpstream,
           upstreamModels: sortedUpstream,
           costUsd: +m.costUsd.toFixed(6),
@@ -473,6 +499,8 @@ export function buildScopedModelBreakdown(steps, resolveStepModel) {
 }
 
 const MAX_USAGE_SNAPSHOT_ENDPOINTS = 8;
+const RECENT_10M_WINDOW_MS = 10 * 60 * 1000;
+const SUBAGENT_CONCURRENCY_WINDOW_MS = 3 * 60 * 1000;
 const lastUsageSnapshotsByEndpoint = new Map();
 let usageSnapshotRevisionSeq = 0;
 const stepsTimeBoundsCache = new WeakMap();
@@ -564,6 +592,7 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
     ).trim();
     allEntriesToAggregate.push({
       cascadeId: groupCascadeId,
+      rawCascadeId: cidLower,
       title: entryTitle,
       appSource: isRemote ? 'ssh' : entry?.appSource || 'standalone',
       accountName: entry?.accountName || extMatch?.accountName || '',
@@ -580,6 +609,7 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
     }
     allEntriesToAggregate.push({
       cascadeId: extCidLower,
+      rawCascadeId: extCidLower,
       title: String(ext.title || liveEntry?.title || '').trim(),
       appSource: ext.appSource || 'ide',
       accountName: ext.accountName || liveEntry?.accountName || '',
@@ -1035,6 +1065,7 @@ function buildUsageTrendSeries(
           bModel = {
             label: modelGroupKey,
             shortName: mInfo.shortName,
+            shortNameCounts: new Map(),
             fallbackModelId:
               mInfo.modelId && mInfo.modelId !== 'unknown'
                 ? formatUpstreamModelId(mInfo.modelId, mInfo)
@@ -1052,6 +1083,12 @@ function buildUsageTrendSeries(
             unpricedCalls: 0,
           };
           bucket.perModelStats.set(modelGroupKey, bModel);
+        }
+        if (mInfo.shortName) {
+          bModel.shortNameCounts.set(
+            mInfo.shortName,
+            (bModel.shortNameCounts.get(mInfo.shortName) || 0) + 1
+          );
         }
         if (item.responseModel) {
           const formattedResp = formatUpstreamModelId(item.responseModel, mInfo);
@@ -1076,14 +1113,18 @@ function buildUsageTrendSeries(
       if (b.perModelStats) {
         b.models = Array.from(b.perModelStats.values())
           .sort((a, c) => c.totalTokens - a.totalTokens || c.calls - a.calls)
-          .map(({ upstreamModelCounts, fallbackModelId, ...m }) => {
+          .map(({ shortNameCounts, upstreamModelCounts, fallbackModelId, ...m }) => {
+            const primaryShortName = resolvePrimaryShortName(shortNameCounts, m.shortName);
             const sortedUpstream = Array.from(upstreamModelCounts.entries())
               .sort((a, c) => c[1] - a[1])
               .map(([name]) => name);
             const primaryUpstream =
-              sortedUpstream.length > 0 ? sortedUpstream[0] : fallbackModelId || m.shortName || m.label;
+              sortedUpstream.length > 0
+                ? sortedUpstream[0]
+                : fallbackModelId || primaryShortName || m.label;
             return {
               ...m,
+              shortName: primaryShortName,
               upstreamName: primaryUpstream,
               upstreamModels: sortedUpstream,
               costUsd: +m.costUsd.toFixed(6),
@@ -1123,6 +1164,7 @@ function sameUsageEntries(previous, current) {
   return previous.length === current.length && current.every((entry, index) => {
     const before = previous[index];
     return entry.steps === before.steps && entry.cascadeId === before.cascadeId &&
+      (entry.rawCascadeId || entry.cascadeId) === (before.rawCascadeId || before.cascadeId) &&
       entry.appSource === before.appSource && entry.accountName === before.accountName &&
       entry.workspaceUri === before.workspaceUri;
   });
@@ -1438,6 +1480,12 @@ export function aggregateMultiWindowUsage({
     { key: `${key}:5h`, startMs: start5hMs, endMs: nowMs },
     { key: `${key}:week`, startMs: startWkMs, endMs: nowMs },
   ]).flat();
+  if (poolCycleBuckets.size > 0) {
+    quotaWindows.push(
+      { key: '__pool__:recent10m', startMs: nowMs - RECENT_10M_WINDOW_MS, endMs: nowMs },
+      { key: '__pool__:recentSubagent', startMs: nowMs - SUBAGENT_CONCURRENCY_WINDOW_MS, endMs: nowMs }
+    );
+  }
   const windows = [selectedWindow, ...Object.values(presetWindows), ...quotaWindows];
   const snapshot = lastUsageSnapshotsByEndpoint.get(endpointKey) || null;
   const sameSnapshot = modelInputs && snapshot && timeZone === snapshot.timeZone &&
@@ -1583,8 +1631,13 @@ export function aggregateMultiWindowUsage({
         if (qMs > poolBucketEntry.lastActivityMs) {
           poolBucketEntry.lastActivityMs = qMs;
         }
-        if (qMs >= nowMs - 10 * 60 * 1000) {
-          const sessKey = String(cascadeId || '');
+        if (qMs >= nowMs - RECENT_10M_WINDOW_MS) {
+          const rawCid = String(entry.rawCascadeId || cascadeId || '');
+          const isActiveSubagentStep =
+            Boolean(rawCid) &&
+            rawCid !== cascadeId &&
+            qMs >= nowMs - SUBAGENT_CONCURRENCY_WINDOW_MS;
+          const sessKey = String((isActiveSubagentStep ? rawCid : cascadeId) || '');
           let sessStat = poolBucketEntry.recent10mSessions.get(sessKey);
           if (!sessStat) {
             sessStat = { costUsd: 0, calls: 0, lastActivityMs: 0 };

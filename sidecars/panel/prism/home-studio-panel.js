@@ -68,7 +68,7 @@
   ];
   const detectModelCamp = (id) => {
     const s = String(id || '').toLowerCase();
-    if (/gemini|palm|bard/.test(s)) return 'gemini';
+    if (/gemini|palm|bard|neon|carbon|hydrogen|argon|helix|orchestrator/.test(s)) return 'gemini';
     if (/claude|anthropic|opus|sonnet|haiku/.test(s)) return 'claude';
     if (/gpt|openai|codex|chatgpt|\bo[134](?:-|\b)/.test(s)) return 'gpt';
     if (/deepseek/.test(s)) return 'deepseek';
@@ -473,7 +473,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     });
     const readBridgeEndpointId = (w) => {
       try {
-        return String((w || getWin())?.__AG_USAGE_BRIDGE__?.endpointId || 'local').trim() || 'local';
+        const win = w || getWin();
+        const br = win?.__AGUsageMonitorBridge || win?.__AG_USAGE_BRIDGE__;
+        return String(br?.endpointId || 'local').trim() || 'local';
       } catch {
         return 'local';
       }
