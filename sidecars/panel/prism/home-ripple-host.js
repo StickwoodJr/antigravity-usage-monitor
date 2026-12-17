@@ -480,7 +480,8 @@
         }
         if (ng && state.glowCanvas && state.mode === 'home') {
           mountGlow(p2d, 1);
-          if (state.width > 0 && state.height > 0 && state.glow?.mode !== 'none') state.glow?.resize?.(state.width, state.height, 0.45);
+          const gdpr = (state.glow?.isSoftware || state.glow?.mode === '2d') ? 0.32 : 0.45;
+          if (state.width > 0 && state.height > 0 && state.glow?.mode !== 'none') state.glow?.resize?.(state.width, state.height, gdpr);
         }
         force1 = true;
         drawn = false;
@@ -513,10 +514,11 @@
         if (gLost || isLost(gc, state.glow)) mountGlow(recTries >= 2, 1);
         const cur = state.glowCanvas;
         if (!cur || (hasG && state.glow?.mode === 'none')) return;
-        state.glow?.resize?.(w, h, 0.45);
+        const gdpr = (state.glow?.isSoftware || state.glow?.mode === '2d') ? 0.32 : 0.45;
+        state.glow?.resize?.(w, h, gdpr);
         if (!cur.width || !cur.height) {
-          cur.width = M.max(1, M.round(w * 0.45));
-          cur.height = M.max(1, M.round(h * 0.45));
+          cur.width = M.max(1, M.round(w * gdpr));
+          cur.height = M.max(1, M.round(h * gdpr));
         }
       }
 
@@ -544,7 +546,7 @@
       }
 
       function resolveFieldDpr() {
-        if (knownSwGl || state.field?.isSoftware) return 0.5;
+        if (knownSwGl || state.field?.isSoftware || state.field?.mode === '2d') return 0.5;
         const raw = (typeof window !== 'undefined' && Number(window.devicePixelRatio)) || 1;
         return state.mode === 'conv' ? M.min(raw, 1) : M.min(raw, 1.25);
       }
@@ -598,7 +600,7 @@
         syncG(w, h);
         state.waves = rippleCore.createWaveField(cols, rows);
         state.field = mountField(cols, rows, was2d && !lostF, lostF);
-        if (!knownSwGl && state.field?.isSoftware) {
+        if (!knownSwGl && (state.field?.isSoftware || state.field?.mode === '2d')) {
           knownSwGl = true;
           state.dpr = 0.5;
           pw = cols > 0 ? M.max(1, M.round(cols * cw * 0.5)) : 0;
@@ -655,25 +657,30 @@
         const wavesLive = Boolean(state.waves?.active?.());
         const recentInteraction = wavesLive || (auraState.active && lsa > 0 && now - lsa < 500) || (tideAt > 0 && now - tideAt < 480);
         const activeFull = state.mode === 'home' || state.convLevel === 'full';
-        const swGl = Boolean(state.field?.isSoftware || state.glow?.isSoftware);
+        const swGl = Boolean(state.field?.isSoftware || state.field?.mode === '2d' || state.glow?.isSoftware || state.glow?.mode === '2d');
         const isTypingBurst = lastTypingAt > 0 && now - lastTypingAt < 450;
-        const convCap = state.mode === 'conv'
-          ? (recentInteraction ? (isTypingBurst ? (streaming ? 66 : 50) : 33) : (isTypingBurst ? 100 : 80))
-          : (isTypingBurst ? (streaming ? 66 : 50) : (streaming ? 1000 / 60 : 0));
+        const tierGap = state.mode === 'conv'
+          ? (recentInteraction
+            ? (isTypingBurst ? (streaming ? 80 : 50) : 33)
+            : (isTypingBurst || streaming ? 150 : 100))
+          : (recentInteraction
+            ? (isTypingBurst ? (streaming ? 66 : 50) : 16)
+            : (isTypingBurst ? 100 : (streaming ? 50 : 33)));
         const swGap = state.mode === 'conv'
-          ? (isTypingBurst ? 120 : (streaming ? 80 : 66))
+          ? (isTypingBurst ? 150 : (streaming ? 100 : (recentInteraction ? 66 : 100)))
           : (isTypingBurst ? 100 : (activeFull && recentInteraction ? 50 : 66));
         const minGap = swGl
           ? M.max(swGap, rawGap)
-          : M.max(rawGap, convCap);
+          : M.max(rawGap, tierGap);
         const rem = minGap - (now - lastDraw);
-        const dueTol = !swGl ? M.max(0, M.min(8, vsDt * 0.5)) : 0;
+        const dueTol = M.max(0, M.min(6, vsDt * 0.4));
         if (!still && drawn && !force1 && minGap > 0 && lastDraw > 0 && rem > dueTol && !hP()) {
-          if (typeof setTimeout === 'function' && rem > M.max(8, M.min(16, vsDt * 1.5))) {
+          if (typeof setTimeout === 'function' && minGap >= 100 && rem > M.max(16, vsDt * 1.5)) {
             if (timer) clearTimeout(timer);
-            const waitMs = swGl ? M.max(4, M.ceil(rem)) : M.max(4, M.ceil(rem - 2));
-            timer = setTimeout(() => { timer = 0; wake(); }, waitMs);
-          } else wake();
+            timer = setTimeout(() => { timer = 0; wake(); }, M.max(8, M.ceil(rem - 4)));
+          } else {
+            wake();
+          }
           return;
         }
         lastDraw = now;
@@ -733,11 +740,12 @@
         else {
           const spent = M.max(0, nowOf() - lastDraw);
           const nextWait = minGap - spent;
-          if (typeof setTimeout === 'function' && nextWait > 14) {
+          if (typeof setTimeout === 'function' && minGap >= 100 && nextWait > 24) {
             if (timer) clearTimeout(timer);
-            const waitMs = swGl ? M.max(8, M.ceil(nextWait)) : M.max(6, M.ceil(nextWait - 2));
-            timer = setTimeout(() => { timer = 0; wake(); }, waitMs);
-          } else wake();
+            timer = setTimeout(() => { timer = 0; wake(); }, M.max(12, M.ceil(nextWait - 4)));
+          } else {
+            wake();
+          }
         }
         } finally {
           try { G.__agPerfProbe?.recordSpan?.('homeRipple.draw', nowOf() - _perfT0); } catch {}
@@ -817,7 +825,7 @@
           const cs = cp ? cp[6] : 56;
           if (spd >= ms) {
             carry += dist;
-            if (carry >= cs && now - lastSkimAt >= (c ? 36 : state.field?.isSoftware ? 24 : 12)) {
+            if (carry >= cs && now - lastSkimAt >= (c ? 36 : (state.field?.isSoftware || state.field?.mode === '2d') ? 24 : 12)) {
               carry = M.min(20, carry - cs);
               lastSkimAt = now;
               state.waves.skimmer?.(M.floor(x / rippleCore.RIPPLE.cellWidth), M.floor(y / rippleCore.RIPPLE.cellHeight), cl((spd - ms) / 1800, 0.05, 1) * (cp ? cp[3] : 1));

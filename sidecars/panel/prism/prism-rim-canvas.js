@@ -46,7 +46,7 @@
     onPointerActivity, onComposerRimUpdate, isSoftwareGl,
   }) {
     const lastPointerPos = { x: -9999, y: -9999 };
-    let prismRaf = 0, idleT = 0, throttleT = 0, lastPrismDrawAt = 0, lastTypingAt = 0, pDirty = true, prismBoxCacheAt = 0, lastPrismRectReadAt = 0;
+    let prismRaf = 0, idleT = 0, throttleT = 0, lastPrismDrawAt = 0, lastTypingAt = 0, pDirty = true, rectsDirty = true, prismBoxCacheAt = 0, lastPrismRectReadAt = 0;
     let lastSchedX = -9999, lastSchedY = -9999;
     let pBoxes = [], orchE = null, prismBoxRo = null, stepPlanIo = null, compRimSig = '0';
     const obsSet = new Set(), trkCvs = new Set(), spObs = new Set(), spVis = new Map(), spOn = new Set();
@@ -371,6 +371,7 @@
       if (prismBoxRo || typeof ResizeObserver !== 'function') return prismBoxRo;
       prismBoxRo = new ResizeObserver(() => {
         pDirty = true;
+        rectsDirty = true;
         if (!isDestroyed() && !isWB() && !isDragSuspended() && isRimOn() && lastPointerPos.x >= -1000 && !prismRaf && isFn(G.requestAnimationFrame)) {
           if (hasLitRim()) { lastPrismDrawAt = 0; schedRaf(); }
         }
@@ -495,7 +496,7 @@
       const minGap = Math.max(targetGap, rawGap);
       if (minGap > 0 && lastPrismDrawAt > 0 && now - lastPrismDrawAt < minGap) {
         const rem = Math.max(4, Math.ceil(minGap - (now - lastPrismDrawAt)));
-        if (typeof setTimeout === 'function' && rem > 12) {
+        if (typeof setTimeout === 'function' && rem > 50) {
           throttleT = setTimeout(() => { throttleT = 0; schedRaf(); }, rem);
         } else {
           schedRaf();
@@ -520,8 +521,10 @@
       ) {
         refreshPrismBoxRectCache(now, allowReadRect);
         lastPrismRectReadAt = now;
-      } else if (allowReadRect && now - lastPrismRectReadAt >= (prismBoxRo ? 3000 : 250)) {
+        rectsDirty = false;
+      } else if (allowReadRect && (rectsDirty || (!prismBoxRo && now - lastPrismRectReadAt >= 250))) {
         lastPrismRectReadAt = now;
+        rectsDirty = false;
         for (const e of pBoxes) if (e.box?.getBoundingClientRect) e.rect = e.box.getBoundingClientRect();
         if (orchE?.box?.getBoundingClientRect) orchE.rect = orchE.box.getBoundingClientRect();
       }
@@ -579,7 +582,7 @@
           return;
         }
         const far = (e, d) => { const r = e.rect; return e.wasCleared && r && (r.width < 4 || r.height < 4 || x < r.left - d || x > r.right + d || y < r.top - d || y > r.bottom + d); };
-        const farIdle = !pDirty && pBoxes.length > 0 && now - prismBoxCacheAt <= 6000 && now - lastPrismRectReadAt < 3000 && pBoxes.every((e) => far(e, 360)) && (!orchE || far(orchE, 200));
+        const farIdle = !pDirty && !rectsDirty && pBoxes.length > 0 && now - prismBoxCacheAt <= 6000 && (prismBoxRo || now - lastPrismRectReadAt < 3000) && pBoxes.every((e) => far(e, 360)) && (!orchE || far(orchE, 200));
         if (!farIdle) schedRaf();
       }
       onPointerActivity?.(now);
@@ -597,11 +600,13 @@
       if (isH()) { cancelPendingRaf(); shrinkRims(1); }
       else if (!isWB() && isRimOn() && lastPointerPos.x >= -1000) { lastPrismDrawAt = 0; clrThrottle(); schedRaf(); }
     };
+    const onScroll = () => { rectsDirty = true; };
     const onWinBlur = () => { if (!isDestroyed()) { cancelPendingRaf(); clearAllRimCanvases(); } };
     const bindEv = (m) => {
       const d = getDoc();
       d?.[m]?.('visibilitychange', onVis);
       d?.[m]?.('keydown', onTypingKey, m === 'addEventListener' ? { passive: true, capture: true } : true);
+      d?.[m]?.('scroll', onScroll, m === 'addEventListener' ? { passive: true, capture: true } : true);
       d?.documentElement?.[m]?.('pointerleave', onLeave);
       if (typeof window !== 'undefined') window?.[m]?.('blur', onWinBlur);
     };
@@ -609,6 +614,7 @@
 
     const invalidateMetrics = () => {
       pDirty = true;
+      rectsDirty = true;
       for (const e of pBoxes) e.borderRadius = -1;
       if (isDestroyed()) return;
       runGuardedMut(() => {
@@ -621,6 +627,7 @@
 
     const markDirty = () => {
       pDirty = true;
+      rectsDirty = true;
       if (isDestroyed()) return;
       syncSp(0);
       runGuardedMut(() => {

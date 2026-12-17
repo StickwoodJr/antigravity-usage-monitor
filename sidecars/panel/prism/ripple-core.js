@@ -59,7 +59,7 @@
     prismThreshold: 0.20,
     nebulaTint: 0.58,
     nebulaLift: 1.08,
-    nebulaFrameMs: 45,
+    nebulaFrameMs: 66,
     nebulaPeriods: [8.4, 10.8, 12.8],
   };
   const WAVE_STEP = 1 / 250;
@@ -787,6 +787,8 @@ gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 precision highp float;
 uniform sampler2D cells;
 uniform sampler2D atlas;
+uniform sampler2D staticCells;
+uniform sampler2D noiseTex;
 uniform vec2 size;
 uniform vec2 grid;
 uniform vec2 cellPixels;
@@ -804,6 +806,9 @@ uniform vec4 neb1;
 uniform vec4 neb2;
 uniform vec4 nebOpt;
 uniform float nebulaLift;
+uniform vec4 ambientOpt;
+uniform float uTick;
+uniform float uHasWave;
 uniform vec3 uSpec0;
 uniform vec3 uSpec1;
 uniform vec3 uSpec2;
@@ -819,16 +824,42 @@ return mix(uSpec3, uSpec0, f - 3.0);
 void main() {
 vec2 position = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
 vec2 cell = min(floor(position / cellPixels), grid - 1.0);
-vec4 data = texelFetch(cells, ivec2(cell), 0);
-if (data.g <= 0.0) { color = vec4(0.0); return; }
+vec4 st = texelFetch(staticCells, ivec2(cell), 0);
+float cellMask = st.r;
+if (cellMask <= 0.002) { color = vec4(0.0); return; }
+float bPhase = st.g * 6.2831853 + ambientOpt.z;
+float breath = 1.0 - 0.12 * (1.0 + sin(bPhase));
+vec2 cloudUv = vec2(cell.x * 0.0175 + ambientOpt.w, cell.y * 0.0375);
+float cNoise = texture(noiseTex, cloudUv).a;
+float cloud = 0.22 + 0.78 * smoothstep(0.595, 0.795, cNoise);
+float alpha = ambientOpt.x * cellMask * breath * cloud;
+float waveMix = 0.0;
+float packed = 0.0;
+if (uHasWave > 0.5) {
+vec4 wData = texelFetch(cells, ivec2(cell), 0);
+if (wData.r > 0.0) {
+alpha += wData.r * 0.70 * cellMask * ambientOpt.y;
+waveMix = wData.g;
+packed = floor(wData.b * 255.0 + 0.5);
+}
+}
+if (alpha < 0.01) { color = vec4(0.0); return; }
+uint colU = uint(cell.x);
+uint rowU = uint(cell.y);
+uint tickU = uint(max(0.0, uTick));
+uint h1 = (colU * 7u + tickU * 13u) * 374761393u + (rowU * 11u + tickU * 3u) * 668265263u;
+h1 = (h1 ^ (h1 >> 13u)) * 1274126177u;
+uint h2 = (colU * 131u + tickU) * 374761393u + (rowU * 197u + tickU * 7u) * 668265263u;
+h2 = (h2 ^ (h2 >> 13u)) * 1274126177u;
+uint u2 = (h2 ^ (h2 >> 16u)) >> 16u;
+float glyph = ((h1 ^ (h1 >> 16u)) < 1288490189u)
+? float((u2 * 10u) >> 16u)
+: float(10u + ((u2 * 52u) >> 16u));
 vec2 local = position - cell * cellPixels;
-float glyph = floor(data.r * 255.0 + 0.5);
 vec2 inAtlas = vec2(glyph * atlasCell.x + local.x * atlasCell.x / cellPixels.x, local.y * atlasCell.y / cellPixels.y);
 float coverage = texture(atlas, inAtlas / vec2(glyphCount * atlasCell.x, atlasCell.y)).a;
 if (coverage <= 0.001) { color = vec4(0.0); return; }
-vec3 rgb = mix(ink, wave, data.b);
-float alpha = data.g;
-float packed = floor(data.a * 255.0 + 0.5);
+vec3 rgb = mix(ink, wave, waveMix);
 float level = floor(packed / 32.0);
 float prismAmt = level / 7.0;
 float hue = (packed - level * 32.0) / 32.0;
@@ -939,7 +970,8 @@ color = vec4(rgb * a, a);
     const atlasContext = atlasCanvas.getContext('2d');
     if (!atlasContext) return null;
     const data = new Uint8Array(columns * rows * 4);
-    let program, cellTexture, atlasTexture, uniforms, atlasKey = '';
+    let program, cellTexture, atlasTexture, staticTexture, noiseTexture, uniforms, atlasKey = '';
+    let staticUploaded = false;
     let lastW = -1, lastH = -1, lastDpr = -1, lastDark = -1, lastSpec = -1;
     let lastInkKey = -1, lastWaveKey = -1;
     function compile(type, source) {
@@ -949,21 +981,24 @@ color = vec4(rgb * a, a);
       if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || 'shader compile error');
       return sh;
     }
-    function createTex(unit, filter) {
+    function createTex(unit, filter, wrap = gl.CLAMP_TO_EDGE) {
       const tex = gl.createTexture();
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
       return tex;
     }
     function free() {
       if (program) gl.deleteProgram(program);
       if (cellTexture) gl.deleteTexture(cellTexture);
       if (atlasTexture) gl.deleteTexture(atlasTexture);
-      program = cellTexture = atlasTexture = null;
+      if (staticTexture) gl.deleteTexture(staticTexture);
+      if (noiseTexture) gl.deleteTexture(noiseTexture);
+      program = cellTexture = atlasTexture = staticTexture = noiseTexture = null;
+      staticUploaded = false;
     }
     function build() {
       free();
@@ -980,15 +1015,22 @@ color = vec4(rgb * a, a);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'program link error');
       gl.useProgram(program);
       uniforms = {};
-      for (const name of ['cells', 'atlas', 'size', 'grid', 'cellPixels', 'atlasCell', 'glyphCount', 'ink', 'wave', 'aura', 'optics', 'auraLift', 'auraPhase', 'lightMode', 'neb0', 'neb1', 'neb2', 'nebOpt', 'nebulaLift', 'uSpec0', 'uSpec1', 'uSpec2', 'uSpec3']) {
+      for (const name of ['cells', 'atlas', 'staticCells', 'noiseTex', 'size', 'grid', 'cellPixels', 'atlasCell', 'glyphCount', 'ink', 'wave', 'aura', 'optics', 'auraLift', 'auraPhase', 'lightMode', 'neb0', 'neb1', 'neb2', 'nebOpt', 'nebulaLift', 'ambientOpt', 'uTick', 'uHasWave', 'uSpec0', 'uSpec1', 'uSpec2', 'uSpec3']) {
         uniforms[name] = gl.getUniformLocation(program, name);
       }
       cellTexture = createTex(0, gl.NEAREST);
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, columns, rows);
       atlasTexture = createTex(1, gl.LINEAR);
+      staticTexture = createTex(2, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, columns, rows);
+      noiseTexture = createTex(3, gl.LINEAR, gl.REPEAT);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, NOISE_TEX_SIZE, NOISE_TEX_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, getSharedNoiseTexData());
       gl.uniform1i(uniforms.cells, 0);
       gl.uniform1i(uniforms.atlas, 1);
+      gl.uniform1i(uniforms.staticCells, 2);
+      gl.uniform1i(uniforms.noiseTex, 3);
       atlasKey = '';
+      staticUploaded = false;
       lastW = lastH = lastDpr = lastDark = lastSpec = -1;
       lastInkKey = lastWaveKey = -1;
     }
@@ -1027,7 +1069,7 @@ color = vec4(rgb * a, a);
       data,
       build,
       isContextLost: () => Boolean(gl.isContextLost?.()),
-      draw(palette, dpr, uploadCells = true, dirtyRows = null) {
+      draw(palette, dpr, uploadCells = true, dirtyRows = null, gpuParams = null) {
         if (!program || gl.isContextLost?.()) return;
         buildAtlas(palette.fontFamily, dpr);
         const w = canvas.width;
@@ -1082,9 +1124,20 @@ color = vec4(rgb * a, a);
         const nebL = palette.nebulaLiftScale ?? 1;
         gl.uniform4f(uniforms.nebOpt, n0 ? n0.hue : 0, n1 ? n1.hue : 0, n2 ? n2.hue : 0, RIPPLE.nebulaTint * amb * (specCode === 5 ? 0.45 : 1) * (0.35 + 0.65 * nebL));
         gl.uniform1f(uniforms.nebulaLift, RIPPLE.nebulaLift * amb * nebL);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, cellTexture);
-        if (uploadCells !== false) {
+        if (gpuParams) {
+          gl.uniform4f(uniforms.ambientOpt, gpuParams.idleThemeScale, gpuParams.themeScale, gpuParams.breathOmega, gpuParams.cloudDriftUv);
+          gl.uniform1f(uniforms.uTick, gpuParams.tick);
+          gl.uniform1f(uniforms.uHasWave, gpuParams.hasWave ? 1 : 0);
+          if ((!staticUploaded || gpuParams.uploadStatic) && gpuParams.staticData) {
+            gl.activeTexture(gl.TEXTURE2);
+            gl.bindTexture(gl.TEXTURE_2D, staticTexture);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, gpuParams.staticData);
+            staticUploaded = true;
+          }
+        }
+        if (uploadCells === true) {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, cellTexture);
           if (dirtyRows && dirtyRows.r0 <= dirtyRows.r1 && dirtyRows.r0 >= 0 && dirtyRows.r1 < rows) {
             const r0 = dirtyRows.r0;
             const rowCount = dirtyRows.r1 - r0 + 1;
@@ -1175,6 +1228,7 @@ color = vec4(rgb * a, a);
     }
     return {
       mode: '2d',
+      isSoftware: true,
       data,
       build() { atlasKey = ''; },
       draw(palette, dpr) {
@@ -1379,24 +1433,28 @@ color = vec4(rgb * a, a);
       : null;
     const { cellWidth, cellHeight } = RIPPLE;
     const cells = columns * rows;
+    const isGl2 = Boolean(renderer && renderer.mode === 'webgl2');
     const glow = new Float32Array(cells);
     const patch = new Float32Array(cells);
-    const glyphs = new Uint8Array(cells);
+    const glyphs = isGl2 ? null : new Uint8Array(cells);
     const edge = new Float32Array(cells);
     const mask = new Float32Array(cells);
-    const breathSin = new Float32Array(cells);
-    const breathCos = new Float32Array(cells);
+    const breathSin = isGl2 ? null : new Float32Array(cells);
+    const breathCos = isGl2 ? null : new Float32Array(cells);
+    const staticData = isGl2 ? new Uint8Array(cells * 4) : null;
     const wasLit = new Uint8Array(cells);
+    let staticDirty = isGl2;
     let lastIdleRefreshMs = -Infinity;
     let lastIdleDark = null;
     let lastIdleAlphaScale = -1;
-    const cloudColumns = new Map();
+    const noiseData2D = isGl2 ? null : getSharedNoiseTexData();
     const nebulaState = [
       { x: 0, y: 0, radius: 1, strength: 0, hue: 0 },
       { x: 0, y: 0, radius: 1, strength: 0, hue: 0 },
       { x: 0, y: 0, radius: 1, strength: 0, hue: 0 },
     ];
     const effective = { dark: true, ink: [0, 0, 0], wave: [0, 0, 0], fontFamily: 'monospace', aura: null, nebula: nebulaState, prismStrength: 1, auraPhase: 0, ambientIntensity: 1, spectrumCode: 0, alphaScale: 1, nebulaLiftScale: 1, auraLiftScale: 1 };
+    const gpuParamsScratch = { idleThemeScale: 0, themeScale: 1, breathOmega: 0, cloudDriftUv: 0, tick: 0, hasWave: false, staticData, uploadStatic: false };
     let lastNebulaEnabled = true;
     let instanceZones = normalizeZones(options && options.calmZones);
     let appliedKey = null;
@@ -1414,12 +1472,12 @@ color = vec4(rgb * a, a);
     let litC1 = -1;
     const wBounds = [0, -1, 0, -1];
     const dirtyRowRange = { r0: 0, r1: -1 };
-    const colClouds = new Array(M.max(0, columns));
-    const cloudFlat = new Float32Array(cells);
-    const cloudMask = new Float32Array(cells);
-    let cloudMaskDirty = true;
+    const cloudFlat = isGl2 ? null : new Float32Array(cells);
+    const cloudMask = isGl2 ? null : new Float32Array(cells);
+    let cloudMaskDirty = !isGl2;
     const featherCols = M.max(1, columns * RIPPLE.edgeFeather);
     const featherRows = M.max(1, rows * RIPPLE.edgeFeather);
+    const invTau = 1 / TAU;
     for (let row = 0; row < rows; row++) {
       const y = row * cellHeight + cellHeight / 2;
       const ey = smooth((M.min(row, rows - 1 - row) + 0.5) / featherRows);
@@ -1432,8 +1490,17 @@ color = vec4(rgb * a, a);
         edge[cell] = ex * ey;
         mask[cell] = edge[cell];
         const phase = fractalNoise(x / RIPPLE.breathScale + 53, y / RIPPLE.breathScale + 71) * TAU * 1.7;
-        breathSin[cell] = M.sin(phase);
-        breathCos[cell] = M.cos(phase);
+        if (isGl2) {
+          const at = cell << 2;
+          const pNorm = phase * invTau;
+          staticData[at] = M.max(0, M.min(255, (mask[cell] * 255 + 0.5) | 0));
+          staticData[at + 1] = M.max(0, M.min(255, ((pNorm - M.floor(pNorm)) * 255 + 0.5) | 0));
+          staticData[at + 2] = 255;
+          staticData[at + 3] = 255;
+        } else {
+          breathSin[cell] = M.sin(phase);
+          breathCos[cell] = M.cos(phase);
+        }
       }
     }
     function applyZones(list) {
@@ -1460,9 +1527,11 @@ color = vec4(rgb * a, a);
             if (f < calm) calm = f;
           }
           mask[cell] = edge[cell] * calm;
+          if (isGl2) staticData[cell << 2] = M.max(0, M.min(255, (mask[cell] * 255 + 0.5) | 0));
         }
       }
-      cloudMaskDirty = true;
+      if (isGl2) staticDirty = true;
+      else cloudMaskDirty = true;
       stale = true;
     }
     function resolveZones(palette) {
@@ -1475,24 +1544,13 @@ color = vec4(rgb * a, a);
       return lastZonesNormalized;
     }
     const onContextLost = (e) => { e?.preventDefault?.(); try { options?.onContextLost?.(e); } catch {} };
-    const onContextRestored = () => { try { renderer?.build?.(); } catch {} stale = true; };
+    const onContextRestored = () => { try { renderer?.build?.(); } catch {} if (isGl2) staticDirty = true; stale = true; };
     if (canvas && canvas.addEventListener) {
       canvas.addEventListener('webglcontextlost', onContextLost);
       canvas.addEventListener('webglcontextrestored', onContextRestored);
     }
     function tickAt(now, still) {
       return still ? 0 : M.floor((now / 1000) * RIPPLE.changeRate);
-    }
-    function cloudColumn(absolute) {
-      let col = cloudColumns.get(absolute);
-      if (!col) {
-        col = new Float32Array(rows);
-        for (let row = 0; row < rows; row++) {
-          col[row] = cloudClear(absolute * cellWidth + cellWidth / 2, row * cellHeight + cellHeight / 2);
-        }
-        cloudColumns.set(absolute, col);
-      }
-      return col;
     }
     function prepareEffective(palette, seconds, still) {
       const dark = palette.dark !== false;
@@ -1628,16 +1686,193 @@ color = vec4(rgb * a, a);
         }
         const tick = tickAt(now, still);
         const waveActive = waves.active();
+        const idleAlpha = eff.dark ? RIPPLE.idleAlphaDark : RIPPLE.idleAlphaLight;
+        const themeScale = (eff.dark ? 1 : RIPPLE.lightAlphaScale) * eff.alphaScale;
+        const idleThemeScale = idleAlpha * themeScale;
+        const omega = (TAU / RIPPLE.breathPeriod) * seconds;
+
+        // WebGL2 GPU-resident fast path: breathing, cloud drift, static mask, and 2Hz glyph hashing run 100% in fragment shader
+        if (isGl2) {
+          gpuParamsScratch.idleThemeScale = idleThemeScale;
+          gpuParamsScratch.themeScale = themeScale;
+          gpuParamsScratch.breathOmega = omega;
+          gpuParamsScratch.cloudDriftUv = (seconds * RIPPLE.cloudDrift) / 400;
+          gpuParamsScratch.tick = tick;
+          gpuParamsScratch.uploadStatic = staticDirty;
+          const hadLit = litR0 <= litR1;
+          if (!waveActive && !glowing && !hadLit && burst <= 0) {
+            gpuParamsScratch.hasWave = false;
+            renderer.draw(eff, canvas.width / (columns * cellWidth), false, null, gpuParamsScratch);
+            staticDirty = false;
+            lastTick = tick;
+            lastDraw = now;
+            stale = false;
+            return;
+          }
+          const decay = still
+            ? 0
+            : (rawDt > 0 ? M.exp(-rawDt / RIPPLE.glowDecay) : (waveActive ? 1 : 0.88));
+          const cap = RIPPLE.waveAlphaCap;
+          const slopeScale = RIPPLE.prismSlopeScale;
+          const prismThreshold = M.min(0.95, M.max(0, RIPPLE.prismThreshold * (1 - 0.38 * burst)));
+          const crestScale = 0.78 + 0.34 * burst;
+          const bandScale = RIPPLE.prismBands / TAU;
+          const invCap = 1 / cap;
+          const inv2CellW = 1 / (2 * cellWidth);
+          const inv2CellH = 1 / (2 * cellHeight);
+          const invPrismSpan = 1 / M.max(1e-4, 1 - prismThreshold);
+          const height = waves.height;
+          const { data } = renderer;
+          let rStart = rows, rEnd = -1, cStart = columns, cEnd = -1;
+          if (typeof waves.getBounds === 'function') {
+            waves.getBounds(wBounds);
+            const wR0 = wBounds[0] <= wBounds[1] ? M.max(0, wBounds[0] - 1) : rows;
+            const wR1 = wBounds[0] <= wBounds[1] ? M.min(rows - 1, wBounds[1] + 1) : -1;
+            const wC0 = wBounds[2] <= wBounds[3] ? M.max(0, wBounds[2] - 1) : columns;
+            const wC1 = wBounds[2] <= wBounds[3] ? M.min(columns - 1, wBounds[3] + 1) : -1;
+            rStart = litR0 < wR0 ? litR0 : wR0;
+            rEnd = litR1 > wR1 ? litR1 : wR1;
+            cStart = litC0 < wC0 ? litC0 : wC0;
+            cEnd = litC1 > wC1 ? litC1 : wC1;
+          } else {
+            rStart = 0; rEnd = rows - 1; cStart = 0; cEnd = columns - 1;
+          }
+          let nLitR0 = rows, nLitR1 = -1, nLitC0 = columns, nLitC1 = -1;
+          let brightest = 0;
+          const computePrism = eff.prismStrength > 0.001;
+          const waveGain = RIPPLE.waveGain;
+          const glowAlpha = RIPPLE.glowAlpha;
+          const waveAlpha = RIPPLE.waveAlpha;
+          for (let row = rStart; row <= rEnd; row++) {
+            const rowBase = row * columns;
+            const hasAbove = row > 0;
+            const hasBelow = row < rows - 1;
+            for (let column = cStart; column <= cEnd; column++) {
+              const cell = rowBase + column;
+              const here = height[cell];
+              const prevG = glow[cell];
+              if (here === 0 && prevG === 0) {
+                if (wasLit[cell] === 0) continue;
+                wasLit[cell] = 0;
+                const at = cell << 2;
+                data[at] = 0;
+                data[at + 1] = 0;
+                data[at + 2] = 0;
+                data[at + 3] = 0;
+                continue;
+              }
+              let strength = 0;
+              if (here !== 0) {
+                const wx = waveGain * (here < 0 ? -here : here);
+                if (wx >= 3.5) strength = 1;
+                else {
+                  const wx2 = wx * wx;
+                  strength = (wx * (27 + wx2)) / (27 + 9 * wx2);
+                }
+              }
+              const decayed = prevG * decay;
+              const shown = decayed > strength ? decayed : strength;
+              const lit = shown < 0.01 ? 0 : shown;
+              glow[cell] = lit;
+              const at = cell << 2;
+              if (lit <= 0) {
+                wasLit[cell] = 0;
+                data[at] = 0;
+                data[at + 1] = 0;
+                data[at + 2] = 0;
+                data[at + 3] = 0;
+                continue;
+              }
+              wasLit[cell] = 1;
+              if (row < nLitR0) nLitR0 = row;
+              if (row > nLitR1) nLitR1 = row;
+              if (column < nLitC0) nLitC0 = column;
+              if (column > nLitC1) nLitC1 = column;
+              if (lit > brightest) brightest = lit;
+              const rawRatio = (patch[cell] * (lit * glowAlpha + strength * waveAlpha)) * invCap;
+              let rawTanh;
+              if (rawRatio >= 3.5) rawTanh = 1;
+              else if (rawRatio <= -3.5) rawTanh = -1;
+              else {
+                const r2 = rawRatio * rawRatio;
+                rawTanh = (rawRatio * (27 + r2)) / (27 + 9 * r2);
+              }
+              const sBoost = strength * 1.15;
+              const lBoost = lit * 0.42;
+              const mixRaw = sBoost > lBoost ? sBoost : lBoost;
+              const waveMix = mixRaw > 1 ? 1 : mixRaw;
+              let packed = 0;
+              if (computePrism) {
+                const left = column > 0 ? height[cell - 1] : here;
+                const right = column < columns - 1 ? height[cell + 1] : here;
+                const above = hasAbove ? height[cell - columns] : here;
+                const below = hasBelow ? height[cell + columns] : here;
+                const gx = (right - left) * inv2CellW;
+                const gy = (below - above) * inv2CellH;
+                const slopeG = M.sqrt(gx * gx + gy * gy) * slopeScale;
+                const crestG = strength * crestScale;
+                const g = slopeG > crestG ? slopeG : crestG;
+                if (g > prismThreshold) {
+                  const amt = smooth((g - prismThreshold) * invPrismSpan);
+                  const level = M.round(amt * PRISM_LEVELS);
+                  if (level > 0) {
+                    const hx = here * 2.4;
+                    let hTanh;
+                    if (hx >= 3.5) hTanh = 1;
+                    else if (hx <= -3.5) hTanh = -1;
+                    else {
+                      const h2 = hx * hx;
+                      hTanh = (hx * (27 + h2)) / (27 + 9 * h2);
+                    }
+                    let hue = M.atan2(gy, gx + 1e-6) * bandScale + hTanh * 0.3;
+                    hue -= M.floor(hue);
+                    packed = (level << 5) | (M.floor(hue * HUE_LEVELS) & 31);
+                  }
+                }
+              }
+              data[at] = rawTanh <= 0 ? 0 : (rawTanh >= 1 ? 255 : (rawTanh * 255 + 0.5) | 0);
+              data[at + 1] = (waveMix * 255 + 0.5) | 0;
+              data[at + 2] = packed;
+              data[at + 3] = 255;
+            }
+          }
+          litR0 = nLitR0;
+          litR1 = nLitR1;
+          litC0 = nLitC0;
+          litC1 = nLitC1;
+          gpuParamsScratch.hasWave = brightest > 0;
+          if (rStart <= rEnd) {
+            dirtyRowRange.r0 = rStart;
+            dirtyRowRange.r1 = rEnd;
+            renderer.draw(eff, canvas.width / (columns * cellWidth), true, dirtyRowRange, gpuParamsScratch);
+          } else {
+            renderer.draw(eff, canvas.width / (columns * cellWidth), false, null, gpuParamsScratch);
+          }
+          staticDirty = false;
+          if (burst > 0) {
+            prismBurst = still ? 0 : burst * M.exp(-M.max(0.016, rawDt) / 0.38);
+            if (prismBurst < 0.015) prismBurst = 0;
+          }
+          glowing = brightest > 0;
+          if (!glowing && !waves.active()) {
+            glow.fill(0);
+            prismBurst = 0;
+          }
+          lastTick = tick;
+          lastDraw = now;
+          stale = false;
+          return;
+        }
+
         const needIdleRefresh =
           stale ||
           tick !== lastTick ||
           eff.dark !== lastIdleDark ||
           eff.alphaScale !== lastIdleAlphaScale ||
-          renderer.mode !== 'webgl2' ||
-          M.abs(now - lastIdleRefreshMs) >= (renderer.isSoftware ? 1000 : 500);
+          M.abs(now - lastIdleRefreshMs) >= 1000;
 
-        if (renderer.mode === 'webgl2' && !needIdleRefresh && !waveActive && !glowing && burst <= 0) {
-          renderer.draw(eff, canvas.width / (columns * cellWidth), false);
+        if (!needIdleRefresh && !waveActive && !glowing && burst <= 0) {
+          renderer.draw(eff, canvas.width / (columns * cellWidth));
           lastDraw = now;
           return;
         }
@@ -1648,7 +1883,6 @@ color = vec4(rgb * a, a);
         const tick7 = tick * 7;
         const drift = M.floor((seconds * RIPPLE.cloudDrift) / cellWidth);
         if (needIdleRefresh) {
-          for (const abs of cloudColumns.keys()) if (abs < drift) cloudColumns.delete(abs);
           lastIdleRefreshMs = now;
           lastIdleDark = eff.dark;
           lastIdleAlphaScale = eff.alphaScale;
@@ -1656,9 +1890,6 @@ color = vec4(rgb * a, a);
         const decay = still
           ? 0
           : (rawDt > 0 ? M.exp(-rawDt / RIPPLE.glowDecay) : (waveActive ? 1 : 0.88));
-        const idleAlpha = eff.dark ? RIPPLE.idleAlphaDark : RIPPLE.idleAlphaLight;
-        const themeScale = (eff.dark ? 1 : RIPPLE.lightAlphaScale) * eff.alphaScale;
-        const omega = (TAU / RIPPLE.breathPeriod) * seconds;
         const bs = M.sin(omega);
         const bc = M.cos(omega);
         const breathHalf = RIPPLE.breathDepth * 0.5;
@@ -1671,20 +1902,17 @@ color = vec4(rgb * a, a);
         const inv2CellW = 1 / (2 * cellWidth);
         const inv2CellH = 1 / (2 * cellHeight);
         const invPrismSpan = 1 / M.max(1e-4, 1 - prismThreshold);
-        const idleThemeScale = idleAlpha * themeScale;
         const height = waves.height;
         const { data } = renderer;
         if (drift !== lastDrift || cloudMaskDirty) {
-          if (drift !== lastDrift) {
-            lastDrift = drift;
-            for (let c = 0; c < columns; c++) {
-              colClouds[c] = cloudColumn(c + drift);
-            }
-          }
+          lastDrift = drift;
+          const driftUv = (drift * cellWidth) / 400;
           for (let r = 0; r < rows; r++) {
             const rb = r * columns;
+            const vUv = (r * cellHeight) / 400;
             for (let c = 0; c < columns; c++) {
-              const cf = colClouds[c][r];
+              const cn = sampleNoiseTex2D(noiseData2D, (c * cellWidth) / 400 + driftUv, vUv, 3);
+              const cf = 0.22 + 0.78 * smooth((cn - 0.595) * 5);
               const idx = rb + c;
               cloudFlat[idx] = cf;
               cloudMask[idx] = cf * mask[idx];
@@ -1983,6 +2211,74 @@ color = vec4(rgb * a, a);
     for (let k = 0; k < 3; k++) out[k] = a[k] + (b[k] - a[k]) * f;
     return out;
   }
+  const NOISE_TEX_SIZE = 128;
+  let cachedNoiseTexData = null;
+  function periodicSmoothNoise(x, y, period, seed) {
+    const x0 = M.floor(x);
+    const y0 = M.floor(y);
+    const fx = x - x0;
+    const fy = y - y0;
+    const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+    const sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+    const ix0 = ((x0 % period) + period) % period;
+    const iy0 = ((y0 % period) + period) % period;
+    const ix1 = ix0 + 1 === period ? 0 : ix0 + 1;
+    const iy1 = iy0 + 1 === period ? 0 : iy0 + 1;
+    const ox = seed * 31;
+    const oy = seed * 17;
+    const a = hash(ix0 + ox, iy0 + oy);
+    const b = hash(ix1 + ox, iy0 + oy);
+    const c = hash(ix0 + ox, iy1 + oy);
+    const d = hash(ix1 + ox, iy1 + oy);
+    const top = a + (b - a) * sx;
+    const bot = c + (d - c) * sx;
+    return top + (bot - top) * sy;
+  }
+  function getSharedNoiseTexData() {
+    if (cachedNoiseTexData) return cachedNoiseTexData;
+    const sz = NOISE_TEX_SIZE;
+    const inv = 1 / sz;
+    const out = new Uint8Array(sz * sz * 4);
+    for (let y = 0; y < sz; y++) {
+      const v = y * inv;
+      const rowOff = y * sz * 4;
+      for (let x = 0; x < sz; x++) {
+        const u = x * inv;
+        const r = 0.68 * periodicSmoothNoise(u * 4, v * 4, 4, 1) + 0.32 * periodicSmoothNoise(u * 8, v * 8, 8, 2);
+        const g = 0.68 * periodicSmoothNoise(u * 4, v * 4, 4, 5) + 0.32 * periodicSmoothNoise(u * 8, v * 8, 8, 6);
+        const b = 0.56 * periodicSmoothNoise(u * 6, v * 6, 6, 9) + 0.29 * periodicSmoothNoise(u * 12, v * 12, 12, 10) + 0.15 * periodicSmoothNoise(u * 24, v * 24, 24, 11);
+        const a = 0.57 * periodicSmoothNoise(u * 4, v * 4, 4, 13) + 0.29 * periodicSmoothNoise(u * 8, v * 8, 8, 14) + 0.14 * periodicSmoothNoise(u * 16, v * 16, 16, 15);
+        const i = rowOff + (x << 2);
+        out[i] = M.max(0, M.min(255, M.round(r * 255)));
+        out[i + 1] = M.max(0, M.min(255, M.round(g * 255)));
+        out[i + 2] = M.max(0, M.min(255, M.round(b * 255)));
+        out[i + 3] = M.max(0, M.min(255, M.round(a * 255)));
+      }
+    }
+    cachedNoiseTexData = out;
+    return out;
+  }
+  function sampleNoiseTex2D(data, u, v, ch) {
+    const sz = NOISE_TEX_SIZE;
+    const mask = sz - 1;
+    const fx = (u - M.floor(u)) * sz;
+    const fy = (v - M.floor(v)) * sz;
+    const x0 = fx | 0;
+    const y0 = fy | 0;
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const x1 = (x0 + 1) & mask;
+    const y1 = (y0 + 1) & mask;
+    const r0 = (y0 & mask) * sz;
+    const r1 = y1 * sz;
+    const c00 = data[((r0 + (x0 & mask)) << 2) + ch];
+    const c10 = data[((r0 + x1) << 2) + ch];
+    const c01 = data[((r1 + (x0 & mask)) << 2) + ch];
+    const c11 = data[((r1 + x1) << 2) + ch];
+    const top = c00 + (c10 - c00) * tx;
+    const bot = c01 + (c11 - c01) * tx;
+    return (top + (bot - top) * ty) * (1 / 255);
+  }
   const GLOW_VERT_SHADER = `#version 300 es
 void main() {
 vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
@@ -1990,6 +2286,7 @@ gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }`;
   const HORIZON_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
+uniform sampler2D uNoise;
 uniform vec2 uRes;
 uniform float uDpr;
 uniform float uTime;
@@ -2005,33 +2302,8 @@ uniform float uSpectrum;
 uniform float uSemantic;
 out vec4 outColor;
 
-float hash(vec2 p) {
-p = fract(p * vec2(123.34, 456.21));
-p += dot(p, p + 45.32);
-return fract(p.x * p.y);
-}
 float ign(vec2 p) {
 return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-float noise(vec2 p) {
-vec2 i = floor(p);
-vec2 f = fract(p);
-vec2 u = f * f * (3.0 - 2.0 * f);
-return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float fbm(vec2 p) {
-float v = 0.0;
-float a = 0.5714286;
-for (int i = 0; i < 3; i++) {
-v += a * noise(p);
-p = p * 2.03 + 17.1;
-a *= 0.5;
-}
-return v;
-}
-float fbm2(vec2 p) {
-return 0.6666667 * noise(p) + 0.3333333 * noise(p * 2.03 + 17.1);
 }
 float halftone(vec2 px, vec2 res, float y, float t, float cell, float msk) {
 float persp = 1.0 / (0.55 + y);
@@ -2126,23 +2398,30 @@ vec2 px = gl_FragCoord.xy / dprSafe;
 vec2 res = uRes / dprSafe;
 float t = uTime;
 float y = uv.y / reach;
-float waveA = sin(uv.x * 5.2 - t * 0.68);
-float waveB = sin(uv.x * 8.6 + t * 0.46 + 1.4);
+float waveA = sin(uv.x * 5.2 - t * 0.68 + y * 0.45);
+float waveB = sin(uv.x * 8.6 + t * 0.46 - y * 0.35 + 1.4);
 float curtain = 0.5 + 0.32 * waveA + 0.18 * waveB;
-float jut = (fbm(vec2(px.x / 220.0 + t * 0.18, t * 0.11)) - 0.5) * 0.68 + (waveA * 0.65 + waveB * 0.35) * 0.24;
-float h = y + stretch * (0.36 * jut + 0.11 * (fbm2(vec2(px.x / 90.0 - t * 0.21, t * 0.14 + 3.0)) - 0.5));
-float glow = exp(-max(h, 0.0) * max(h, 0.0) * 4.0) * (0.76 + 0.42 * curtain) * mix(0.35, 1.0, smoothstep(0.0, 0.3, uv.x) * (1.0 - smoothstep(0.7, 1.0, uv.x)));
+vec2 n1Uv = vec2(px.x * 0.00085 + t * 0.034 + y * 0.065, y * 0.105 + t * 0.022);
+vec2 n2Uv = vec2(px.x * 0.00145 - t * 0.038 - y * 0.048, y * 0.115 - t * 0.026 + 0.37);
+float curA = texture(uNoise, n1Uv).r;
+float curB = texture(uNoise, n2Uv).g;
+float jut = (curA - 0.5) * 0.64 + (waveA * 0.65 + waveB * 0.35) * 0.22;
+float h = y + stretch * (0.35 * jut + 0.10 * (curB - 0.5));
+float hp = 0.5 * (h + sqrt(h * h + 0.036));
+float glow = exp(-hp * hp * 4.0) * (0.76 + 0.42 * curtain) * mix(0.35, 1.0, smoothstep(0.0, 0.3, uv.x) * (1.0 - smoothstep(0.7, 1.0, uv.x)));
 if (glow < 0.001 && abs(uSurge) <= 0.0001) {
 outColor = vec4(0.0);
 return;
 }
 vec2 p = (px - res * 0.5) / max(res.y, 1.0);
-vec2 q = p + 0.09 * vec2(fbm2(p * 2.0 + vec2(t * 0.16, 0.0)), fbm2(p * 2.0 + vec2(3.1, -t * 0.13))) - 0.045;
-float basePhase = px.x / max(res.x, 1.0) * 0.9 + t * 0.15 + 0.22 * fbm2(q * 1.5);
+vec2 wSample = texture(uNoise, p * 0.28 + vec2(t * 0.024, -t * 0.019)).rg;
+vec2 q = p + 0.09 * (wSample - 0.5);
+vec4 qTex = texture(uNoise, q * 0.36 + vec2(t * 0.021, t * 0.015));
+float basePhase = px.x / max(res.x, 1.0) * 0.9 + t * 0.15 + 0.22 * qTex.r;
 float semId = floor(uSemantic + 0.001);
 float semW = semId > 0.5 ? clamp(1.0 - (uSemantic - semId) / 0.98, 0.0, 1.0) : 0.0;
 vec3 base = sm(spectrumBaseDark(uSpectrum, basePhase), 1.0, basePhase, semId, semW);
-float n = fbm(q * 3.0 + t * 0.16);
+float n = qTex.b;
 float field = (1.0 - exp(-1.8 * glow * (0.75 + 0.45 * n))) / (1.0 - exp(-1.8 * 1.2));
 vec3 dotPrismTint = vec3(0.0);
 float dotPrismMix = 0.0;
@@ -2154,7 +2433,7 @@ float chimePhase = 0.0;
 bool M = abs(uSpectrum - 5.0) < 0.5;
 float effPrism = M ? uPrism * 0.28 : uPrism;
 float pPhase = (uDark <= 0.5 || effPrism > 0.0001 || abs(uSurge) > 0.0001)
-? (uv.x * 1.18 - t * 0.18 + 0.28 * fbm2(q * 2.1 + vec2(0.0, t * 0.12)) + 0.14 * y)
+? (uv.x * 1.18 - t * 0.18 + 0.28 * qTex.g + 0.14 * y)
 : 0.0;
 if (effPrism > 0.0001 || abs(uSurge) > 0.0001) {
 vec3 pCol = sm(spectrumPrismDark(uSpectrum, pPhase), 1.0, pPhase, semId, semW);
@@ -2185,11 +2464,11 @@ dotBoost *= topFeather;
 float band = smoothstep(0.3, 0.55, field) * (1.0 - smoothstep(0.7, 0.98, field));
 float dotMsk = clamp(band * 0.8 * smoothstep(0.12, 0.32, -jut) + dotBoost, 0.0, 1.0);
 float dA = dotMsk > 0.001 ? halftone(px, res, uv.y, t, 7.0, dotMsk) : 0.0;
-float grain=hash(px+fract(t*7.)*91.)-.5;
+float grain = ign(gl_FragCoord.xy + fract(t * 3.7) * 53.0) - 0.5;
 vec3 c,dc;float a,da;
 if(uDark>.5){
 vec3 fill=base*(1.+.28*hot)*mix(.92,1.24,uIntensity);
-c=fill+grain*.024;dc=min(fill*1.6,1.);
+c=fill+grain*.018;dc=min(fill*1.6,1.);
 if(dotPrismMix>.0001)dc=mix(dc,min(dotPrismTint*1.22+.08,1.),dotPrismMix);
 float breathMod=mix(.68,1.24,clamp(uIntensity,0.,1.));
 a=clamp(field*.56*breathMod*uPresence,0.,1.);
@@ -2210,7 +2489,7 @@ inkRgb = mix(inkRgb, chimeInk, clamp(chimeWave * 0.86, 0.0, 0.90));
 }
 vec3 hotAnchor = mix(M ? MONO_LIGHT_LO : (uSpectrum > 0.5 && uSpectrum < 1.5 ? DAY_SIENNA : DAY_COBALT * 0.84 + DAY_IRIS * 0.16), washBase * 0.88, semW);
 inkRgb = mix(inkRgb, hotAnchor, hot * 0.24);
-c = clamp(inkRgb + grain * 0.022, 0.0, 1.0);
+c = clamp(inkRgb + grain * 0.018, 0.0, 1.0);
 dc = clamp(mix(washBase * 0.86, prismInk * 0.92, clamp(0.26 + dotPrismMix * 0.68, 0.0, 0.90)), 0.0, 1.0);
 float effPres = pow(clamp(uPresence, 0.0, 1.0), 0.68);
 float washGain = mix(1.02, 1.62, clamp(uIntensity, 0.0, 1.0));
@@ -2224,8 +2503,8 @@ if (outAlpha > 0.0006) {
 vec2 dp = gl_FragCoord.xy + fract(t * 1.7) * vec2(37.0, 19.0);
 vec3 d3 = vec3(ign(dp) - ign(dp.yx + vec2(11.3, 27.1)), ign(dp + vec2(17.1, 31.7)) - ign(dp.yx + vec2(43.9, 7.3)), ign(dp + vec2(53.3, 13.9)) - ign(dp.yx + vec2(29.7, 61.1)));
 float dF = smoothstep(0.0006, 0.008, outAlpha);
-outAlpha = clamp(outAlpha + d3.x * (0.85 / 255.0) * dF, 0.0, 1.0);
-premulRgb = clamp(premulRgb + d3 * (1.15 / 255.0) * dF, vec3(0.0), vec3(outAlpha));
+outAlpha = clamp(outAlpha + d3.x * (1.0 / 255.0) * dF, 0.0, 1.0);
+premulRgb = clamp(premulRgb + d3 * (1.35 / 255.0) * dF, vec3(0.0), vec3(outAlpha));
 }
 outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
 }`;
@@ -2237,6 +2516,7 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     if (!gl || gl.isContextLost?.()) return null;
     const isSoftware = isSoftwareWebGL(gl);
     let program = null;
+    let noiseTex = null;
     let lastW = -1;
     let lastH = -1;
     let lastDpr = -1;
@@ -2256,7 +2536,9 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
     }
     function free() {
       if (program) gl.deleteProgram(program);
+      if (noiseTex) gl.deleteTexture(noiseTex);
       program = null;
+      noiseTex = null;
     }
     function build() {
       free();
@@ -2272,9 +2554,18 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
         throw new Error(gl.getProgramInfoLog(program) || 'glow program link error');
       }
       gl.useProgram(program);
-      for (const name of ['uRes', 'uDpr', 'uTime', 'uDark', 'uReach', 'uIntensity', 'uStretch', 'uPresence', 'uPrism', 'uSurge', 'uSpeed', 'uSpectrum', 'uSemantic']) {
+      for (const name of ['uNoise', 'uRes', 'uDpr', 'uTime', 'uDark', 'uReach', 'uIntensity', 'uStretch', 'uPresence', 'uPrism', 'uSurge', 'uSpeed', 'uSpectrum', 'uSemantic']) {
         u[name] = gl.getUniformLocation(program, name);
       }
+      noiseTex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, NOISE_TEX_SIZE, NOISE_TEX_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, getSharedNoiseTexData());
+      gl.uniform1i(u.uNoise, 0);
       gl.uniform1f(u.uStretch, 0.6);
       lastW = -1;
       lastH = -1;
@@ -2353,74 +2644,99 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
   function createBrandHorizon2DRenderer(canvas) {
     const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
     if (!ctx) return null;
+    const doc = canvas.ownerDocument;
+    const offCanvas = doc && typeof doc.createElement === 'function' ? doc.createElement('canvas') : null;
+    const offCtx = offCanvas && typeof offCanvas.getContext === 'function' ? offCanvas.getContext('2d') : null;
+    const canOffscreen = Boolean(offCtx && typeof ctx.drawImage === 'function' && typeof ctx.clearRect === 'function');
+    const noiseData = getSharedNoiseTexData();
     let image = null;
     let pixels = null;
+    let bufW = 0;
+    let bufH = 0;
     const prismRgb = [0, 0, 0];
     const surgeRgb = [0, 0, 0];
     const toneRgb = [0, 0, 0];
-    function ensureImage(w, h) {
-      if (!image || image.width !== w || image.height !== h) {
-        image = ctx.createImageData(w, h);
+    function ensureImage(targetCtx, w, h) {
+      if (!image || bufW !== w || bufH !== h) {
+        if (canOffscreen && targetCtx === offCtx) {
+          offCanvas.width = w;
+          offCanvas.height = h;
+        }
+        image = targetCtx.createImageData(w, h);
         pixels = new Uint32Array(image.data.buffer);
+        bufW = w;
+        bufH = h;
       }
     }
     return {
       mode: '2d',
+      isSoftware: true,
       build() {},
       clear() {
         if (typeof ctx.clearRect === 'function') {
           ctx.clearRect(0, 0, canvas.width || 0, canvas.height || 0);
         } else if (canvas.width > 0 && canvas.height > 0) {
-          ensureImage(canvas.width, canvas.height);
+          ensureImage(ctx, canvas.width, canvas.height);
           pixels.fill(0);
           ctx.putImageData(image, 0, 0);
         }
       },
       draw(w, h, dpr, timeSec, dark, intensity, presence, reach = DEFAULT_HORIZON_AURA.reach, prism = 0, surge = 0, speed = 1, spectrumCode = 0, semanticCode = 0) {
         if (!w || !h) return;
-        ensureImage(w, h);
+        const targetCtx = canOffscreen ? offCtx : ctx;
+        const bw = canOffscreen ? M.max(48, M.min(160, M.round(w / 3.5))) : w;
+        const bh = canOffscreen ? M.max(32, M.min(96, M.round(h / 3.5))) : h;
+        ensureImage(targetCtx, bw, bh);
         pixels.fill(0);
-        const { max, min, sin, exp, pow, round, abs, floor, sqrt, log } = M;
-        const cl01 = (v) => max(0, min(1, v));
-        const cl255 = (v) => round(min(255, max(0, v))) & 255;
+        const { max, min, sin, exp, pow, round, abs, sqrt } = M;
+        const cl01 = (v) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
+        const cl255 = (v) => (v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0);
         const sTone = (dk, ph, out) => sampleHorizonTone2D(spectrumCode, semanticCode, dk, ph, out);
         const rEff = max(0.01, reach);
-        const stretchScale = 1 + 0.08 * (speed - 1);
+        const stretchScale = 0.6 * (1 + 0.08 * (speed - 1));
         const surgeUp = max(0, surge);
         const effPrism = spectrumCode === 5 ? prism * 0.28 : prism;
         const hasPrism = effPrism > 0.0001;
         const hasSurge = abs(surge) > 0.0001;
         const customMode = spectrumCode > 0 || semanticCode > 0;
-        const dprS = max(0.5, dpr);
+        const dprS = max(0.2, dpr);
         const cssW = w / dprS;
-        const cssH = h / dprS;
-        const step = max(1, round(dpr));
+        const invBw = 1 / bw;
+        const invBh = 1 / bh;
         const effPresL = dark ? presence : pow(cl01(presence), 0.68);
         const washGainL = dark ? 1 : (1.02 + 0.60 * cl01(intensity));
         const darkBreathMod = dark ? (0.68 + 0.56 * cl01(intensity)) : 1;
-        for (let py = 0; py < h; py += step) {
-          const uvY = 1 - py / h;
+        const maxYNorm = 1.56 + 0.22 * surgeUp;
+        const invNorm = 1 / (1 - exp(-1.8 * 1.2));
+        for (let py = 0; py < bh; py++) {
+          const uvY = 1 - (py + 0.5) * invBh;
           const yNorm = uvY / rEff;
-          if (yNorm > 1.48 + 0.25 * surgeUp) continue;
-          const persp = 1 / (0.55 + uvY);
-          const gyBase = cssH * log(0.55 + uvY);
-          for (let px = 0; px < w; px += step) {
-            const uvX = px / w;
-            const cssX = px / dprS;
-            const waveA = sin(uvX * 5.2 - timeSec * 0.68);
-            const waveB = sin(uvX * 8.6 + timeSec * 0.46 + 1.4);
+          if (yNorm > maxYNorm) continue;
+          const topFeather = 1 - smooth((yNorm - (1.15 + 0.14 * surgeUp)) / (0.43 + 0.08 * surgeUp));
+          if (topFeather <= 0.001) continue;
+          const rowOff = py * bw;
+          const ny1 = yNorm * 0.105 + timeSec * 0.022;
+          const ny2 = yNorm * 0.115 - timeSec * 0.026 + 0.37;
+          for (let px = 0; px < bw; px++) {
+            const uvX = (px + 0.5) * invBw;
+            const cssX = uvX * cssW;
+            const waveA = sin(uvX * 5.2 - timeSec * 0.68 + yNorm * 0.45);
+            const waveB = sin(uvX * 8.6 + timeSec * 0.46 - yNorm * 0.35 + 1.4);
             const curtain = 0.5 + 0.32 * waveA + 0.18 * waveB;
-            const jut = (valueNoise(cssX / 220 + timeSec * 0.18, timeSec * 0.11) - 0.5) * 0.68 + (waveA * 0.65 + waveB * 0.35) * 0.24;
-            const hJut = max(0, yNorm + 0.25 * stretchScale * jut);
-            const edgeFade = (uvX < 0.3 ? 0.35 + 0.65 * smooth(uvX / 0.3) : uvX > 0.7 ? 0.35 + 0.65 * smooth((1 - uvX) / 0.3) : 1);
-            const gVal = exp(-hJut * hJut * 4.0) * (0.76 + 0.42 * curtain) * edgeFade;
-            let field = dark
-              ? min(1, gVal * 1.12 * darkBreathMod * presence)
-              : min(1, gVal * 1.12);
-            if (!hasSurge && (dark ? field < 0.008 : field * effPresL < 0.008)) continue;
-            const mixSky = 0.5 + 0.5 * sin(uvX * 3.2 + timeSec * 0.48);
-            const pPhase = uvX * 1.18 - timeSec * 0.18 + 0.28 * valueNoise(uvX * 3.1 + 1.7, yNorm * 1.6 - timeSec * 0.12) + 0.14 * yNorm;
-            let baseR, baseG, baseB, dotR = 0, dotG = 0, dotB = 0;
+            const curA = sampleNoiseTex2D(noiseData, cssX * 0.00085 + timeSec * 0.034 + yNorm * 0.065, ny1, 0);
+            const curB = sampleNoiseTex2D(noiseData, cssX * 0.00145 - timeSec * 0.038 - yNorm * 0.048, ny2, 1);
+            const jut = (curA - 0.5) * 0.64 + (waveA * 0.65 + waveB * 0.35) * 0.22;
+            const hRaw = yNorm + stretchScale * (0.35 * jut + 0.10 * (curB - 0.5));
+            const hp = 0.5 * (hRaw + sqrt(hRaw * hRaw + 0.036));
+            const edgeFade = uvX < 0.3 ? 0.35 + 0.65 * smooth(uvX / 0.3) : uvX > 0.7 ? 0.35 + 0.65 * smooth((1 - uvX) / 0.3) : 1;
+            const gVal = exp(-hp * hp * 4.0) * (0.76 + 0.42 * curtain) * edgeFade;
+            if (!hasSurge && gVal < 0.002) continue;
+            const nCloud = sampleNoiseTex2D(noiseData, uvX * 0.55 + timeSec * 0.021, uvY * 0.55 + timeSec * 0.015, 2);
+            let field = ((1 - exp(-1.8 * gVal * (0.75 + 0.45 * nCloud))) * invNorm) * topFeather;
+            if (!hasSurge && (dark ? field < 0.006 : field * effPresL < 0.006)) continue;
+            const mixSky = 0.5 + 0.5 * sin(uvX * 3.2 + timeSec * 0.48 + nCloud * 0.9);
+            const pPhase = uvX * 1.18 - timeSec * 0.18 + 0.28 * curB + 0.14 * yNorm;
+            let baseR, baseG, baseB;
             if (dark) {
               if (customMode) {
                 sTone(true, uvX * 0.8 + timeSec * 0.12, toneRgb);
@@ -2448,12 +2764,7 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
               baseR = toneRgb[0] + (prismRgb[0] - toneRgb[0]) * dichroicW;
               baseG = toneRgb[1] + (prismRgb[1] - toneRgb[1]) * dichroicW;
               baseB = toneRgb[2] + (prismRgb[2] - toneRgb[2]) * dichroicW;
-              const dotMix = min(0.9, 0.26 + ep2 * 0.64);
-              dotR = (customMode ? toneRgb[0] * 0.86 : 32) * (1 - dotMix) + prismRgb[0] * 0.92 * dotMix;
-              dotG = (customMode ? toneRgb[1] * 0.86 : 85) * (1 - dotMix) + prismRgb[1] * 0.92 * dotMix;
-              dotB = (customMode ? toneRgb[2] * 0.86 : 202) * (1 - dotMix) + prismRgb[2] * 0.92 * dotMix;
             }
-            let dotBoost = 0;
             if (hasPrism || hasSurge) {
               if (dark && hasPrism) {
                 sTone(true, pPhase + 0.18, prismRgb);
@@ -2471,8 +2782,8 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
                 const xSpan = smooth(uvX / 0.22) * (1 - smooth((uvX - 0.78) / 0.22));
                 const frontY = 1.15 * (1 - pow(1 - sp, 1.45)) - 0.15 * xRel * xRel + 0.06 * jut;
                 const dy = yNorm - frontY;
-                const arc = (dy >= 0 ? exp(-dy * dy * 24) : exp(-dy * dy * 5.2)) * sEnv * xSpan;
-                field = min(1, field + arc * 0.52 * (dark ? presence : 1));
+                const arc = (dy >= 0 ? exp(-dy * dy * 24) : exp(-dy * dy * 5.2)) * sEnv * xSpan * topFeather;
+                field = min(1, field + arc * 0.52);
                 sTone(dark, pPhase + dy * 1.3 - sp * 0.35, surgeRgb);
                 const leadR = customMode ? surgeRgb[0] : (dark ? 92 : 37);
                 const leadG = customMode ? surgeRgb[1] : (dark ? 198 : 99);
@@ -2481,7 +2792,6 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
                 baseR += (leadR * 0.34 + surgeRgb[0] * 0.66 - baseR) * wArc;
                 baseG += (leadG * 0.34 + surgeRgb[1] * 0.66 - baseG) * wArc;
                 baseB += (leadB * 0.34 + surgeRgb[2] * 0.66 - baseB) * wArc;
-                dotBoost += arc * 0.58 * (dark ? presence : 1);
               } else if (surge < -0.0001) {
                 const cp = min(1, -surge);
                 const cEnv = sin(cp * M.PI) * (1 - 0.28 * cp);
@@ -2492,8 +2802,8 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
                 const setY = 0.70 * pow(1 - cp, 1.35) + 0.04;
                 const dsy = yNorm - setY;
                 const vSet = exp(-dsy * dsy * 13.5) * (1 - smooth((yNorm - 1.05) / 0.3));
-                const chime = hRip * vSet * cEnv;
-                field = min(1, field + chime * 0.46 * (dark ? presence : 1));
+                const chime = hRip * vSet * cEnv * topFeather;
+                field = min(1, field + chime * 0.46);
                 sTone(dark, uvX * 1.5 + rx * 2 - cp * 0.35, surgeRgb);
                 const cr = customMode ? surgeRgb[0] : (dark ? (214 * 0.78 + surgeRgb[0] * 0.22) : (2 * 0.55 + surgeRgb[0] * 0.45));
                 const cg = customMode ? surgeRgb[1] : (dark ? (238 * 0.78 + surgeRgb[1] * 0.22) : (132 * 0.55 + surgeRgb[1] * 0.45));
@@ -2502,57 +2812,48 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
                 baseR += (cr - baseR) * wChime;
                 baseG += (cg - baseG) * wChime;
                 baseB += (cb - baseB) * wChime;
-                dotBoost += chime * 0.42 * (dark ? presence : 1);
               }
             }
-            if (dark ? field < 0.008 : field * effPresL < 0.008) continue;
-            const gx = (cssX - cssW * 0.5) * persp;
-            const gy = gyBase + 10 * sin(gx * 0.007 + timeSec * 0.42) - timeSec * 1.4;
-            const cellX = gx / 7 - floor(gx / 7) - 0.5;
-            const cellY = gy / 7 - floor(gy / 7) - 0.5;
-            const dist = sqrt(cellX * cellX + cellY * cellY);
-            const band = min(1, smooth((field - 0.25) / 0.25) * (1 - smooth((field - 0.72) / 0.26)) + dotBoost);
-            let fillA, dotA, R, G, B;
+            let outA, R, G, B;
+            const dither = (((px * 73 + py * 149) & 15) / 15 - 0.5) * 1.4;
             if (dark) {
-              dotA = dist < 0.26 ? (1 - smooth((dist - 0.12) / 0.14)) * band * 0.65 : 0;
-              fillA = field * 0.48;
-              const dLift = spectrumCode === 5 ? 36 : 56;
-              R = cl255(baseR + dotA * (spectrumCode === 5 ? 36 : 72));
-              G = cl255(baseG + dotA * dLift);
-              B = cl255(baseB + dotA * (spectrumCode === 5 ? 38 : 24));
+              const hot = 0.75 * smooth((field - 0.65) / 0.35);
+              const gain = (1 + 0.28 * hot) * (0.92 + 0.32 * cl01(intensity));
+              outA = cl01(field * 0.56 * darkBreathMod * presence);
+              R = cl255(baseR * gain + dither);
+              G = cl255(baseG * gain + dither);
+              B = cl255(baseB * gain + dither);
             } else {
-              fillA = min(0.84, field * 0.66 * washGainL * effPresL);
-              dotA = dist < 0.24 ? min(0.88, (1 - smooth((dist - 0.14) / 0.1)) * band * (0.52 + 0.44 * sqrt(fillA)) * effPresL) : 0;
+              outA = min(0.84, field * 0.66 * washGainL * effPresL);
               const hotL = 0.24 * smooth((field - 0.65) / 0.35);
               const ancR = customMode ? baseR * 0.85 : 46;
               const ancG = customMode ? baseG * 0.85 : 92;
               const ancB = customMode ? baseB * 0.85 : 235;
-              const inkR = baseR * (1 - hotL) + ancR * hotL;
-              const inkG = baseG * (1 - hotL) + ancG * hotL;
-              const inkB = baseB * (1 - hotL) + ancB * hotL;
-              const compA = fillA + dotA * (1 - fillA);
-              if (compA <= 0.002) continue;
-              const wFill = (fillA * (1 - dotA)) / compA;
-              const wDot = dotA / compA;
-              R = cl255(inkR * wFill + dotR * wDot);
-              G = cl255(inkG * wFill + dotG * wDot);
-              B = cl255(inkB * wFill + dotB * wDot);
+              R = cl255(baseR * (1 - hotL) + ancR * hotL + dither);
+              G = cl255(baseG * (1 - hotL) + ancG * hotL + dither);
+              B = cl255(baseB * (1 - hotL) + ancB * hotL + dither);
             }
-            const outA = cl01(fillA + dotA * (1 - fillA));
-            const A = round(outA * 255) & 255;
+            const A = round(cl01(outA + dither * (0.6 / 255)) * 255) & 255;
             if (A === 0) continue;
-            const packed = LITTLE_ENDIAN ? ((A << 24) | (B << 16) | (G << 8) | R) >>> 0 : ((R << 24) | (G << 16) | (B << 8) | A) >>> 0;
-            for (let sy = 0; sy < step && py + sy < h; sy++) {
-              const rowOff = (py + sy) * w + px;
-              for (let sx = 0; sx < step && px + sx < w; sx++) {
-                pixels[rowOff + sx] = packed;
-              }
-            }
+            pixels[rowOff + px] = LITTLE_ENDIAN ? ((A << 24) | (B << 16) | (G << 8) | R) >>> 0 : ((R << 24) | (G << 16) | (B << 8) | A) >>> 0;
           }
         }
-        ctx.putImageData(image, 0, 0);
+        targetCtx.putImageData(image, 0, 0);
+        if (canOffscreen) {
+          ctx.clearRect(0, 0, w, h);
+          ctx.imageSmoothingEnabled = true;
+          try { ctx.imageSmoothingQuality = 'high'; } catch {}
+          ctx.drawImage(offCanvas, 0, 0, bw, bh, 0, 0, w, h);
+        }
       },
-      dispose() {},
+      dispose() {
+        if (offCanvas) {
+          offCanvas.width = 0;
+          offCanvas.height = 0;
+        }
+        image = null;
+        pixels = null;
+      },
     };
   }
   function expClamp(v) {

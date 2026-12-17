@@ -112,12 +112,13 @@
     return null;
   }
 
-  function isConvRunning(skipSyncVis = false, scopeEl = null) {
+  function isConvRunning(skipSyncVis = false, scopeEl = null, fromAnimLoop = false) {
     if (typeof document === 'undefined') return false;
     const scope = scopeEl && typeof scopeEl.querySelectorAll === 'function' ? scopeEl : document;
     const now = readNowMs();
+    const ttl = fromAnimLoop ? 500 : 200;
     let entry = runningCacheByScope ? runningCacheByScope.get(scope) : null;
-    if (entry && entry.epoch === cacheEpoch && entry.at >= 0 && M.abs(now - entry.at) < 200) {
+    if (entry && entry.epoch === cacheEpoch && entry.at >= 0 && M.abs(now - entry.at) < ttl) {
       return entry.val;
     }
     if (entry && isLiveMatchedIndicator(entry.el, RUNNING_SEL, skipSyncVis, scope)) {
@@ -144,12 +145,13 @@
     return running;
   }
 
-  function isAwaitingDecision(skipSyncVis = false, scopeEl = null) {
+  function isAwaitingDecision(skipSyncVis = false, scopeEl = null, fromAnimLoop = false) {
     if (typeof document === 'undefined') return false;
     const scope = scopeEl && typeof scopeEl.querySelectorAll === 'function' ? scopeEl : document;
     const now = readNowMs();
+    const ttl = fromAnimLoop ? 800 : 400;
     let entry = decisionCacheByScope ? decisionCacheByScope.get(scope) : null;
-    if (entry && entry.epoch === cacheEpoch && entry.at >= 0 && M.abs(now - entry.at) < 400) {
+    if (entry && entry.epoch === cacheEpoch && entry.at >= 0 && M.abs(now - entry.at) < ttl) {
       return entry.val;
     }
     if (entry && isLiveMatchedIndicator(entry.el, DECISION_SEL, skipSyncVis, scope)) {
@@ -175,10 +177,11 @@
   }
 
   const ERR_SEL = '.ag-cs-thinking-spark[data-state="error"], [data-testid="agent-error"], [role="alert"][data-error="true"]';
-  function consumeFreshDomError(convView) {
+  function consumeFreshDomError(convView, fromAnimLoop = false) {
     if (!seenErrorNodes || typeof document === 'undefined') return false;
     const now = readNowMs();
-    if (cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < 400) return false;
+    const ttl = fromAnimLoop ? 800 : 400;
+    if (cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < ttl) return false;
     cachedErrorAt = now;
     const scope = convView || document;
     if (typeof scope.querySelector === 'function') {
@@ -496,9 +499,9 @@
       if (!convAura || !convAura.host || !convAura.host.isConnected) return 'off';
       const skipSyncVis = !!(fromAnimLoop && lastFullVisAt >= 0 && M.abs(now - lastFullVisAt) < 2000);
       const scope = convAura.convView || null;
-      const runningNow = isConvRunning(skipSyncVis, scope);
-      const awaitingNow = externalAwaiting !== null ? !!(externalAwaiting) : isAwaitingDecision(skipSyncVis, scope);
-      const freshErr = externalErrorPending || (!runningNow && consumeFreshDomError(scope));
+      const runningNow = isConvRunning(skipSyncVis, scope, fromAnimLoop);
+      const awaitingNow = externalAwaiting !== null ? !!(externalAwaiting) : isAwaitingDecision(skipSyncVis, scope, fromAnimLoop);
+      const freshErr = externalErrorPending || (!runningNow && consumeFreshDomError(scope, fromAnimLoop));
       if (externalErrorPending) externalErrorPending = false;
 
       if (freshErr) {
@@ -824,7 +827,7 @@
         if (isH()) return releaseBacking();
         const h = parentH > 0 ? M.max(1, M.round(parentH * CONV_AURA_HEIGHT_RATIO)) : 0;
         const rawDpr = (typeof window !== 'undefined' && Number(window.devicePixelRatio)) || 1;
-        const dprScale = state.glow?.isSoftware ? 0.32 : 0.45;
+        const dprScale = (state.glow?.isSoftware || state.glow?.mode === '2d') ? 0.32 : 0.45;
         const dpr = rippleCore?.resolveHorizonDpr ? rippleCore.resolveHorizonDpr(rawDpr, dprScale) : M.min(rawDpr, 1) * dprScale;
         const need = bkRel || (w > 0 && h > 0 && (!glowCanvas.width || !glowCanvas.height));
         if (!need && w === state.width && h === state.height && dpr === state.dpr) return;
@@ -919,7 +922,7 @@
         }
 
         // Split-Rate 300Hz VSync throttle; on real WebGL2 with explicit targetFps (minGap>0), drive smooth VSync 60fps for active phases and ~30fps (33ms) for pre-sleep settling phases
-        const isSw = Boolean(state.glow?.isSoftware);
+        const isSw = Boolean(state.glow?.isSoftware || state.glow?.mode === '2d');
         const isGpuGlow = !!(state.glow && state.glow.mode === 'webgl2');
         const minGap = isGpuGlow && typeof getMinFrameGapMs === 'function' ? Number(getMinFrameGapMs() || 0) : 0;
         const smoothGpu = isGpuGlow && minGap > 0;
@@ -958,9 +961,9 @@
 
         if (!bypassThrottle && allowLivingFlow && effectiveMinGap > 0 && lastGpuDrawAt > 0 && now - lastGpuDrawAt < effectiveMinGap) {
           const rem = M.max(4, M.ceil(effectiveMinGap - (now - lastGpuDrawAt)));
-          if (smoothActiveGpu && rem <= 12) { wake(false); return; }
+          if (rem <= 66 || typeof setTimeout !== 'function') { wake(false); return; }
           clearTimeout(state.timer);
-          state.timer = setTimeout(() => wake(false), smoothActiveGpu ? M.max(4, rem - 2) : rem);
+          state.timer = setTimeout(() => wake(false), M.max(8, rem - 4));
           return;
         }
 
@@ -1043,8 +1046,8 @@
           nextDelay = M.min(nextDelay, M.max(20, CONV_AURA_IDLE_SLEEP_MS - phaseElapsed + 4));
         }
         clearTimeout(state.timer);
-        if (smoothActiveGpu && nextDelay <= 18) { wake(false); return; }
-        state.timer = setTimeout(() => wake(false), smoothActiveGpu ? M.max(8, nextDelay - 2) : nextDelay);
+        if (nextDelay <= 66 || typeof setTimeout !== 'function') { wake(false); return; }
+        state.timer = setTimeout(() => wake(false), M.max(12, nextDelay - 4));
         } finally {
           try { G.__agPerfProbe?.recordSpan?.('convAura.draw', readNowMs() - _perfT0); } catch {}
         }
