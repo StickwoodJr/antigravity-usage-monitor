@@ -218,11 +218,81 @@ test('DevToolsActivePort parsing, cross-platform discovery (2.0 + IDE), and stri
     }),
     false
   );
+  // Antigravity 2.41.1+ serves main desktop windows over loopback HTTP as well as HTTPS
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      title: 'Missing Top Bar UI Bug - Usage Monitor - Antigravity',
+      url: 'http://127.0.0.1:34265/c/b322d0a7-79f9-4ec3-9b11-5a8034f1a01e',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:53924/devtools/page/http-main-1',
+    }),
+    true
+  );
   assert.equal(
     isAntigravityMainPageTarget({
       type: 'page',
       url: 'http://127.0.0.1:51234/',
       webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/http1',
+    }),
+    true
+  );
+  // Reject non-main loopback HTTP pages (IDE extension chat, sidecar/standalone monitor, OmniServer, launchpad, non-loopback)
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      url: 'http://127.0.0.1:41362/c/11111111-2222-3333-4444-555555555555?extensionView=true',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ext-chat',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      title: 'Usage Monitor',
+      url: 'http://127.0.0.1:40673/?conversationId=11111111-2222-3333-4444-555555555555',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/sidecar',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      title: 'Usage & Speed Monitor',
+      url: 'http://127.0.0.1:49999/',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/standalone',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      url: 'http://127.0.0.1:51234/viewer?file=test.md',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/omni-viewer',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      title: 'Launchpad',
+      url: 'http://127.0.0.1:51234/launchpad',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/launchpad',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      url: 'http://example.com:51234/',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/non-loopback',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityMainPageTarget({
+      type: 'page',
+      url: 'data:text/html;charset=utf-8,<html></html>',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:53924/devtools/page/loading',
     }),
     false
   );
@@ -7519,5 +7589,133 @@ test('closeEfficiencyComparison clicks Close Usage Efficiency (direct aria-label
     if (globalThis.window && globalThis.window[WINDOW_OVERLAY_KEY]) {
       delete globalThis.window[WINDOW_OVERLAY_KEY];
     }
+  }
+});
+
+test('Antigravity 2.41.1+ HTTP loopback main target is discovered, injected, and dynamically whitelisted on the bridge HTTP server', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'um-http-main-target-'));
+  const portFile = path.join(tmpDir, 'DevToolsActivePort');
+  let cdpPort = 0;
+  let injectedHttpTarget = 0;
+
+  const cdpServer = http.createServer((req, res) => {
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          {
+            id: 'LOADING-1',
+            type: 'page',
+            title: 'data:text/html',
+            url: 'data:text/html;charset=utf-8,<html></html>',
+            webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/LOADING-1`,
+          },
+          {
+            id: 'MAIN-HTTP-1',
+            type: 'page',
+            title: 'Missing Top Bar UI Bug - Usage Monitor - Antigravity',
+            url: 'http://127.0.0.1:34265/c/b322d0a7-79f9-4ec3-9b11-5a8034f1a01e',
+            webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/MAIN-HTTP-1`,
+          },
+          {
+            id: 'SIDECAR-1',
+            parentId: 'MAIN-HTTP-1',
+            type: 'iframe',
+            title: 'plugin://usage-monitor--panel-40673/?conversationId=b322d0a7-79f9-4ec3-9b11-5a8034f1a01e',
+            url: 'plugin://usage-monitor--panel-40673/?conversationId=b322d0a7-79f9-4ec3-9b11-5a8034f1a01e',
+            webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/SIDECAR-1`,
+          },
+        ])
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => cdpServer.listen(0, '127.0.0.1', resolve));
+  cdpPort = cdpServer.address().port;
+  fs.writeFileSync(portFile, `${cdpPort}\n/devtools/browser/test\n`, 'utf8');
+
+  let controller = null;
+  try {
+    controller = createWindowBridgeController({
+      env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: portFile },
+      platform: 'win32',
+      handleApiRequest: async (pathname) => ({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, pathname }),
+      }),
+      readAssetFn: async (name) => (name === 'app.js' ? '/* app */' : '/* css */'),
+      getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'dual' }),
+      getBundleVersionFn: () => 'v241',
+      getLocalHubPortsFn: () => ({
+        allPorts: new Set([41000]),
+        httpPorts: new Set([41000]),
+        httpsPorts: new Set(),
+        csrfTokens: new Set(['local-csrf']),
+      }),
+      WebSocketImpl: class FakeCdpWs {
+        constructor(wsUrl) {
+          this.wsUrl = wsUrl;
+          this._listeners = new Map();
+          queueMicrotask(() => this._emit('open', {}));
+        }
+        addEventListener(type, fn) {
+          if (!this._listeners.has(type)) this._listeners.set(type, []);
+          this._listeners.get(type).push(fn);
+        }
+        _emit(type, ev) {
+          for (const fn of this._listeners.get(type) || []) fn(ev);
+        }
+        send(raw) {
+          const msg = JSON.parse(raw);
+          const expr = String(msg?.params?.expression || '');
+          let value = { alive: false, dockKind: '', visible: true };
+          if (expr.includes('window.__APP_CONFIG__')) {
+            value = {
+              origin: 'http://127.0.0.1:34265',
+              title: 'Missing Top Bar UI Bug - Usage Monitor - Antigravity',
+              csrfToken: '',
+              observedCsrfToken: '',
+              appConfig: {},
+            };
+          } else if (expr.includes('/* app */')) {
+            injectedHttpTarget += 1;
+            value = { alive: true, dockKind: 'flow', visible: true };
+          }
+          queueMicrotask(() => {
+            this._emit('message', {
+              data: JSON.stringify({ id: msg.id, result: { result: { value } } }),
+            });
+          });
+        }
+        close() {}
+      },
+    });
+
+    const syncRes = await controller.syncAllWindows({ forceReinject: true });
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.targets, 1);
+    assert.equal(syncRes.aliveCount, 1);
+    assert.equal(injectedHttpTarget, 1);
+
+    const { port, token } = await controller.ensureBridgeServer();
+    // Discovered HTTP main window origin is dynamically allowed
+    const okRes = await fetch(`http://127.0.0.1:${port}/api/telemetry`, {
+      headers: { Origin: 'http://127.0.0.1:34265', 'X-Usage-Monitor-Token': token },
+    });
+    assert.equal(okRes.status, 200);
+
+    // Unassociated arbitrary HTTP loopback origin remains strictly forbidden
+    const badRes = await fetch(`http://127.0.0.1:${port}/api/telemetry`, {
+      headers: { Origin: 'http://127.0.0.1:59999', 'X-Usage-Monitor-Token': token },
+    });
+    assert.equal(badRes.status, 403);
+  } finally {
+    await controller?.stop?.().catch(() => {});
+    cdpServer.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

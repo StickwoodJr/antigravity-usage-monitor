@@ -478,10 +478,17 @@ export function parseDevToolsPortFile(rawText) {
 
 const IDE_WORKBENCH_URL_RE =
   /^vscode-file:\/\/vscode-app\/.+\/workbench(?:\.esm|-jetski-agent)?\.html(?:[?#]|$)/i;
+const LOOPBACK_APP_URL_RE =
+  /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i;
+const EXCLUDED_LOOPBACK_PAGE_PATH_RE =
+  /^\/(?:viewer|sandbox|stream|api|launchpad(?:\.html)?)(?:\/|$)/i;
+const EXCLUDED_LOOPBACK_PAGE_TITLE_RE =
+  /^(?:untitled|launchpad|usage(?:\s*&\s*speed)?\s*monitor)$/i;
 
 /**
- * 判断 CDP `/json/list` 返回的目标是否为 Antigravity 2.0 或 Antigravity IDE 主窗口页面，
- * 严格排除 `vscode-webview://` 子视图、`sharedProcess.html`、DevTools 面板与非本机回环地址。
+ * 判断 CDP `/json/list` 返回的目标是否为 Antigravity 2.0 (HTTPS / 2.41.1+ HTTP) 或 Antigravity IDE 主窗口页面，
+ * 严格排除 `vscode-webview://` 子视图、`sharedProcess.html`、扩展聊天视图、侧栏/独立监控页、OmniServer 预览页、
+ * DevTools 面板与非本机回环地址。
  *
  * @param {object} target
  * @returns {boolean}
@@ -491,12 +498,31 @@ export function isAntigravityMainPageTarget(target) {
   if (target.type !== 'page') return false;
   const url = String(target.url || '').trim();
   const wsUrl = String(target.webSocketDebuggerUrl || '').trim();
-  const isLoopbackAppPage = /^https:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i.test(url);
-  const isIdeWorkbenchPage = IDE_WORKBENCH_URL_RE.test(url);
-  if (!isLoopbackAppPage && !isIdeWorkbenchPage) {
+  if (!/^ws:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\//i.test(wsUrl)) {
     return false;
   }
-  if (!/^ws:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\//i.test(wsUrl)) {
+  if (IDE_WORKBENCH_URL_RE.test(url)) {
+    return true;
+  }
+  if (!LOOPBACK_APP_URL_RE.test(url)) {
+    return false;
+  }
+  if (/[?&]extension(?:View|Variant)=/i.test(url)) {
+    return false;
+  }
+  const title = String(target.title || '').trim();
+  if (EXCLUDED_LOOPBACK_PAGE_TITLE_RE.test(title)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    if (EXCLUDED_LOOPBACK_PAGE_PATH_RE.test(parsed.pathname || '/')) {
+      return false;
+    }
+    if (parsed.protocol === 'http:' && parsed.searchParams.has('conversationId')) {
+      return false;
+    }
+  } catch {
     return false;
   }
   return true;
@@ -1139,15 +1165,20 @@ export function classifyWindowTargetEndpoint({
   }
 
   let originPort = 0;
+  let originProtocol = '';
   if (origin) {
     try {
-      originPort = Number(new URL(origin).port || 0);
+      const parsedOrigin = new URL(origin);
+      originPort = Number(parsedOrigin.port || 0);
+      originProtocol = parsedOrigin.protocol;
     } catch {
       originPort = 0;
+      originProtocol = '';
     }
   }
 
   const allLocalPorts = localHubInfo?.allPorts instanceof Set ? localHubInfo.allPorts : new Set();
+  const localHttpPorts = localHubInfo?.httpPorts instanceof Set ? localHubInfo.httpPorts : new Set();
   const localHttpsPorts = localHubInfo?.httpsPorts instanceof Set ? localHubInfo.httpsPorts : new Set();
   const localCsrfTokens = localHubInfo?.csrfTokens instanceof Set ? localHubInfo.csrfTokens : new Set();
   const knownLocalPorts = confirmedLocalPorts instanceof Set ? confirmedLocalPorts : new Set();
@@ -1182,8 +1213,11 @@ export function classifyWindowTargetEndpoint({
     };
   }
 
-  // 3. 2.33.0+ 省略 csrfToken 时的端口不匹配兜底：仅当存在已确认的本机 HTTPS 端口或已确认本地窗口端口时启用
-  const hasConfirmedLocalDesktopPort = localHttpsPorts.size > 0 || knownLocalPorts.size > 0;
+  // 3. 2.33.0+ 省略 csrfToken 时的端口不匹配兜底：仅当存在已确认的本机对应协议端口或已确认本地窗口端口时启用
+  const hasConfirmedLocalDesktopPort =
+    localHttpsPorts.size > 0 ||
+    (originProtocol === 'http:' && localHttpPorts.size > 0) ||
+    knownLocalPorts.size > 0;
   if (originPort > 0 && hasConfirmedLocalDesktopPort && !matchesLocalPort) {
     return {
       isRemote: true,
@@ -1857,6 +1891,14 @@ export function createWindowBridgeController(options) {
       { cdpPort }
     );
     for (const mainT of associated) {
+      try {
+        const mainOrigin = new URL(String(mainT?.url || '')).origin;
+        if (mainOrigin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(mainOrigin)) {
+          allowedDynamicOrigins.add(mainOrigin);
+        }
+      } catch {
+        // Ignore non-HTTP main target URLs (e.g., vscode-file://)
+      }
       if (Array.isArray(mainT.ideChatTargets)) {
         for (const ct of mainT.ideChatTargets) {
           if (ct.origin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(ct.origin)) {

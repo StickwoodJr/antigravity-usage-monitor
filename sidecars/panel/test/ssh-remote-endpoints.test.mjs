@@ -88,6 +88,26 @@ test('Window classification strictly distinguishes local Desktop/IDE windows fro
   });
   assert.equal(loneLocalWin.isRemote, false);
 
+  // 2.41.1+ HTTP SSH window on a different loopback HTTP port when local httpPort is known -> remote
+  const httpSshWin = classifyWindowTargetEndpoint({
+    target: { url: 'http://127.0.0.1:34265/c/55555555-5555-5555-5555-555555555555' },
+    probedInfo: { origin: 'http://127.0.0.1:34265', csrfToken: '', appConfig: {} },
+    localHubInfo: httpOnlyHubInfo,
+    confirmedLocalPorts: new Set(),
+  });
+  assert.equal(httpSshWin.isRemote, true);
+  assert.equal(httpSshWin.hostLabel, 'SSH:34265');
+
+  // 2.41.1+ local HTTP window matching local httpPort stays local
+  const httpLocalWin = classifyWindowTargetEndpoint({
+    target: { url: 'http://127.0.0.1:41000/c/66666666-6666-6666-6666-666666666666' },
+    probedInfo: { origin: 'http://127.0.0.1:41000', csrfToken: '', appConfig: {} },
+    localHubInfo: httpOnlyHubInfo,
+    confirmedLocalPorts: new Set(),
+  });
+  assert.equal(httpLocalWin.isRemote, false);
+  assert.equal(httpLocalWin.endpointId, LOCAL_ENDPOINT_ID);
+
   // extractRemoteHostMetadata cleans ssh-remote+ prefixes and title tags safely
   const meta = extractRemoteHostMetadata({ remoteAuthority: 'ssh-remote+gpu-node-1' }, 'Antigravity');
   assert.equal(meta.hasExplicitRemoteFlag, true);
