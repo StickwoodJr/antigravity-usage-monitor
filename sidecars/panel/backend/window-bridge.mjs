@@ -1204,17 +1204,38 @@ export function buildSafeLocalWindowAutoCloseCheckExpression() {
       if (/\\/c\\/[a-f0-9-]{36}(?:[/?#]|$)/i.test(path)) {
         return { safe: false, reason: 'in_conversation' };
       }
-      const dialogs = document.querySelectorAll ? document.querySelectorAll('[role="dialog"], [role="alertdialog"]') : [];
+      const dialogs = document.querySelectorAll
+        ? document.querySelectorAll('[role="alertdialog"], [aria-modal="true"], [role="dialog"]')
+        : [];
       for (const dlg of dialogs) {
+        if (!dlg || dlg.hidden === true || dlg.getAttribute?.('aria-hidden') === 'true') continue;
+        if (dlg.closest?.('[hidden], .hidden, [aria-hidden="true"], [data-ag-owned="1"]')) continue;
         const rect = dlg?.getBoundingClientRect?.();
-        if (rect && rect.width > 10 && rect.height > 10) {
+        if (rect && (rect.width <= 10 || rect.height <= 10)) continue;
+        const role = String(dlg.getAttribute?.('role') || '').toLowerCase();
+        const isModal =
+          role === 'alertdialog' ||
+          String(dlg.getAttribute?.('aria-modal') || '').toLowerCase() === 'true';
+        const dlgText = String(dlg.textContent || '');
+        const isCriticalDialog = /\\b(?:ssh|connection\\s+failed|error|sign\\s*in|authenticate|settings)\\b/i.test(dlgText);
+        if (isModal || isCriticalDialog) {
           return { safe: false, reason: 'dialog_open' };
         }
       }
-      const inputs = document.querySelectorAll ? document.querySelectorAll('[contenteditable="true"], textarea') : [];
+      const inputs = document.querySelectorAll
+        ? document.querySelectorAll('[data-lexical-editor="true"], [contenteditable="true"], textarea')
+        : [];
       for (const inp of inputs) {
-        const text = String(inp?.value ?? inp?.textContent ?? '').trim();
-        if (text.length > 0) {
+        if (!inp || inp.hidden === true || inp.getAttribute?.('aria-hidden') === 'true') continue;
+        if (inp.closest?.('[hidden], .hidden, [aria-hidden="true"], [data-ag-owned="1"]')) continue;
+        const rect = inp?.getBoundingClientRect?.();
+        if (rect && (rect.width <= 10 || rect.height <= 10)) continue;
+        const rawText = typeof inp.value === 'string' ? inp.value : String(inp.textContent || '');
+        const cleanText = rawText.replace(/[\\u200B-\\u200D\\u2060\\uFEFF]/g, '').trim();
+        const placeholder = String(
+          inp.getAttribute?.('aria-placeholder') || inp.getAttribute?.('data-placeholder') || ''
+        ).trim();
+        if (cleanText.length > 0 && cleanText !== placeholder) {
           return { safe: false, reason: 'draft_present' };
         }
       }
@@ -1727,9 +1748,12 @@ export function createWindowBridgeController(options) {
   }
 
   const hostRole = env?.USAGE_MONITOR_HOST_PPID ? 'daemon' : 'sidecar';
-  const bridgeStartedAtMs = Date.now();
-  const STARTUP_LOCAL_AUTOCLOSE_WINDOW_MS = 120_000;
-  let startupLocalAutoCloseDone = false;
+  const STARTUP_LOCAL_AFTER_SSH_GRACE_MS = 20_000;
+  const AUTO_CLOSE_MAX_ATTEMPTS = 3;
+  const AUTO_CLOSE_RETRY_INTERVAL_MS = 2_000;
+  const seenDesktopTargetFirstSeenMs = new Map();
+  const autoCloseStateByLocalWsUrl = new Map();
+  let lastAutoCloseEnabled = false;
   const LEASE_PEER_TTL_MS = 30_000;
   const LEASE_PEER_HEARTBEAT_MS = 10_000;
   const MAX_LEASE_PEERS = 32;
@@ -2235,6 +2259,45 @@ export function createWindowBridgeController(options) {
       }
     }
     return ports;
+  }
+
+  async function closeDevToolsTargetViaHttp(wsUrl, explicitTargetId = '', timeoutMs = 1500) {
+    try {
+      const parsed = new URL(String(wsUrl || ''));
+      const cdpPort = Number(parsed.port || 0);
+      const pathMatch = parsed.pathname.match(/\/devtools\/page\/([^/?#]+)/i);
+      const targetId = String(explicitTargetId || (pathMatch ? decodeURIComponent(pathMatch[1]) : '')).trim();
+      if (!cdpPort || !targetId) return false;
+      const { http } = await loadNodeDeps();
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+        const req = http.get(
+          {
+            hostname: '127.0.0.1',
+            port: cdpPort,
+            path: `/json/close/${encodeURIComponent(targetId)}`,
+            agent: false,
+            headers: { Connection: 'close' },
+          },
+          (res) => {
+            res.resume();
+            finish(res.statusCode >= 200 && res.statusCode < 300);
+          }
+        );
+        req.setTimeout(timeoutMs, () => {
+          req.destroy();
+          finish(false);
+        });
+        req.on('error', () => finish(false));
+      });
+    } catch {
+      return false;
+    }
   }
 
   async function fetchLocalDevToolsJson(cdpPort, urlPath, timeoutMs = 1500) {
@@ -3401,48 +3464,107 @@ export function createWindowBridgeController(options) {
       })
     );
 
-    if (curSettings.autoCloseLocalWindowOnSsh === true && !startupLocalAutoCloseDone) {
-      if (Date.now() - bridgeStartedAtMs > STARTUP_LOCAL_AUTOCLOSE_WINDOW_MS) {
-        startupLocalAutoCloseDone = true;
-      } else {
-        const aliveRemoteDesktopTargets = targets.filter(
-          (t) => t && !t.isIdeWorkbench && t.isRemoteEndpoint && t._lastSyncAlive
+    const nowAutoCloseMs = Date.now();
+    const activeDesktopWsUrls = new Set();
+    for (const t of targets) {
+      if (t && !t.isIdeWorkbench && t.webSocketDebuggerUrl) {
+        const wsKey = String(t.webSocketDebuggerUrl);
+        activeDesktopWsUrls.add(wsKey);
+        if (!seenDesktopTargetFirstSeenMs.has(wsKey)) {
+          seenDesktopTargetFirstSeenMs.set(wsKey, nowAutoCloseMs);
+        }
+      }
+    }
+    for (const wsKey of Array.from(seenDesktopTargetFirstSeenMs.keys())) {
+      if (!activeDesktopWsUrls.has(wsKey)) {
+        seenDesktopTargetFirstSeenMs.delete(wsKey);
+      }
+    }
+    for (const wsKey of Array.from(autoCloseStateByLocalWsUrl.keys())) {
+      if (!activeDesktopWsUrls.has(wsKey)) {
+        autoCloseStateByLocalWsUrl.delete(wsKey);
+      }
+    }
+
+    const remoteAutoCloseEnabled = Array.from(syncedRemoteEndpoints.values()).some(
+      (ep) => ep?.remoteSidecarSettings?.autoCloseLocalWindowOnSsh === true
+    );
+    const autoCloseEnabled =
+      curSettings.autoCloseLocalWindowOnSsh === true || remoteAutoCloseEnabled;
+    if (autoCloseEnabled && !lastAutoCloseEnabled) {
+      autoCloseStateByLocalWsUrl.clear();
+    }
+    lastAutoCloseEnabled = autoCloseEnabled;
+
+    if (autoCloseEnabled) {
+      const aliveRemoteDesktopTargets = targets.filter(
+        (t) => t && !t.isIdeWorkbench && t.isRemoteEndpoint && t._lastSyncAlive
+      );
+      const localDesktopTargets = targets.filter(
+        (t) => t && !t.isIdeWorkbench && !t.isRemoteEndpoint && t.webSocketDebuggerUrl
+      );
+      if (aliveRemoteDesktopTargets.length > 0 && localDesktopTargets.length > 0) {
+        const earliestRemoteFirstSeenMs = Math.min(
+          ...aliveRemoteDesktopTargets.map(
+            (t) => seenDesktopTargetFirstSeenMs.get(String(t.webSocketDebuggerUrl)) || nowAutoCloseMs
+          )
         );
-        const localDesktopTargets = targets.filter(
-          (t) => t && !t.isIdeWorkbench && !t.isRemoteEndpoint && t.webSocketDebuggerUrl
-        );
-        if (aliveRemoteDesktopTargets.length > 0 && localDesktopTargets.length > 0) {
-          const checkExpr = buildSafeLocalWindowAutoCloseCheckExpression();
-          const closeExpr = `(() => {
-            try {
-              if (typeof window !== 'undefined' && typeof window.electronNative?.close === 'function') {
-                window.electronNative.close();
-                return true;
-              }
-              if (typeof window !== 'undefined' && typeof window.close === 'function') {
-                window.close();
-                return true;
-              }
-            } catch {}
-            return false;
-          })()`;
-          let closedAnyLocal = false;
-          for (const localTarget of localDesktopTargets) {
-            try {
-              const checkRes = await evaluateOnTarget(localTarget.webSocketDebuggerUrl, checkExpr, 1500);
-              const checkVal = checkRes?.result?.result?.value;
-              if (checkVal?.safe === true) {
-                const closeRes = await evaluateOnTarget(localTarget.webSocketDebuggerUrl, closeExpr, 1500);
-                if (closeRes?.result?.result?.value === true) {
-                  closedAnyLocal = true;
-                }
-              }
-            } catch {
-              // 忽略自动关闭本地待机窗口的瞬态失败
+        const checkExpr = buildSafeLocalWindowAutoCloseCheckExpression();
+        const closeExpr = `(async () => {
+          try {
+            if (typeof window !== 'undefined' && typeof window.electronNative?.close === 'function') {
+              await Promise.race([
+                Promise.resolve(window.electronNative.close()),
+                new Promise((resolve) => setTimeout(resolve, 750)),
+              ]);
+              return { ok: true, via: 'electronNative' };
             }
+            if (typeof window !== 'undefined' && typeof window.close === 'function') {
+              window.close();
+              return { ok: true, via: 'window.close' };
+            }
+          } catch {}
+          return { ok: false };
+        })()`;
+        for (const localTarget of localDesktopTargets) {
+          const localWsUrl = String(localTarget.webSocketDebuggerUrl);
+          const localFirstSeenMs =
+            seenDesktopTargetFirstSeenMs.get(localWsUrl) || nowAutoCloseMs;
+          let st = autoCloseStateByLocalWsUrl.get(localWsUrl);
+          if (!st) {
+            st = { attempts: 0, lastAttemptAtMs: 0, done: false };
+            autoCloseStateByLocalWsUrl.set(localWsUrl, st);
           }
-          if (closedAnyLocal) {
-            startupLocalAutoCloseDone = true;
+          if (st.done || st.attempts >= AUTO_CLOSE_MAX_ATTEMPTS) continue;
+          if (localFirstSeenMs > earliestRemoteFirstSeenMs + STARTUP_LOCAL_AFTER_SSH_GRACE_MS) {
+            st.done = true;
+            continue;
+          }
+          if (st.lastAttemptAtMs > 0 && nowAutoCloseMs - st.lastAttemptAtMs < AUTO_CLOSE_RETRY_INTERVAL_MS) {
+            continue;
+          }
+          try {
+            const evalFn = typeof evaluateOnTargetFn === 'function' ? evaluateOnTargetFn : evaluateOnTarget;
+            const checkRes = await evalFn(localWsUrl, checkExpr, 1500);
+            const checkVal = checkRes?.result?.result?.value;
+            if (checkVal?.safe !== true) {
+              continue;
+            }
+            st.attempts += 1;
+            st.lastAttemptAtMs = Date.now();
+            let closedAttempted = false;
+            try {
+              const closeRes = await evalFn(localWsUrl, closeExpr, 1500);
+              closedAttempted = Boolean(closeRes?.result?.result?.value?.ok);
+            } catch {
+              // Closing the window tears down the CDP WebSocket, which is expected on success
+              closedAttempted = true;
+            }
+            if (!closedAttempted || st.attempts >= 2) {
+              await closeDevToolsTargetViaHttp(localWsUrl, String(localTarget.id || ''), 1500);
+            }
+          } catch {
+            // 忽略自动关闭本地待机窗口的瞬态失败
           }
         }
       }

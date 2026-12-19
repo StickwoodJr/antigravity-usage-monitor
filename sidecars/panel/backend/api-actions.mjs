@@ -795,7 +795,8 @@ export function executeSettingsAction(data) {
   }
   if (
     updated.enableWindowOverlay !== (current.enableWindowOverlay !== false) ||
-    updated.windowMountMode !== prevMountMode
+    updated.windowMountMode !== prevMountMode ||
+    (updated.autoCloseLocalWindowOnSsh === true) !== (current.autoCloseLocalWindowOnSsh === true)
   ) {
     void notifyWindowOverlaySetting(updated.enableWindowOverlay);
   } else if (contextWindowScopeChanged) {
@@ -1540,7 +1541,16 @@ export function bootWindowBridgeRuntime({ allowDynamicLs = false, onRestart = nu
     bootBundleVersion,
     onVersionDrift: triggerRestart,
     onRemoteEndpointSynced: (ep) => {
-      void warmRemoteSidecarHomeSnapshot(ep).catch(() => {});
+      void warmRemoteSidecarHomeSnapshot(ep)
+        .then((snap) => {
+          if (
+            snap?.settings?.autoCloseLocalWindowOnSsh === true ||
+            ep?.remoteSidecarSettings?.autoCloseLocalWindowOnSsh === true
+          ) {
+            void bridgeController?.syncAllWindows?.({ forceReinject: false });
+          }
+        })
+        .catch(() => {});
     },
   });
 

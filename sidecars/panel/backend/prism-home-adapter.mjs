@@ -126,6 +126,15 @@ function persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalizedSn
       savedAtMs: nowMs,
       hostname: String(normalizedSnap?.hostMeta?.hostname || existing?.hostname || '').trim(),
       stableHostKey: String(endpoint?.stableHostKey || existing?.stableHostKey || '').trim(),
+      remoteSidecarSettings:
+        normalizedSnap?.settings && typeof normalizedSnap.settings === 'object'
+          ? {
+              autoCloseLocalWindowOnSsh:
+                normalizedSnap.settings.autoCloseLocalWindowOnSsh === true,
+            }
+          : existing?.remoteSidecarSettings && typeof existing.remoteSidecarSettings === 'object'
+            ? existing.remoteSidecarSettings
+            : null,
       workspaceIds,
       snapshots: prevSnapshots,
     };
@@ -216,6 +225,19 @@ function hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir) {
   if (loadedAny && matched.hostname && !endpoint.discoveredRemoteHostname) {
     endpoint.discoveredRemoteHostname = String(matched.hostname).trim();
   }
+  if (!endpoint.remoteSidecarSettings) {
+    const hydratedSettings =
+      matched.remoteSidecarSettings && typeof matched.remoteSidecarSettings === 'object'
+        ? matched.remoteSidecarSettings
+        : Object.values(matched.snapshots).find(
+            (e) => e?.snapshot?.settings && typeof e.snapshot.settings === 'object'
+          )?.snapshot?.settings || null;
+    if (hydratedSettings) {
+      endpoint.remoteSidecarSettings = {
+        autoCloseLocalWindowOnSsh: hydratedSettings.autoCloseLocalWindowOnSsh === true,
+      };
+    }
+  }
   return loadedAny;
 }
 
@@ -249,6 +271,11 @@ function storeRemoteSidecarHomeCacheEntry(endpoint, cacheKey, remoteSnap, nowMs,
   const snapHost = String(remoteSnap?.hostMeta?.hostname || '').trim();
   if (endpoint && snapHost) {
     endpoint.discoveredRemoteHostname = snapHost;
+  }
+  if (endpoint && remoteSnap?.settings && typeof remoteSnap.settings === 'object') {
+    endpoint.remoteSidecarSettings = {
+      autoCloseLocalWindowOnSsh: remoteSnap.settings.autoCloseLocalWindowOnSsh === true,
+    };
   }
   const sidecarCache =
     endpoint?.remoteSidecarHomeCache instanceof Map ? endpoint.remoteSidecarHomeCache : null;
@@ -1042,6 +1069,11 @@ export async function warmRemoteSidecarHomeSnapshot(endpoint, opts = {}) {
   const nowMs = Date.now();
   const force = Boolean(opts.force);
   const allKey = 'all|all|1';
+  const cacheDir = resolveRemoteHomeCacheDir(opts);
+
+  if (sidecarCache && !endpoint.remoteSidecarHomeDiskHydrated) {
+    hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir);
+  }
 
   if (!force) {
     const existingAll = sidecarCache?.get(allKey);
@@ -1060,7 +1092,6 @@ export async function warmRemoteSidecarHomeSnapshot(endpoint, opts = {}) {
     }
   }
 
-  const cacheDir = resolveRemoteHomeCacheDir(opts);
   const timeoutMs = Math.max(1500, Number(opts.timeoutMs) || REMOTE_SIDECAR_HOME_TIMEOUT_MS);
   const ranges = Array.isArray(opts.ranges) && opts.ranges.length > 0 ? opts.ranges : ['all', '30d', '7d'];
 

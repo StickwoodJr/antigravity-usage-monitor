@@ -15,7 +15,7 @@ import {
   buildSafeLocalWindowAutoCloseCheckExpression,
   createWindowBridgeController,
 } from '../backend/window-bridge.mjs';
-import { buildPrismHomeSnapshot } from '../backend/prism-home-adapter.mjs';
+import { buildPrismHomeSnapshot, warmRemoteSidecarHomeSnapshot } from '../backend/prism-home-adapter.mjs';
 import { registerRemoteEndpoint, clearRemoteEndpointRegistry } from '../backend/endpoint-registry.mjs';
 
 test('doesSqliteSigMatchRpcSig matches sqlite-written cache signatures under Node 20 without sqlite', () => {
@@ -235,24 +235,127 @@ test('autoCloseLocalWindowOnSsh schema defaults false and buildSafeLocalWindowAu
     assert.equal(eval(expr).safe, false);
     assert.equal(eval(expr).reason, 'is_ssh_window');
 
-    // 4. Refuses if a dialog (e.g. SSH connection error) is visible
+    // 4. Refuses if a modal dialog or SSH connection error dialog is visible
     globalThis.window = { location: { pathname: '/' }, sshRemote: { kind: 'local' } };
     globalThis.document = {
       querySelectorAll: (sel) =>
-        sel.includes('dialog') ? [{ getBoundingClientRect: () => ({ width: 400, height: 220 }) }] : [],
+        sel.includes('dialog')
+          ? [
+              {
+                getAttribute: (k) => (k === 'aria-modal' ? 'true' : 'dialog'),
+                getBoundingClientRect: () => ({ width: 400, height: 220 }),
+                textContent: 'SSH connection failed',
+              },
+            ]
+          : [],
     };
     assert.equal(eval(expr).safe, false);
     assert.equal(eval(expr).reason, 'dialog_open');
 
-    // 5. Refuses if composer has unsent draft text
+    // 4b. Non-modal promo card ("Introducing Gemini Helium") does NOT block auto-close
     globalThis.document = {
-      querySelectorAll: (sel) => (sel.includes('textarea') ? [{ value: 'hello draft' }] : []),
+      querySelectorAll: (sel) =>
+        sel.includes('dialog')
+          ? [
+              {
+                getAttribute: (k) => (k === 'role' ? 'dialog' : ''),
+                getBoundingClientRect: () => ({ width: 320, height: 140 }),
+                textContent: 'Introducing Gemini Helium',
+              },
+            ]
+          : [],
+    };
+    assert.equal(eval(expr).safe, true);
+
+    // 5. Refuses if visible composer has unsent draft text
+    globalThis.document = {
+      querySelectorAll: (sel) =>
+        sel.includes('textarea')
+          ? [
+              {
+                value: 'hello draft',
+                getAttribute: () => '',
+                getBoundingClientRect: () => ({ width: 300, height: 48 }),
+              },
+            ]
+          : [],
     };
     assert.equal(eval(expr).safe, false);
     assert.equal(eval(expr).reason, 'draft_present');
+
+    // 5b. Zero-width space / placeholder / hidden textarea do NOT block auto-close
+    globalThis.document = {
+      querySelectorAll: (sel) =>
+        sel.includes('textarea')
+          ? [
+              {
+                textContent: '\u200B\uFEFF  ',
+                getAttribute: () => '',
+                getBoundingClientRect: () => ({ width: 300, height: 48 }),
+              },
+              {
+                textContent: 'How can I help you today?',
+                getAttribute: (k) => (k === 'aria-placeholder' ? 'How can I help you today?' : ''),
+                getBoundingClientRect: () => ({ width: 300, height: 48 }),
+              },
+              {
+                value: 'hidden clipboard helper',
+                getAttribute: () => '',
+                getBoundingClientRect: () => ({ width: 0, height: 0 }),
+              },
+            ]
+          : [],
+    };
+    assert.equal(eval(expr).safe, true);
   } finally {
     globalThis.window = origWin;
     globalThis.document = origDoc;
+  }
+});
+
+test('warmRemoteSidecarHomeSnapshot syncs and hydrates remoteSidecarSettings.autoCloseLocalWindowOnSsh across restarts', async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'ag-remote-autoclose-'));
+  clearRemoteEndpointRegistry();
+  try {
+    mkdirSync(cacheDir, { recursive: true });
+    const ep1 = registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:36727',
+      baseUrl: 'http://127.0.0.1:36727',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh1',
+      label: 'antigravity-vm',
+      stableHostKey: 'antigravity-vm',
+    });
+
+    await warmRemoteSidecarHomeSnapshot(ep1, {
+      remoteHomeCacheDir: cacheDir,
+      ranges: ['all'],
+      remoteSidecarInvoker: async () => ({
+        ok: true,
+        hostMeta: { hostname: 'antigravity-vm', isHeadlessRemote: true },
+        rollup: { sessions: 12, calls: 50, tokens: 10000, models: [], workspaces: [], grid: [], modelDays: [] },
+        settings: { autoCloseLocalWindowOnSsh: true },
+      }),
+    });
+    assert.equal(ep1.remoteSidecarSettings?.autoCloseLocalWindowOnSsh, true);
+
+    // Simulate restart on Windows: fresh endpoint hydrates remoteSidecarSettings synchronously from disk
+    clearRemoteEndpointRegistry();
+    const ep2 = registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:41111',
+      baseUrl: 'http://127.0.0.1:41111',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh2',
+      label: 'antigravity-vm',
+      stableHostKey: 'antigravity-vm',
+    });
+    await warmRemoteSidecarHomeSnapshot(ep2, {
+      remoteHomeCacheDir: cacheDir,
+      ranges: ['all'],
+      remoteSidecarInvoker: async () => null,
+    });
+    assert.equal(ep2.remoteSidecarSettings?.autoCloseLocalWindowOnSsh, true);
+  } finally {
+    clearRemoteEndpointRegistry();
+    rmSync(cacheDir, { recursive: true, force: true });
   }
 });
 
