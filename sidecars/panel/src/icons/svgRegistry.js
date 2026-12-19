@@ -95,6 +95,11 @@ export const SVG_ICON_DEFS = Object.freeze({
     { tag: 'path', attrs: { d: 'M1.8 6h12.4' } },
     { tag: 'path', attrs: { d: 'M9.2 4.25h3.2' } },
   ],
+  terminal: [
+    { tag: 'rect', attrs: { x: '1.8', y: '2.8', width: '12.4', height: '10.4', rx: '2' } },
+    { tag: 'path', attrs: { d: 'M4.8 6.4l2.2 1.8-2.2 1.8' } },
+    { tag: 'path', attrs: { d: 'M8.5 10h2.8' } },
+  ],
   close: [
     { tag: 'path', attrs: { d: 'M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6' } },
   ],

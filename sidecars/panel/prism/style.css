@@ -196,6 +196,8 @@ color-scheme:light !important;--background:#F6F4EE !important;--content:#F6F4EE 
 & [data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto{margin-right:14px !important;padding-right:8px !important;overscroll-behavior-y:auto !important;}
 & [data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto :is(.overflow-y-auto,pre){margin-right:12px !important;overscroll-behavior-y:auto !important;}
 & :is([data-testid="pane-titlebar-toolbar"] button,[data-testid="toggle-aux-sidebar"],[data-testid="toggle-maximize-pane"],[data-testid="title-menu-bar"] button,.agy-aux-tab){border-radius:var(--ag-cs-r-sm) !important;}
+& :is([data-main-content-header] [class*="@container/titlebar"],[class*="@container/titlebar"]:not([data-testid="pane-title-bar"]))>div:first-child{font-size:0 !important;gap:0 !important;}
+& :is([data-main-content-header] [class*="@container/titlebar"],[class*="@container/titlebar"]:not([data-testid="pane-title-bar"]))>div:first-child>:not(#ag-usage-monitor-ssh-badge){display:none !important;}
 &:not([data-ag-cs-home="off"]) .agy-home{position:relative !important;isolation:isolate !important;background:transparent !important;}
 &:not([data-ag-cs-home="off"]) .agy-home::before,&:not([data-ag-cs-home="off"]) .agy-home::after{background:none !important;}
 & .ag-cs-ripple-host{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;contain:strict;transform:translateZ(0);}

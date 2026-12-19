@@ -1504,6 +1504,11 @@ dock: [
 { tag: 'path', attrs: { d: 'M1.8 6h12.4' } },
 { tag: 'path', attrs: { d: 'M9.2 4.25h3.2' } },
 ],
+terminal: [
+{ tag: 'rect', attrs: { x: '1.8', y: '2.8', width: '12.4', height: '10.4', rx: '2' } },
+{ tag: 'path', attrs: { d: 'M4.8 6.4l2.2 1.8-2.2 1.8' } },
+{ tag: 'path', attrs: { d: 'M8.5 10h2.8' } },
+],
 close: [
 { tag: 'path', attrs: { d: 'M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6' } },
 ],
@@ -40466,7 +40471,18 @@ try {
 if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
 return null;
 }
-const tb = document.querySelector('[class*="@container/titlebar"]');
+let tb = document.querySelector('[data-main-content-header] [class*="@container/titlebar"]');
+if (!tb && typeof document.querySelectorAll === 'function') {
+const all = document.querySelectorAll('[class*="@container/titlebar"]');
+for (const cand of all) {
+if (cand?.getAttribute?.('data-testid') !== 'pane-title-bar') {
+tb = cand;
+break;
+}
+}
+if (!tb && all.length > 0) tb = all[0];
+}
+if (!tb) tb = document.querySelector('[class*="@container/titlebar"]');
 if (tb?.getBoundingClientRect) {
 const r = tb.getBoundingClientRect();
 if (r.width <= 0 || r.height <= 0) return null;
@@ -42522,18 +42538,47 @@ setMultiOpen(false);
 setPopoverOpen(true);
 }
 const SSH_BADGE_HOST_ID = 'ag-usage-monitor-ssh-badge';
+const TITLEBAR_CLEAN_STYLE_ID = 'ag-usage-monitor-titlebar-clean-css';
 try {
 document.getElementById?.(SSH_BADGE_HOST_ID)?.remove?.();
 } catch {}
+let titlebarCleanStyleEl = null;
+function ensureTitlebarCleanStyle() {
+if (disposed || typeof document === 'undefined') return;
+if (titlebarCleanStyleEl && titlebarCleanStyleEl.isConnected !== false) return;
+try {
+const existing = document.getElementById?.(TITLEBAR_CLEAN_STYLE_ID);
+if (existing) {
+titlebarCleanStyleEl = existing;
+return;
+}
+const head = document.head || document.documentElement;
+if (!head || typeof document.createElement !== 'function') return;
+const styleEl = document.createElement('style');
+styleEl.id = TITLEBAR_CLEAN_STYLE_ID;
+styleEl.textContent =
+'[data-ag-clean-titlebar="1"] > div:first-child { font-size: 0 !important; gap: 0 !important; }\n' +
+'[data-ag-clean-titlebar="1"] > div:first-child > :not(#ag-usage-monitor-ssh-badge) { display: none !important; }';
+head.appendChild(styleEl);
+titlebarCleanStyleEl = styleEl;
+} catch {}
+}
 const sshHostBadgeHost = document.createElement('div');
 sshHostBadgeHost.id = SSH_BADGE_HOST_ID;
 sshHostBadgeHost.className = 'wm-ssh-badge-host';
 sshHostBadgeHost.setAttribute('data-ag-owned', '1');
 const sshBadgeShadow = sshHostBadgeHost.attachShadow({ mode: 'open' });
 attachShadowStyles(sshBadgeShadow, stylesCss, { slimCapsule: true });
-const sshBadgeDot = h('span', { className: 'wm-ssh-badge-dot', 'aria-hidden': 'true' });
-const sshBadgeText = h('span', { className: 'wm-ssh-badge-text', text: '' });
-const sshBadgePill = h('div', { className: 'wm-ssh-badge' }, [sshBadgeDot, sshBadgeText]);
+const sshBadgeIcon = createSvgIcon('terminal', { size: 13, className: 'wm-ssh-badge-icon' });
+const sshBadgePrefix = h('span', { className: 'wm-ssh-badge-prefix', text: 'SSH' });
+const sshBadgeSep = h('span', { className: 'wm-ssh-badge-sep', 'aria-hidden': 'true' });
+const sshBadgeHostText = h('span', { className: 'wm-ssh-badge-host', text: '' });
+const sshBadgePill = h('div', { className: 'wm-ssh-badge' }, [
+sshBadgeIcon,
+sshBadgePrefix,
+sshBadgeSep,
+sshBadgeHostText,
+]);
 sshBadgeShadow.appendChild(sshBadgePill);
 let resolvedSshRemoteHost = '';
 let sshRemoteStateProbeStarted = false;
@@ -42553,6 +42598,16 @@ return brLabel || telLabel || 'SSH';
 }
 function syncTopLeftSshBadge(titlebarOverride = null) {
 if (disposed) return;
+const titlebar = titlebarOverride || findHostTitlebar();
+const isDesktopTitlebar = Boolean(
+titlebar &&
+!titlebar.classList?.contains?.('titlebar-container') &&
+titlebar.getAttribute?.('data-testid') !== 'pane-title-bar'
+);
+if (isDesktopTitlebar) {
+ensureTitlebarCleanStyle();
+patchAttr(titlebar, 'data-ag-clean-titlebar', '1');
+}
 const hostName = resolveEffectiveSshHostLabel();
 if (!hostName) {
 if (sshHostBadgeHost.isConnected) {
@@ -42562,20 +42617,23 @@ sshHostBadgeHost.remove();
 }
 return;
 }
-const displayLabel = /^SSH[:\s·]/i.test(hostName) ? hostName : `SSH: ${hostName}`;
-patchText(sshBadgeText, displayLabel);
-patchAttr(sshBadgePill, 'title', `SSH Remote (${hostName})`);
+const cleanHost = hostName.replace(/^SSH\s*[:·]\s*/i, '').trim();
+const hasDistinctHost = Boolean(cleanHost && !/^SSH$/i.test(cleanHost));
+patchText(sshBadgeHostText, hasDistinctHost ? cleanHost : '');
+patchAttr(sshBadgeSep, 'hidden', !hasDistinctHost);
+patchAttr(sshBadgeHostText, 'hidden', !hasDistinctHost);
+patchAttr(sshBadgePill, 'title', hasDistinctHost ? `SSH · ${cleanHost}` : 'SSH Remote');
 if (
 typeof window !== 'undefined' &&
-!/^SSH(?::\d+)?$/i.test(hostName) &&
+hasDistinctHost &&
+!/^\d+$/.test(cleanHost) &&
 !window.__agPrismScopeKey
 ) {
 try {
-window.__agPrismScopeKey = `ssh:${hostName}`;
+window.__agPrismScopeKey = `ssh:${cleanHost}`;
 } catch {}
 }
-const titlebar = titlebarOverride || findHostTitlebar();
-if (!titlebar || titlebar.classList?.contains?.('titlebar-container')) {
+if (!isDesktopTitlebar) {
 return;
 }
 const rightGroup = titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
@@ -45381,6 +45439,14 @@ appInstance?.destroy?.();
 } catch {}
 try {
 sshHostBadgeHost.remove();
+} catch {}
+try {
+titlebarCleanStyleEl?.remove?.();
+titlebarCleanStyleEl = null;
+} catch {}
+try {
+const cleanedTb = document.querySelector?.('[data-ag-clean-titlebar="1"]');
+cleanedTb?.removeAttribute?.('data-ag-clean-titlebar');
 } catch {}
 try {
 capsuleHost.remove();
