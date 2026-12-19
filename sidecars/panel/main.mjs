@@ -177,10 +177,14 @@ async function handleProtectedApi(pathname, method, data, req) {
     });
   }
   const out = await forwardApiCall(pathname, method, data);
+  const headers =
+    method === 'GET' && pathname === '/api/prism/home-snapshot'
+      ? { ...(out.headers || {}), 'Access-Control-Allow-Origin': '*' }
+      : out.headers;
   return new Response(out.body, {
     status: out.status,
     contentType: out.contentType,
-    headers: out.headers,
+    headers,
   });
 }
 

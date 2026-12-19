@@ -4,6 +4,58 @@
  */
 
 /* --- 1. 顶栏胶囊宿主容器 (Titlebar Capsule Host) --- */
+:host(.wm-ssh-badge-host) {
+  --ui-font-scale: 1 !important;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: 220px;
+  margin-right: 8px;
+  vertical-align: middle;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  user-select: none;
+  font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  z-index: 2147482890;
+}
+
+.wm-ssh-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 220px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--accent-primary, #669df6);
+  background: color-mix(in srgb, var(--accent-primary, #669df6) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-primary, #669df6) 34%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wm-ssh-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--status-good, #34d399);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--status-good, #34d399) 55%, transparent);
+}
+
+.wm-ssh-badge-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 :host(.wm-capsule-host) {
   --ui-font-scale: 1 !important;
   display: inline-flex;

@@ -658,6 +658,12 @@ export function isEquivalentTelemetry(prev, next) {
     return false;
   }
   if (
+    Boolean(pSet?.showTopbarMultiSession) !== Boolean(nSet?.showTopbarMultiSession) ||
+    Boolean(pSet?.autoCloseLocalWindowOnSsh) !== Boolean(nSet?.autoCloseLocalWindowOnSsh)
+  ) {
+    return false;
+  }
+  if (
     normalizeOrchestratorIdMode(pSet?.orchestratorIdMode) !==
     normalizeOrchestratorIdMode(nSet?.orchestratorIdMode)
   ) {

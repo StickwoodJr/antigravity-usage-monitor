@@ -273,6 +273,7 @@ export const SettingsStructureTab = defineComponent({
     let draftCliStatusLineSlots = null;
     let draftShowTopbarMulti = true;
     let draftEnableChatTurnSummary = true;
+    let draftAutoCloseLocalOnSsh = false;
     let draftContextAgentMode = DEFAULT_CLIENT_CONTEXT_AGENT_MODE;
     let draftTopbarSlots = [...DEFAULT_CLIENT_TOPBAR_SLOTS];
     let draftHoverModules = [...DEFAULT_CLIENT_HOVER_MODULES];
@@ -443,6 +444,10 @@ export const SettingsStructureTab = defineComponent({
       className: 'form-label',
       text: t('settings.str.chatTurnSummaryToggle'),
     });
+    const autoCloseLocalOnSshLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.autoCloseLocalOnSshToggle'),
+    });
     const contextAgentModeLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.str.contextAgentModeLabel'),
@@ -581,6 +586,19 @@ export const SettingsStructureTab = defineComponent({
       },
     });
 
+    const autoCloseLocalOnSshToggle = ToggleSwitch({
+      ariaLabelKey: 'settings.str.autoCloseLocalOnSshToggle',
+      preset: 'enable',
+      modelValue: 'off',
+      onUpdateModelValue: (val) => {
+        draftAutoCloseLocalOnSsh = val !== 'off';
+        syncMountSectionMeta();
+        void persistStructurePatch(mountSection, {
+          autoCloseLocalWindowOnSsh: draftAutoCloseLocalOnSsh,
+        });
+      },
+    });
+
     const contextAgentModeToggle = SegmentedControl({
       ariaLabel: t('settings.str.contextAgentModeLabel'),
       modelValue: draftContextAgentMode,
@@ -715,6 +733,7 @@ export const SettingsStructureTab = defineComponent({
         draftCliStatusLineSlots = null;
         draftShowTopbarMulti = true;
         draftEnableChatTurnSummary = true;
+        draftAutoCloseLocalOnSsh = false;
         draftContextAgentMode = DEFAULT_CLIENT_CONTEXT_AGENT_MODE;
         draftTopbarSlots = [...DEFAULT_CLIENT_TOPBAR_SLOTS];
         uiStore.setState({ ctxInspectorAgentId: DEFAULT_CLIENT_CONTEXT_AGENT_MODE });
@@ -731,6 +750,7 @@ export const SettingsStructureTab = defineComponent({
             cliStatusLineSlots: null,
             showTopbarMultiSession: true,
             enableChatTurnSummary: true,
+            autoCloseLocalWindowOnSsh: false,
             contextAgentMode: DEFAULT_CLIENT_CONTEXT_AGENT_MODE,
             topbarCapsuleSlots: [...DEFAULT_CLIENT_TOPBAR_SLOTS],
           },
@@ -756,6 +776,10 @@ export const SettingsStructureTab = defineComponent({
         h('div', { className: 'settings-inline-row' }, [
           chatTurnSummaryLabelEl,
           chatTurnSummaryToggle.el,
+        ]),
+        h('div', { className: 'settings-inline-row' }, [
+          autoCloseLocalOnSshLabelEl,
+          autoCloseLocalOnSshToggle.el,
         ]),
         h('div', { className: 'settings-inline-row' }, [
           contextAgentModeLabelEl,
@@ -840,6 +864,9 @@ export const SettingsStructureTab = defineComponent({
       });
       chatTurnSummaryToggle.setProps({
         modelValue: draftEnableChatTurnSummary ? 'on' : 'off',
+      });
+      autoCloseLocalOnSshToggle.setProps({
+        modelValue: draftAutoCloseLocalOnSsh ? 'on' : 'off',
       });
       contextAgentModeToggle.setProps({
         modelValue: draftContextAgentMode,
@@ -1630,6 +1657,7 @@ export const SettingsStructureTab = defineComponent({
       draftCliStatusLineSlots = normalizeClientCliStatusLineSlots(settings.cliStatusLineSlots);
       draftShowTopbarMulti = settings.showTopbarMultiSession !== false;
       draftEnableChatTurnSummary = settings.enableChatTurnSummary !== false;
+      draftAutoCloseLocalOnSsh = settings.autoCloseLocalWindowOnSsh === true;
       draftContextAgentMode = normalizeClientContextAgentMode(settings.contextAgentMode);
       draftTopbarSlots = normalizeClientTopbarSlots(settings.topbarCapsuleSlots);
       draftHoverModules = normalizeClientHoverModules(settings.hoverModules);
@@ -1667,6 +1695,7 @@ export const SettingsStructureTab = defineComponent({
       popoverWidthStepper.setProps({ ariaLabel: t('settings.str.popoverWidthLabel') });
       patchText(multiToggleLabelEl, t('settings.str.multiToggle'));
       patchText(chatTurnSummaryLabelEl, t('settings.str.chatTurnSummaryToggle'));
+      patchText(autoCloseLocalOnSshLabelEl, t('settings.str.autoCloseLocalOnSshToggle'));
       patchText(contextAgentModeLabelEl, t('settings.str.contextAgentModeLabel'));
       patchText(cliCapsuleLabelEl, t('settings.str.cliCapsuleToggle'));
       patchText(cliSlotsLabelEl, t('settings.str.cliSlotsLabel'));
@@ -1746,6 +1775,8 @@ export const SettingsStructureTab = defineComponent({
       popoverWidthStepper.destroy();
       popoverWidthModeToggle.destroy();
       multiSessionToggle.destroy();
+      chatTurnSummaryToggle.destroy();
+      autoCloseLocalOnSshToggle.destroy();
       contextAgentModeToggle.destroy();
       cliCapsuleToggle.destroy();
       cliSlotsList.destroy();
@@ -1778,6 +1809,7 @@ export const SettingsStructureTab = defineComponent({
         stepTablePreview,
         windowMountSelect,
         multiSessionToggle,
+        autoCloseLocalOnSshToggle,
         contextAgentModeToggle,
         cliCapsuleToggle,
         cliStatusGroupEl,

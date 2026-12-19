@@ -2414,6 +2414,108 @@ export function mountWindowOverlay() {
   }
 
   // --- 1. 创建顶栏/输入框双胶囊 Shadow Host（左：多会话实时信息；右：单会话指标胶囊） ---
+  const SSH_BADGE_HOST_ID = 'ag-usage-monitor-ssh-badge';
+  try {
+    document.getElementById?.(SSH_BADGE_HOST_ID)?.remove?.();
+  } catch {}
+  const sshHostBadgeHost = document.createElement('div');
+  sshHostBadgeHost.id = SSH_BADGE_HOST_ID;
+  sshHostBadgeHost.className = 'wm-ssh-badge-host';
+  sshHostBadgeHost.setAttribute('data-ag-owned', '1');
+  const sshBadgeShadow = sshHostBadgeHost.attachShadow({ mode: 'open' });
+  attachShadowStyles(sshBadgeShadow, stylesCss, { slimCapsule: true });
+  const sshBadgeDot = h('span', { className: 'wm-ssh-badge-dot', 'aria-hidden': 'true' });
+  const sshBadgeText = h('span', { className: 'wm-ssh-badge-text', text: '' });
+  const sshBadgePill = h('div', { className: 'wm-ssh-badge' }, [sshBadgeDot, sshBadgeText]);
+  sshBadgeShadow.appendChild(sshBadgePill);
+
+  let resolvedSshRemoteHost = '';
+  let sshRemoteStateProbeStarted = false;
+
+  function resolveEffectiveSshHostLabel() {
+    const br = readInjectedWindowBridge();
+    const isSshWin = Boolean(
+      br?.isRemoteEndpoint ||
+        (typeof window !== 'undefined' && window.sshRemote?.kind === 'ssh')
+    );
+    if (!isSshWin) return '';
+    if (resolvedSshRemoteHost) return resolvedSshRemoteHost;
+    const brLabel = String(br?.endpointLabel || '').trim();
+    if (brLabel && !/^SSH(?::\d+)?$/i.test(brLabel)) return brLabel;
+    const telLabel = String(telemetryStore.getState().telemetry?.endpoint?.label || '').trim();
+    if (telLabel && !/^SSH(?::\d+)?$/i.test(telLabel)) return telLabel;
+    return brLabel || telLabel || 'SSH';
+  }
+
+  function syncTopLeftSshBadge(titlebarOverride = null) {
+    if (disposed) return;
+    const hostName = resolveEffectiveSshHostLabel();
+    if (!hostName) {
+      if (sshHostBadgeHost.isConnected) {
+        try {
+          sshHostBadgeHost.remove();
+        } catch {}
+      }
+      return;
+    }
+    const displayLabel = /^SSH[:\s·]/i.test(hostName) ? hostName : `SSH: ${hostName}`;
+    patchText(sshBadgeText, displayLabel);
+    patchAttr(sshBadgePill, 'title', `SSH Remote (${hostName})`);
+    if (
+      typeof window !== 'undefined' &&
+      !/^SSH(?::\d+)?$/i.test(hostName) &&
+      !window.__agPrismScopeKey
+    ) {
+      try {
+        window.__agPrismScopeKey = `ssh:${hostName}`;
+      } catch {}
+    }
+
+    const titlebar = titlebarOverride || findHostTitlebar();
+    if (!titlebar || titlebar.classList?.contains?.('titlebar-container')) {
+      return;
+    }
+    const rightGroup = titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
+    const firstChild = titlebar.firstElementChild;
+    const leftContainer =
+      firstChild && firstChild !== rightGroup && firstChild !== sshHostBadgeHost
+        ? firstChild
+        : titlebar;
+    if (sshHostBadgeHost.parentElement !== leftContainer) {
+      if (leftContainer.firstChild) {
+        leftContainer.insertBefore(sshHostBadgeHost, leftContainer.firstChild);
+      } else {
+        leftContainer.appendChild(sshHostBadgeHost);
+      }
+    }
+  }
+
+  function probeWindowSshRemoteHostOnce() {
+    if (sshRemoteStateProbeStarted || disposed) return;
+    if (typeof window === 'undefined' || window.sshRemote?.kind !== 'ssh') return;
+    if (typeof window.sshRemote?.getState !== 'function') return;
+    sshRemoteStateProbeStarted = true;
+    Promise.resolve()
+      .then(() => window.sshRemote.getState())
+      .then((st) => {
+        if (disposed || !st || typeof st !== 'object') return;
+        const hName = String(
+          st.currentHost ||
+            (Array.isArray(st.connectedHosts) && st.connectedHosts.length === 1
+              ? st.connectedHosts[0]
+              : '') ||
+            ''
+        ).trim();
+        if (hName) {
+          resolvedSshRemoteHost = hName;
+          syncTopLeftSshBadge();
+        }
+      })
+      .catch(() => {});
+  }
+
+  probeWindowSshRemoteHostOnce();
+
   const capsuleHost = document.createElement('div');
   capsuleHost.id = CAPSULE_HOST_ID;
   capsuleHost.className = 'wm-capsule-host';
@@ -3053,6 +3155,7 @@ export function mountWindowOverlay() {
       return;
     }
     lastPortalAppearanceSig = nextSig;
+    applyAppearanceToRoot(sshHostBadgeHost, settings, { includeFontScale: false, colorScheme });
     applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false, colorScheme });
     applyAppearanceToRoot(portalHost, settings, { includeFontScale: true, colorScheme });
     for (const entry of turnSummaryHosts.values()) {
@@ -4195,6 +4298,7 @@ export function mountWindowOverlay() {
     }
 
     updateResponsiveLayout(dockTarget);
+    syncTopLeftSshBadge(dockTarget?.kind === 'flow' ? dockTarget.titlebar : null);
     return Boolean(capsuleHost.isConnected && portalHost.isConnected);
   }
 
@@ -5138,6 +5242,7 @@ export function mountWindowOverlay() {
         }
       }
       window[WINDOW_BRIDGE_KEY] = cur;
+      syncTopLeftSshBadge();
       if (endpointChanged) {
         resetTelemetryForEndpointSwitch();
         void fetchTelemetry({ force: true });
@@ -5321,6 +5426,9 @@ export function mountWindowOverlay() {
       } catch {}
       try {
         appInstance?.destroy?.();
+      } catch {}
+      try {
+        sshHostBadgeHost.remove();
       } catch {}
       try {
         capsuleHost.remove();

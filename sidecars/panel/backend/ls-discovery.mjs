@@ -169,6 +169,8 @@ async function readLinuxProcListeningPorts(pid, customProcFs = null) {
   }
 }
 
+const DAEMON_ENDPOINT_FILE_RE = /^(?:hub|ls)_.*\.json$/i;
+
 function readHubDaemonCandidates(daemonDirs, preferredPids, isPidAliveFn) {
   const candidates = [];
   const seenKeys = new Set();
@@ -181,7 +183,7 @@ function readHubDaemonCandidates(daemonDirs, preferredPids, isPidAliveFn) {
       continue;
     }
     for (const name of names) {
-      if (!/^hub_.*\.json$/i.test(name)) continue;
+      if (!DAEMON_ENDPOINT_FILE_RE.test(name)) continue;
       const fullPath = join(dir, name);
       try {
         const st = statSync(fullPath);
@@ -665,7 +667,7 @@ export function getLocalHubPorts({
       continue;
     }
     for (const name of names) {
-      if (!/^hub_.*\.json$/i.test(name)) continue;
+      if (!DAEMON_ENDPOINT_FILE_RE.test(name)) continue;
       const fullPath = join(dir, name);
       try {
         const parsed = JSON.parse(readFileSync(fullPath, 'utf8'));

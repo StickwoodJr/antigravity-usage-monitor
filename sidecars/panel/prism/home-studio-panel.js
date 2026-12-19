@@ -328,9 +328,19 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const w = getWin();
       const d = getDoc() || w?.document || null;
       const bn = normalizeScopeKey(bScope);
-      for (const c of [scOpt, w?.__agPrismScopeKey, bn, w?.location?.href, d?.title, st?.remoteAuthority, st?.workspace?.uri, st?.workspaceUri]) {
+      const br = w?.__AGUsageMonitorBridge || w?.__AG_USAGE_BRIDGE__ || null;
+      const brLabel = br?.isRemoteEndpoint ? String(br?.endpointLabel || '').trim() : '';
+      const brScope = brLabel && !/^SSH(?::\d+)?$/i.test(brLabel) ? packScope('ssh', brLabel) : '';
+      for (const c of [scOpt, w?.__agPrismScopeKey, brScope, bn, w?.location?.href, d?.title, st?.remoteAuthority, st?.workspace?.uri, st?.workspaceUri]) {
         const sc = normalizeScopeKey(c);
         if (sc && sc !== 'local') return sc;
+      }
+      if (br?.isRemoteEndpoint || w?.sshRemote?.kind === 'ssh') {
+        const epLbl = String(br?.endpointLabel || '').trim();
+        if (epLbl) {
+          const epSc = packScope('ssh', epLbl);
+          if (epSc) return epSc;
+        }
       }
       if (bn === 'local') return 'local';
       let rem = '';
@@ -660,8 +670,16 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
               usageHasData = true;
               lastUsageFetchAt = fetchedAt;
               usageDataEpoch += 1;
-              usageRetryAttempt = 0;
-              clearUsageRetry();
+              const isEmptyRemoteFallback =
+                res.scope === 'remote' && toNum(res.rollup?.sessions) === 0;
+              if (isEmptyRemoteFallback) {
+                if (usageRetryAttempt < 5) {
+                  scheduleUsageRetry(false);
+                }
+              } else {
+                usageRetryAttempt = 0;
+                clearUsageRetry();
+              }
             } else if (!stillSameKey) {
               pendingUsageRefresh = true;
             }

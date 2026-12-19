@@ -1091,16 +1091,155 @@ export function shouldAcceptUnanchoredSidecarSnapshot(
 }
 
 /**
- * 从窗口内的 `window.__APP_CONFIG__` 与标题提取远端 / SSH 主机标识元数据。
+ * 构建从 SSH 主窗口直接通过 Antigravity `plugin://` 协议访问远端 Usage Monitor Sidecar
+ * `/api/prism/home-snapshot` 的表达式：即使启动时右侧 Usage Monitor 边栏尚未打开（无 iframe），
+ * 也可通过同源 `GetSidecars` 发现远端 sidecar 端口与 token 并直接拉取完整远端主页快照。
+ *
+ * @param {{ range?: string, workspace?: string, includeArchived?: boolean, force?: boolean, conversationId?: string, timeoutMs?: number }} [params]
+ * @returns {string}
+ */
+export function buildWindowDirectPluginSidecarHomeSnapshotExpression(params = {}) {
+  const range = ['all', '30d', '7d'].includes(String(params?.range || ''))
+    ? String(params.range)
+    : 'all';
+  const workspace = String(params?.workspace || 'all');
+  const includeArchived = params?.includeArchived !== false;
+  const force = Boolean(params?.force);
+  const conversationId = String(params?.conversationId || '');
+  const safeTimeout = Math.max(1000, Math.min(20000, Number(params?.timeoutMs) || 10000));
+
+  const qs = new URLSearchParams();
+  qs.set('range', range);
+  qs.set('workspace', workspace || 'all');
+  qs.set('includeArchived', includeArchived ? '1' : '0');
+  if (force) qs.set('force', '1');
+  if (conversationId) qs.set('conversationId', conversationId);
+  const queryBase = qs.toString();
+
+  return `(async () => {
+    try {
+      if (typeof window === 'undefined' || typeof fetch !== 'function') {
+        return { ok: false, error: 'fetch unavailable' };
+      }
+      const cfg = window.__APP_CONFIG__ && typeof window.__APP_CONFIG__ === 'object' ? window.__APP_CONFIG__ : null;
+      const observedCsrf = String(window[${JSON.stringify(CONTEXT_WINDOWS_GLOBAL_KEY)}]?.observedCsrfToken || '').trim();
+      const csrf = String(cfg?.csrfToken || observedCsrf || '').trim();
+      const withTimeout = (p, ms) => new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout')), ms);
+        Promise.resolve(p).then(
+          (v) => { clearTimeout(t); resolve(v); },
+          (e) => { clearTimeout(t); reject(e); }
+        );
+      });
+      const headers = {
+        'content-type': 'application/json',
+        'connect-protocol-version': '1',
+      };
+      if (csrf) headers['x-codeium-csrf-token'] = csrf;
+      const listRes = await withTimeout(
+        fetch('/exa.language_server_pb.LanguageServerService/GetSidecars', {
+          method: 'POST',
+          headers,
+          body: '{}',
+          credentials: 'same-origin',
+        }),
+        Math.min(3500, ${safeTimeout})
+      );
+      if (!listRes || !listRes.ok) {
+        return { ok: false, status: Number(listRes?.status || 0), error: 'GetSidecars failed' };
+      }
+      const listBody = await listRes.json().catch(() => null);
+      const sidecars = Array.isArray(listBody?.sidecars) ? listBody.sidecars : [];
+      const target = sidecars.find((s) => {
+        const sid = String(s?.sidecarId || '').trim().toLowerCase();
+        return sid === 'usage-monitor/panel' || (sid.includes('usage-monitor') && sid.endsWith('/panel'));
+      });
+      if (!target || !target.sidecarId || !(Number(target.webPort) > 0)) {
+        return { ok: false, notFound: true };
+      }
+      const authority = String(target.sidecarId).replace(/\\//g, '--').toLowerCase() + '-' + Number(target.webPort);
+      let tokenParam = '';
+      if (typeof target.baseUrl === 'string' && target.baseUrl) {
+        try {
+          const parsedBase = new URL(target.baseUrl);
+          const tok = parsedBase.searchParams.get('token');
+          if (tok) tokenParam = '&token=' + encodeURIComponent(tok);
+        } catch {}
+      }
+      const snapUrl = 'plugin://' + authority + '/api/prism/home-snapshot?' + ${JSON.stringify(queryBase)} + tokenParam;
+      const snapRes = await withTimeout(
+        fetch(snapUrl, { method: 'GET', credentials: 'omit', cache: 'no-store' }),
+        ${safeTimeout}
+      );
+      if (!snapRes || !snapRes.ok) {
+        return { ok: false, status: Number(snapRes?.status || 0), error: 'plugin:// snapshot HTTP ' + Number(snapRes?.status || 0) };
+      }
+      const data = await snapRes.json().catch(() => null);
+      if (data && data.ok === true && data.rollup && typeof data.rollup === 'object') {
+        return { ok: true, data };
+      }
+      return { ok: false, error: 'Invalid plugin:// snapshot payload' };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err || 'direct plugin:// error') };
+    }
+  })()`;
+}
+
+/**
+ * 构建安全检测表达式：判断一个启动阶段自动打开的本地窗口是否仍处于空白待机主页，
+ * 不含活跃对话、模态错误弹窗或未发送草稿，可安全自动关闭。
+ *
+ * @returns {string}
+ */
+export function buildSafeLocalWindowAutoCloseCheckExpression() {
+  return `(() => {
+    try {
+      if (typeof window === 'undefined' || typeof document === 'undefined') {
+        return { safe: false, reason: 'no_dom' };
+      }
+      if (window.sshRemote?.kind === 'ssh') {
+        return { safe: false, reason: 'is_ssh_window' };
+      }
+      const path = String(window.location?.pathname || '');
+      if (/\\/c\\/[a-f0-9-]{36}(?:[/?#]|$)/i.test(path)) {
+        return { safe: false, reason: 'in_conversation' };
+      }
+      const dialogs = document.querySelectorAll ? document.querySelectorAll('[role="dialog"], [role="alertdialog"]') : [];
+      for (const dlg of dialogs) {
+        const rect = dlg?.getBoundingClientRect?.();
+        if (rect && rect.width > 10 && rect.height > 10) {
+          return { safe: false, reason: 'dialog_open' };
+        }
+      }
+      const inputs = document.querySelectorAll ? document.querySelectorAll('[contenteditable="true"], textarea') : [];
+      for (const inp of inputs) {
+        const text = String(inp?.value ?? inp?.textContent ?? '').trim();
+        if (text.length > 0) {
+          return { safe: false, reason: 'draft_present' };
+        }
+      }
+      return { safe: true, reason: 'idle_startup_home' };
+    } catch {
+      return { safe: false, reason: 'check_error' };
+    }
+  })()`;
+}
+
+/**
+ * 从窗口内的 `window.__APP_CONFIG__`、`window.sshRemote` 与标题提取远端 / SSH 主机标识元数据。
  *
  * @param {object|null|undefined} appConfig
  * @param {string} [title='']
- * @returns {{ hasExplicitRemoteFlag: boolean, stableHostKey: string, hostLabel: string }}
+ * @param {{ kind?: string, currentHost?: string }|null|undefined} [sshRemote=null]
+ * @returns {{ hasExplicitRemoteFlag: boolean, stableHostKey: string, hostLabel: string, bracketedTitleHost: string }}
  */
-export function extractRemoteHostMetadata(appConfig, title = '') {
+export function extractRemoteHostMetadata(appConfig, title = '', sshRemote = null) {
   const cfg = appConfig && typeof appConfig === 'object' ? appConfig : {};
+  const sshKind = String(sshRemote?.kind || '').trim().toLowerCase();
+  const sshHostFromApi = String(sshRemote?.currentHost || '').trim();
   const rawHost = String(
-    cfg.sshHost ||
+    sshHostFromApi ||
+      cfg.sshHost ||
       cfg.sshHostName ||
       cfg.sshAlias ||
       cfg.sshTarget ||
@@ -1110,22 +1249,26 @@ export function extractRemoteHostMetadata(appConfig, title = '') {
       ''
   ).trim();
   const cleanHost = rawHost.replace(/^ssh(?:-remote)?\+/i, '').trim();
-  const hasExplicitRemoteFlag = Boolean(
-    cfg.isRemoteControl === true ||
-      cfg.isRemote === true ||
-      cfg.isSsh === true ||
-      /^ssh/i.test(String(cfg.connectionType || cfg.windowMode || '').trim()) ||
-      cleanHost
-  );
 
   let bracketedTitleHost = '';
   const titleText = String(title || '').trim();
   if (titleText) {
-    const m = titleText.match(/\[SSH:\s*([^\]\r\n]+)\]/i);
+    const m = titleText.match(/(?:\[|\()SSH:\s*([^\]\)\r\n]+)(?:\]|\))/i);
     if (m && m[1]) {
       bracketedTitleHost = String(m[1]).trim();
     }
   }
+
+  const hasExplicitRemoteFlag = Boolean(
+    sshKind === 'ssh' ||
+      Boolean(sshHostFromApi) ||
+      cfg.isRemoteControl === true ||
+      cfg.isRemote === true ||
+      cfg.isSsh === true ||
+      /^ssh/i.test(String(cfg.connectionType || cfg.windowMode || '').trim()) ||
+      cleanHost ||
+      bracketedTitleHost
+  );
 
   const stableHostKey = cleanHost || bracketedTitleHost || '';
   const hostLabel = cleanHost || bracketedTitleHost || '';
@@ -1184,7 +1327,11 @@ export function classifyWindowTargetEndpoint({
   const knownLocalPorts = confirmedLocalPorts instanceof Set ? confirmedLocalPorts : new Set();
 
   const csrfToken = String(probedInfo?.csrfToken || probedInfo?.observedCsrfToken || '').trim();
-  const remoteMeta = extractRemoteHostMetadata(probedInfo?.appConfig, probedInfo?.title || target.title || '');
+  const remoteMeta = extractRemoteHostMetadata(
+    probedInfo?.appConfig,
+    probedInfo?.title || target.title || '',
+    probedInfo?.sshRemote || null
+  );
 
   // 1. 明确命中本机特征（端口或 CSRF 令牌匹配本机 Hub）且无显式远程标记 -> 本地窗口
   const matchesLocalPort = originPort > 0 && (allLocalPorts.has(originPort) || knownLocalPorts.has(originPort));
@@ -1580,6 +1727,9 @@ export function createWindowBridgeController(options) {
   }
 
   const hostRole = env?.USAGE_MONITOR_HOST_PPID ? 'daemon' : 'sidecar';
+  const bridgeStartedAtMs = Date.now();
+  const STARTUP_LOCAL_AUTOCLOSE_WINDOW_MS = 120_000;
+  let startupLocalAutoCloseDone = false;
   const LEASE_PEER_TTL_MS = 30_000;
   const LEASE_PEER_HEARTBEAT_MS = 10_000;
   const MAX_LEASE_PEERS = 32;
@@ -2596,7 +2746,7 @@ export function createWindowBridgeController(options) {
       return { ok: true, enabled: false, removed: 0 };
     }
 
-    const classifyExpr = `(() => {
+    const classifyExpr = `(async () => {
       try {
         const cfg = typeof window !== 'undefined' && window.__APP_CONFIG__ && typeof window.__APP_CONFIG__ === 'object'
           ? window.__APP_CONFIG__
@@ -2604,11 +2754,50 @@ export function createWindowBridgeController(options) {
         const observedCsrf = String(
           (typeof window !== 'undefined' && window[${JSON.stringify(CONTEXT_WINDOWS_GLOBAL_KEY)}]?.observedCsrfToken) || ''
         ).trim();
+        let sshRemoteKind = '';
+        let sshCurrentHost = '';
+        if (typeof window !== 'undefined' && window.sshRemote && typeof window.sshRemote === 'object') {
+          sshRemoteKind = String(window.sshRemote.kind || '').trim();
+          if (sshRemoteKind === 'ssh' && typeof window.sshRemote.getState === 'function') {
+            try {
+              const st = await Promise.race([
+                Promise.resolve(window.sshRemote.getState()),
+                new Promise((resolve) => setTimeout(() => resolve(null), 600)),
+              ]);
+              if (st && typeof st === 'object') {
+                sshCurrentHost = String(
+                  st.currentHost ||
+                    (Array.isArray(st.connectedHosts) && st.connectedHosts.length === 1
+                      ? st.connectedHosts[0]
+                      : '') ||
+                    ''
+                ).trim();
+              }
+            } catch {}
+          }
+        }
+        if (sshRemoteKind === 'ssh' && !sshCurrentHost && typeof document !== 'undefined') {
+          try {
+            const els = document.querySelectorAll ? document.querySelectorAll('button, [role="button"], span, div') : [];
+            for (const el of els) {
+              if (!el || el.children?.length > 3) continue;
+              const txt = String(el.textContent || '').trim();
+              if (txt.length > 5 && txt.length <= 72) {
+                const m = txt.match(/^SSH:\\s*([a-zA-Z0-9._:@-]+)$/);
+                if (m && m[1]) {
+                  sshCurrentHost = m[1].trim();
+                  break;
+                }
+              }
+            }
+          } catch {}
+        }
         return {
           origin: String((typeof window !== 'undefined' && window.location?.origin) || '').trim(),
           title: String((typeof document !== 'undefined' && document?.title) || '').trim(),
           csrfToken: String(cfg?.csrfToken || '').trim(),
           observedCsrfToken: observedCsrf,
+          sshRemote: sshRemoteKind || sshCurrentHost ? { kind: sshRemoteKind, currentHost: sshCurrentHost } : null,
           appConfig: cfg ? {
             isRemoteControl: cfg.isRemoteControl === true,
             isRemote: cfg.isRemote === true,
@@ -2625,7 +2814,7 @@ export function createWindowBridgeController(options) {
           } : null,
         };
       } catch {
-        return { origin: '', title: '', csrfToken: '', observedCsrfToken: '', appConfig: null };
+        return { origin: '', title: '', csrfToken: '', observedCsrfToken: '', sshRemote: null, appConfig: null };
       }
     })()`;
 
@@ -2648,8 +2837,16 @@ export function createWindowBridgeController(options) {
         }
         const cacheKey = `${wsUrl}::${targetOriginKey}::${String(target.title || '')}`;
         const cached = targetClassifyCache.get(cacheKey);
-        const hasFullInfo = Boolean(cached?.info?.csrfToken || cached?.info?.observedCsrfToken || cached?.info?.appConfig);
-        const cacheTtlMs = hasFullInfo ? 30000 : 4000;
+        const isPendingSshHost =
+          cached?.info?.sshRemote?.kind === 'ssh' && !String(cached?.info?.sshRemote?.currentHost || '').trim();
+        const hasFullInfo = Boolean(
+          !isPendingSshHost &&
+            (cached?.info?.csrfToken ||
+              cached?.info?.observedCsrfToken ||
+              cached?.info?.appConfig ||
+              cached?.info?.sshRemote?.currentHost)
+        );
+        const cacheTtlMs = hasFullInfo ? 30000 : 3000;
         if (cached && nowClassifyMs - cached.ts < cacheTtlMs) {
           probedByWsUrl.set(wsUrl, cached.info);
           return;
@@ -2989,13 +3186,20 @@ export function createWindowBridgeController(options) {
               snapEndpointId !== targetEndpointId ||
               snapEndpointLabel !== targetEndpointLabel
             ) {
-              const rebindExpr = `${windowOverlayRef}?.[${overlayMethods.updateBridge}]?.(${JSON.stringify({
+              const scopeSetExpr =
+                targetIsRemote && targetEndpointLabel && !/^SSH(?::\d+)?$/i.test(targetEndpointLabel)
+                  ? `try { window.__agPrismScopeKey = ${JSON.stringify(`ssh:${targetEndpointLabel}`)}; } catch {}`
+                  : '';
+              const rebindExpr = `(() => {
+                ${scopeSetExpr}
+                return ${windowOverlayRef}?.[${overlayMethods.updateBridge}]?.(${JSON.stringify({
                 port,
                 token,
                 [WINDOW_BRIDGE_ENDPOINT_KEY]: targetEndpointId,
                 isRemoteEndpoint: targetIsRemote,
                 endpointLabel: targetEndpointLabel,
-              })})`;
+              })});
+              })()`;
               await evaluateOnTarget(wsUrl, rebindExpr);
             }
             let effectiveDockKind = String(snap.dockKind || '');
@@ -3105,8 +3309,13 @@ export function createWindowBridgeController(options) {
         stylesCss: loadedAssets.stylesCss,
         initialTelemetry,
       });
+      const initialScopeExpr =
+        targetIsRemote && targetEndpointLabel && !/^SSH(?::\d+)?$/i.test(targetEndpointLabel)
+          ? `window.__agPrismScopeKey = ${JSON.stringify(`ssh:${targetEndpointLabel}`)};`
+          : '';
       const injectionScript = `(() => {
         ${windowBridgeRef} = ${bridgeConfigJson};
+        ${initialScopeExpr}
       })();
       ${loadedAssets.appJs}
       (() => {
@@ -3184,12 +3393,60 @@ export function createWindowBridgeController(options) {
             return;
           }
 
-          await syncSingleTarget(target);
+          const syncOutcome = await syncSingleTarget(target);
+          target._lastSyncAlive = Boolean(syncOutcome?.alive);
         } catch {
           // 单个窗口注入异常不阻断其他窗口
         }
       })
     );
+
+    if (curSettings.autoCloseLocalWindowOnSsh === true && !startupLocalAutoCloseDone) {
+      if (Date.now() - bridgeStartedAtMs > STARTUP_LOCAL_AUTOCLOSE_WINDOW_MS) {
+        startupLocalAutoCloseDone = true;
+      } else {
+        const aliveRemoteDesktopTargets = targets.filter(
+          (t) => t && !t.isIdeWorkbench && t.isRemoteEndpoint && t._lastSyncAlive
+        );
+        const localDesktopTargets = targets.filter(
+          (t) => t && !t.isIdeWorkbench && !t.isRemoteEndpoint && t.webSocketDebuggerUrl
+        );
+        if (aliveRemoteDesktopTargets.length > 0 && localDesktopTargets.length > 0) {
+          const checkExpr = buildSafeLocalWindowAutoCloseCheckExpression();
+          const closeExpr = `(() => {
+            try {
+              if (typeof window !== 'undefined' && typeof window.electronNative?.close === 'function') {
+                window.electronNative.close();
+                return true;
+              }
+              if (typeof window !== 'undefined' && typeof window.close === 'function') {
+                window.close();
+                return true;
+              }
+            } catch {}
+            return false;
+          })()`;
+          let closedAnyLocal = false;
+          for (const localTarget of localDesktopTargets) {
+            try {
+              const checkRes = await evaluateOnTarget(localTarget.webSocketDebuggerUrl, checkExpr, 1500);
+              const checkVal = checkRes?.result?.result?.value;
+              if (checkVal?.safe === true) {
+                const closeRes = await evaluateOnTarget(localTarget.webSocketDebuggerUrl, closeExpr, 1500);
+                if (closeRes?.result?.result?.value === true) {
+                  closedAnyLocal = true;
+                }
+              }
+            } catch {
+              // 忽略自动关闭本地待机窗口的瞬态失败
+            }
+          }
+          if (closedAnyLocal) {
+            startupLocalAutoCloseDone = true;
+          }
+        }
+      }
+    }
 
     pruneStaleRemoteEndpoints(activeRemoteWsUrls, undefined, activeRemoteSidecarWsUrls);
     cdpFallbackActive = sawCdpTransport;
@@ -3316,6 +3573,42 @@ export function createWindowBridgeController(options) {
         const evalTimeoutMs = Math.max(cdpTimeoutMs, safeAttemptMs + 1500);
         try {
           const res = await evalFn(wsUrl, pmExpr, evalTimeoutMs);
+          if (res?.error || res?.result?.exceptionDetails) {
+            continue;
+          }
+          const val = res?.result?.result?.value;
+          if (val && val.ok === true && val.data && val.data.ok === true && val.data.rollup) {
+            const snapHost = String(val.data?.hostMeta?.hostname || '').trim().toLowerCase();
+            const isExplicitNonHeadlessLocal =
+              val.data?.hostMeta?.isHeadlessRemote === false &&
+              Boolean(localHostLower) &&
+              Boolean(snapHost) &&
+              snapHost === localHostLower;
+            if (isExplicitNonHeadlessLocal) {
+              continue;
+            }
+            return val.data;
+          }
+        } catch {
+          // Continue to next main window target
+        }
+      }
+    }
+
+    // Tier 2.5: Direct plugin:// fetch from SSH main window (works even when sidecar sidebar is closed at startup)
+    if (mainWsUrls.length > 0 && remainingAttemptMs() >= 600) {
+      const localHostLower = effectiveLocalHost.toLowerCase();
+      for (const wsUrl of mainWsUrls) {
+        const remMs = remainingAttemptMs();
+        if (remMs < 600) break;
+        const safeAttemptMs = Math.max(1000, Math.min(totalBudgetMs, remMs));
+        const directExpr = buildWindowDirectPluginSidecarHomeSnapshotExpression({
+          ...params,
+          timeoutMs: safeAttemptMs,
+        });
+        const evalTimeoutMs = Math.max(cdpTimeoutMs, safeAttemptMs + 1500);
+        try {
+          const res = await evalFn(wsUrl, directExpr, evalTimeoutMs);
           if (res?.error || res?.result?.exceptionDetails) {
             continue;
           }

@@ -57,6 +57,7 @@ function inferFamilyFromProviderOrKey(
     combined.includes('CARBON') ||
     combined.includes('ARGON') ||
     combined.includes('NEON') ||
+    combined.includes('HELIUM') ||
     combined.includes('HYDROGEN') ||
     combined.includes('ORCHESTRATOR') ||
     combined.includes('HELIX') ||
@@ -123,7 +124,7 @@ function normalizeOrchestratorVariantSlug(raw = '') {
   s = s.replace(/([a-z]-)(\d+)-(\d+)(?=$|-)/g, '$1$2.$3');
   s = s
     .replace(/^(?:claude|anthropic|openai)-(?=.+)/, '')
-    .replace(/^gemini-(?:4-)?(?=(?:carbon|argon|neon|hydrogen|helix)(?:$|-))/, '');
+    .replace(/^gemini-(?:4-)?(?=(?:carbon|argon|neon|helium|hydrogen|helix)(?:$|-))/, '');
   return s;
 }
 
@@ -255,7 +256,7 @@ export function formatGenericModelSlug(slug = '') {
     return `Gemini ${ver} ${tier}${lite} Image${prev}`;
   }
   const m = s.match(
-    /^gemini-(\d+(?:\.\d+)?)-(pro|flash|argon|carbon|neon|hydrogen|helix)(?:-(lite))?(?:-(xhigh|high|medium|low|extra-low|tiered|preview))?$/i
+    /^gemini-(\d+(?:\.\d+)?)-(pro|flash|argon|carbon|neon|helium|hydrogen|helix)(?:-(lite))?(?:-(xhigh|high|medium|low|extra-low|tiered|preview))?$/i
   );
   if (m) {
     const ver = m[1];
@@ -265,11 +266,15 @@ export function formatGenericModelSlug(slug = '') {
     const tierSuffix = SLUG_TIER_LABELS[suffixKey] ? ` (${SLUG_TIER_LABELS[suffixKey]})` : '';
     return `Gemini ${ver} ${tier}${lite}${tierSuffix}`;
   }
-  const codenameMatch = s.match(/^gemini-(hydrogen|helix|neon)$/i);
+  const codenameMatch = s.match(
+    /^gemini-(helium|hydrogen|helix|neon)(?:-(xhigh|high|medium|low|extra-low|tiered|preview))?$/i
+  );
   if (codenameMatch) {
     const codename =
       codenameMatch[1].charAt(0).toUpperCase() + codenameMatch[1].slice(1).toLowerCase();
-    return `Gemini ${codename}`;
+    const suffixKey = codenameMatch[2] ? codenameMatch[2].toLowerCase() : '';
+    const tierSuffix = SLUG_TIER_LABELS[suffixKey] ? ` (${SLUG_TIER_LABELS[suffixKey]})` : '';
+    return `Gemini ${codename}${tierSuffix}`;
   }
   const orchVariantMatch = s.match(/^gemini-pro-orchestrator-([a-z0-9]+)$/i);
   if (orchVariantMatch) {

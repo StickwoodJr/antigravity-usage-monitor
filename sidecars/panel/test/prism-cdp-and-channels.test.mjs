@@ -543,15 +543,22 @@ test('buildPrismHomeSnapshot delegates remote endpoints to sidecar invoker, cach
     assert.equal(snapCached.fromSidecarCache, true);
     assert.equal(snapCached.rollup.sessions, 453);
 
-    // Force refresh bypasses cache and falls back to scope: 'remote' when sidebar invoker returns null
+    // Force refresh invokes the live sidecar first, and if unreachable (returns null) preserves the cached remote-sidecar snapshot instead of dropping to 0 sessions
+    let forcedInvokerCalled = false;
     const snapForced = await buildPrismHomeSnapshot({
       range: '30d',
       includeArchived: true,
       force: true,
       endpoint: ep,
-      remoteSidecarInvoker: async () => null,
+      remoteSidecarInvoker: async () => {
+        forcedInvokerCalled = true;
+        return null;
+      },
     });
-    assert.equal(snapForced.scope, 'remote');
+    assert.equal(forcedInvokerCalled, true);
+    assert.equal(snapForced.scope, 'remote-sidecar');
+    assert.equal(snapForced.fromSidecarCache, true);
+    assert.equal(snapForced.rollup.sessions, 453);
 
     // Expired cache entry (>15m) also falls back to scope: 'remote'
     const cachedEntry = ep.remoteSidecarHomeCache.get('30d|all|1');

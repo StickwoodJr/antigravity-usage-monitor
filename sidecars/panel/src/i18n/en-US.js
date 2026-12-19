@@ -813,6 +813,7 @@ export const I18N_MESSAGES_EN_US = Object.freeze({
   'settings.str.popoverWidthHint': 'Auto Fit widens wide tables like Step Records to avoid horizontal scroll; Custom accepts 440–1080 px',
   'settings.str.multiToggle': 'Active Sessions Pill',
   'settings.str.chatTurnSummaryToggle': 'Chat Turn Summary Cards',
+  'settings.str.autoCloseLocalOnSshToggle': 'Auto-Close Startup Local Window on SSH',
   'settings.str.contextAgentModeLabel': 'Capsule & Hover Context',
   'settings.str.contextAgentMain': 'Lock Main Agent',
   'settings.str.contextAgentAuto': 'Follow Active',

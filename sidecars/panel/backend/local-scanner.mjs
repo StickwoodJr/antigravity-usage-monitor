@@ -431,6 +431,31 @@ export function normalizeEmptyWalSqliteSig(sigStr) {
   return s.replace(/\|\d+:0$/, '|0:0');
 }
 
+/**
+ * When running without `node:sqlite` (e.g. Node 20 on SSH hosts), a cache entry written earlier
+ * with `node:sqlite` has signature `<schema>:sqlite:<stepCount>:<lastModifiedTime>:<diskFileSig>`.
+ * Treat it as matching the non-sqlite RPC signature `<schema>:<stepCount>:<lastModifiedTime>` so
+ * switching Node runtimes never invalidates hundreds of cached conversations at once.
+ *
+ * @param {string} cachedSig
+ * @param {string} rpcSig
+ * @returns {boolean}
+ */
+export function doesSqliteSigMatchRpcSig(cachedSig, rpcSig) {
+  const cached = String(cachedSig || '');
+  const target = String(rpcSig || '');
+  if (!cached || !target) return false;
+  const sqliteMarker = `${CACHE_SCHEMA_VERSION}:sqlite:`;
+  const rpcPrefix = `${CACHE_SCHEMA_VERSION}:`;
+  if (!cached.startsWith(sqliteMarker) || !target.startsWith(rpcPrefix) || target.startsWith(sqliteMarker)) {
+    return false;
+  }
+  const restTarget = target.slice(rpcPrefix.length);
+  if (!restTarget || restTarget.startsWith('disk:')) return false;
+  const restCached = cached.slice(sqliteMarker.length);
+  return restCached.startsWith(`${restTarget}:`);
+}
+
 const MAX_SUBAGENT_RECONCILE_DEPTH = 4;
 const FAILED_RPC_COOLDOWN_MS = 60_000;
 const ACTIVE_FAILED_RPC_COOLDOWN_MS = 15_000;
@@ -445,6 +470,8 @@ const REMOTE_POLL_TRAJECTORY_BUDGET_MS = 18_000;
 const REMOTE_MIN_REMAINING_BUDGET_MS = 2_500;
 const REMOTE_BACKGROUND_FETCH_LIMIT = 2;
 const REMOTE_CONSECUTIVE_TIMEOUT_BREAKER = 2;
+const LOCAL_RPC_BACKGROUND_FETCH_LIMIT = 10;
+const LOCAL_RPC_BACKGROUND_BUDGET_MS = 6_000;
 const TRANSCRIPT_TAIL_MAX_BYTES = 96 * 1024;
 const MAX_TRANSCRIPT_MEMO_ENTRIES = 64;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2689,6 +2716,8 @@ export async function enumerateAndSyncConversations({
       setEntry(conv.cascadeId, { ...cached, signature: sig });
       cacheDirty = true;
       sigMatches = true;
+    } else if (!sigMatches && !sqliteAvailable && conv.inSummaries && doesSqliteSigMatchRpcSig(cached.signature, sig)) {
+      sigMatches = true;
     }
     const isConfirmedParkedSwarmWait = () => {
       if (isRemote || forceRefresh || !isRunning || !sigMatches) return false;
@@ -2781,9 +2810,15 @@ export async function enumerateAndSyncConversations({
   });
 
   let fetchQueue = toFetch;
-  if (isRemote && toFetch.length > 0) {
+  const shouldCapLocalRpcBackground =
+    !isRemote &&
+    !sqliteAvailable &&
+    toFetch.length > LOCAL_RPC_BACKGROUND_FETCH_LIMIT &&
+    lsRuntimeEndpoint?.addr !== 'test.invalid';
+  if ((isRemote || shouldCapLocalRpcBackground) && toFetch.length > 0) {
     const priorityConvs = [];
     const backgroundConvs = [];
+    let localBgRemaining = LOCAL_RPC_BACKGROUND_FETCH_LIMIT;
     for (const conv of toFetch) {
       const lowerCid = conv.cascadeId.toLowerCase();
       const isPriority =
@@ -2794,15 +2829,44 @@ export async function enumerateAndSyncConversations({
         Boolean(conv.rootConversationId && conv.rootConversationId.toLowerCase() === selectedRootId);
       if (isPriority) {
         priorityConvs.push(conv);
-      } else if (remainingRemoteBackgroundBudget > 0) {
+      } else if (isRemote) {
+        if (remainingRemoteBackgroundBudget > 0) {
+          backgroundConvs.push(conv);
+          remainingRemoteBackgroundBudget -= 1;
+        }
+      } else if (localBgRemaining > 0) {
         backgroundConvs.push(conv);
-        remainingRemoteBackgroundBudget -= 1;
+        localBgRemaining -= 1;
       }
     }
     fetchQueue = [...priorityConvs, ...backgroundConvs];
   }
 
-  await fetchTrajectoryBatch(fetchQueue);
+  if (shouldCapLocalRpcBackground) {
+    const localPriority = [];
+    const localBg = [];
+    for (const conv of fetchQueue) {
+      const lowerCid = conv.cascadeId.toLowerCase();
+      const isPriority =
+        conv.status === 'CASCADE_RUN_STATUS_RUNNING' ||
+        lowerCid === reqLower ||
+        lowerCid === contextTelemetryCascadeId ||
+        lowerCid === selectedRootId ||
+        Boolean(conv.rootConversationId && conv.rootConversationId.toLowerCase() === selectedRootId);
+      if (isPriority) localPriority.push(conv);
+      else localBg.push(conv);
+    }
+    if (localPriority.length > 0) {
+      await fetchTrajectoryBatch(localPriority);
+    }
+    const bgStartMs = Date.now();
+    for (let i = 0; i < localBg.length; i += maxConcurrentRpc) {
+      if (Date.now() - bgStartMs >= LOCAL_RPC_BACKGROUND_BUDGET_MS) break;
+      await fetchTrajectoryBatch(localBg.slice(i, i + maxConcurrentRpc));
+    }
+  } else {
+    await fetchTrajectoryBatch(fetchQueue);
+  }
 
   /**
    * 阶段 2：根据父会话的 `subagentRefs` 将子代理归属关系、角色名称与启动顺序回填至子代理会话，

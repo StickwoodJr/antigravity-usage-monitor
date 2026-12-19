@@ -2483,6 +2483,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.str.popoverWidthHint': 'Auto Fit widens wide tables like Step Records to avoid horizontal scroll; Custom accepts 440–1080 px',
 'settings.str.multiToggle': 'Active Sessions Pill',
 'settings.str.chatTurnSummaryToggle': 'Chat Turn Summary Cards',
+'settings.str.autoCloseLocalOnSshToggle': 'Auto-Close Startup Local Window on SSH',
 'settings.str.contextAgentModeLabel': 'Capsule & Hover Context',
 'settings.str.contextAgentMain': 'Lock Main Agent',
 'settings.str.contextAgentAuto': 'Follow Active',
@@ -3658,6 +3659,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.str.popoverWidthHint': 'Auto Fit widens wide tables like Step Records to avoid horizontal scroll; Custom accepts 440–1080 px',
 'settings.str.multiToggle': 'Active Sessions Pill',
 'settings.str.chatTurnSummaryToggle': 'Chat Turn Summary Cards',
+'settings.str.autoCloseLocalOnSshToggle': 'Auto-Close Startup Local Window on SSH',
 'settings.str.contextAgentModeLabel': 'Capsule & Hover Context',
 'settings.str.contextAgentMain': 'Lock Main Agent',
 'settings.str.contextAgentAuto': 'Follow Active',
@@ -10893,6 +10895,12 @@ return false;
 if (
 String(pSet?.stepTokenComboFormat ?? DEFAULT_STEP_TOKEN_COMBO_FORMAT).trim() !==
 String(nSet?.stepTokenComboFormat ?? DEFAULT_STEP_TOKEN_COMBO_FORMAT).trim()
+) {
+return false;
+}
+if (
+Boolean(pSet?.showTopbarMultiSession) !== Boolean(nSet?.showTopbarMultiSession) ||
+Boolean(pSet?.autoCloseLocalWindowOnSsh) !== Boolean(nSet?.autoCloseLocalWindowOnSsh)
 ) {
 return false;
 }
@@ -31565,6 +31573,7 @@ let draftEnableCliStatusLine = false;
 let draftCliStatusLineSlots = null;
 let draftShowTopbarMulti = true;
 let draftEnableChatTurnSummary = true;
+let draftAutoCloseLocalOnSsh = false;
 let draftContextAgentMode = DEFAULT_CLIENT_CONTEXT_AGENT_MODE;
 let draftTopbarSlots = [...DEFAULT_CLIENT_TOPBAR_SLOTS];
 let draftHoverModules = [...DEFAULT_CLIENT_HOVER_MODULES];
@@ -31725,6 +31734,10 @@ const chatTurnSummaryLabelEl = h('span', {
 className: 'form-label',
 text: t('settings.str.chatTurnSummaryToggle'),
 });
+const autoCloseLocalOnSshLabelEl = h('span', {
+className: 'form-label',
+text: t('settings.str.autoCloseLocalOnSshToggle'),
+});
 const contextAgentModeLabelEl = h('span', {
 className: 'form-label',
 text: t('settings.str.contextAgentModeLabel'),
@@ -31856,6 +31869,18 @@ enableChatTurnSummary: draftEnableChatTurnSummary,
 });
 },
 });
+const autoCloseLocalOnSshToggle = ToggleSwitch({
+ariaLabelKey: 'settings.str.autoCloseLocalOnSshToggle',
+preset: 'enable',
+modelValue: 'off',
+onUpdateModelValue: (val) => {
+draftAutoCloseLocalOnSsh = val !== 'off';
+syncMountSectionMeta();
+void persistStructurePatch(mountSection, {
+autoCloseLocalWindowOnSsh: draftAutoCloseLocalOnSsh,
+});
+},
+});
 const contextAgentModeToggle = SegmentedControl({
 ariaLabel: t('settings.str.contextAgentModeLabel'),
 modelValue: draftContextAgentMode,
@@ -31981,6 +32006,7 @@ draftEnableCliStatusLine = false;
 draftCliStatusLineSlots = null;
 draftShowTopbarMulti = true;
 draftEnableChatTurnSummary = true;
+draftAutoCloseLocalOnSsh = false;
 draftContextAgentMode = DEFAULT_CLIENT_CONTEXT_AGENT_MODE;
 draftTopbarSlots = [...DEFAULT_CLIENT_TOPBAR_SLOTS];
 uiStore.setState({ ctxInspectorAgentId: DEFAULT_CLIENT_CONTEXT_AGENT_MODE });
@@ -31997,6 +32023,7 @@ enableCliStatusLine: false,
 cliStatusLineSlots: null,
 showTopbarMultiSession: true,
 enableChatTurnSummary: true,
+autoCloseLocalWindowOnSsh: false,
 contextAgentMode: DEFAULT_CLIENT_CONTEXT_AGENT_MODE,
 topbarCapsuleSlots: [...DEFAULT_CLIENT_TOPBAR_SLOTS],
 },
@@ -32022,6 +32049,10 @@ multiSessionToggle.el,
 h('div', { className: 'settings-inline-row' }, [
 chatTurnSummaryLabelEl,
 chatTurnSummaryToggle.el,
+]),
+h('div', { className: 'settings-inline-row' }, [
+autoCloseLocalOnSshLabelEl,
+autoCloseLocalOnSshToggle.el,
 ]),
 h('div', { className: 'settings-inline-row' }, [
 contextAgentModeLabelEl,
@@ -32103,6 +32134,9 @@ modelValue: draftShowTopbarMulti ? 'show' : 'hide',
 });
 chatTurnSummaryToggle.setProps({
 modelValue: draftEnableChatTurnSummary ? 'on' : 'off',
+});
+autoCloseLocalOnSshToggle.setProps({
+modelValue: draftAutoCloseLocalOnSsh ? 'on' : 'off',
 });
 contextAgentModeToggle.setProps({
 modelValue: draftContextAgentMode,
@@ -32857,6 +32891,7 @@ draftEnableCliStatusLine = settings.enableCliStatusLine === true;
 draftCliStatusLineSlots = normalizeClientCliStatusLineSlots(settings.cliStatusLineSlots);
 draftShowTopbarMulti = settings.showTopbarMultiSession !== false;
 draftEnableChatTurnSummary = settings.enableChatTurnSummary !== false;
+draftAutoCloseLocalOnSsh = settings.autoCloseLocalWindowOnSsh === true;
 draftContextAgentMode = normalizeClientContextAgentMode(settings.contextAgentMode);
 draftTopbarSlots = normalizeClientTopbarSlots(settings.topbarCapsuleSlots);
 draftHoverModules = normalizeClientHoverModules(settings.hoverModules);
@@ -32891,6 +32926,7 @@ patchText(popoverWidthLabelEl, t('settings.str.popoverWidthLabel'));
 popoverWidthStepper.setProps({ ariaLabel: t('settings.str.popoverWidthLabel') });
 patchText(multiToggleLabelEl, t('settings.str.multiToggle'));
 patchText(chatTurnSummaryLabelEl, t('settings.str.chatTurnSummaryToggle'));
+patchText(autoCloseLocalOnSshLabelEl, t('settings.str.autoCloseLocalOnSshToggle'));
 patchText(contextAgentModeLabelEl, t('settings.str.contextAgentModeLabel'));
 patchText(cliCapsuleLabelEl, t('settings.str.cliCapsuleToggle'));
 patchText(cliSlotsLabelEl, t('settings.str.cliSlotsLabel'));
@@ -32963,6 +32999,8 @@ windowMountSelect.destroy();
 popoverWidthStepper.destroy();
 popoverWidthModeToggle.destroy();
 multiSessionToggle.destroy();
+chatTurnSummaryToggle.destroy();
+autoCloseLocalOnSshToggle.destroy();
 contextAgentModeToggle.destroy();
 cliCapsuleToggle.destroy();
 cliSlotsList.destroy();
@@ -32994,6 +33032,7 @@ overviewPreviewHost,
 stepTablePreview,
 windowMountSelect,
 multiSessionToggle,
+autoCloseLocalOnSshToggle,
 contextAgentModeToggle,
 cliCapsuleToggle,
 cliStatusGroupEl,
@@ -42482,6 +42521,101 @@ void selectConversation(cascadeId);
 setMultiOpen(false);
 setPopoverOpen(true);
 }
+const SSH_BADGE_HOST_ID = 'ag-usage-monitor-ssh-badge';
+try {
+document.getElementById?.(SSH_BADGE_HOST_ID)?.remove?.();
+} catch {}
+const sshHostBadgeHost = document.createElement('div');
+sshHostBadgeHost.id = SSH_BADGE_HOST_ID;
+sshHostBadgeHost.className = 'wm-ssh-badge-host';
+sshHostBadgeHost.setAttribute('data-ag-owned', '1');
+const sshBadgeShadow = sshHostBadgeHost.attachShadow({ mode: 'open' });
+attachShadowStyles(sshBadgeShadow, stylesCss, { slimCapsule: true });
+const sshBadgeDot = h('span', { className: 'wm-ssh-badge-dot', 'aria-hidden': 'true' });
+const sshBadgeText = h('span', { className: 'wm-ssh-badge-text', text: '' });
+const sshBadgePill = h('div', { className: 'wm-ssh-badge' }, [sshBadgeDot, sshBadgeText]);
+sshBadgeShadow.appendChild(sshBadgePill);
+let resolvedSshRemoteHost = '';
+let sshRemoteStateProbeStarted = false;
+function resolveEffectiveSshHostLabel() {
+const br = readInjectedWindowBridge();
+const isSshWin = Boolean(
+br?.isRemoteEndpoint ||
+(typeof window !== 'undefined' && window.sshRemote?.kind === 'ssh')
+);
+if (!isSshWin) return '';
+if (resolvedSshRemoteHost) return resolvedSshRemoteHost;
+const brLabel = String(br?.endpointLabel || '').trim();
+if (brLabel && !/^SSH(?::\d+)?$/i.test(brLabel)) return brLabel;
+const telLabel = String(telemetryStore.getState().telemetry?.endpoint?.label || '').trim();
+if (telLabel && !/^SSH(?::\d+)?$/i.test(telLabel)) return telLabel;
+return brLabel || telLabel || 'SSH';
+}
+function syncTopLeftSshBadge(titlebarOverride = null) {
+if (disposed) return;
+const hostName = resolveEffectiveSshHostLabel();
+if (!hostName) {
+if (sshHostBadgeHost.isConnected) {
+try {
+sshHostBadgeHost.remove();
+} catch {}
+}
+return;
+}
+const displayLabel = /^SSH[:\s·]/i.test(hostName) ? hostName : `SSH: ${hostName}`;
+patchText(sshBadgeText, displayLabel);
+patchAttr(sshBadgePill, 'title', `SSH Remote (${hostName})`);
+if (
+typeof window !== 'undefined' &&
+!/^SSH(?::\d+)?$/i.test(hostName) &&
+!window.__agPrismScopeKey
+) {
+try {
+window.__agPrismScopeKey = `ssh:${hostName}`;
+} catch {}
+}
+const titlebar = titlebarOverride || findHostTitlebar();
+if (!titlebar || titlebar.classList?.contains?.('titlebar-container')) {
+return;
+}
+const rightGroup = titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
+const firstChild = titlebar.firstElementChild;
+const leftContainer =
+firstChild && firstChild !== rightGroup && firstChild !== sshHostBadgeHost
+? firstChild
+: titlebar;
+if (sshHostBadgeHost.parentElement !== leftContainer) {
+if (leftContainer.firstChild) {
+leftContainer.insertBefore(sshHostBadgeHost, leftContainer.firstChild);
+} else {
+leftContainer.appendChild(sshHostBadgeHost);
+}
+}
+}
+function probeWindowSshRemoteHostOnce() {
+if (sshRemoteStateProbeStarted || disposed) return;
+if (typeof window === 'undefined' || window.sshRemote?.kind !== 'ssh') return;
+if (typeof window.sshRemote?.getState !== 'function') return;
+sshRemoteStateProbeStarted = true;
+Promise.resolve()
+.then(() => window.sshRemote.getState())
+.then((st) => {
+if (disposed || !st || typeof st !== 'object') return;
+const hName = String(
+st.currentHost ||
+(Array.isArray(st.connectedHosts) && st.connectedHosts.length === 1
+? st.connectedHosts[0]
+: '') ||
+''
+).trim();
+if (hName) {
+resolvedSshRemoteHost = hName;
+syncTopLeftSshBadge();
+}
+})
+.catch(() => {});
+}
+probeWindowSshRemoteHostOnce();
 const capsuleHost = document.createElement('div');
 capsuleHost.id = CAPSULE_HOST_ID;
 capsuleHost.className = 'wm-capsule-host';
@@ -43080,6 +43214,7 @@ capsuleHost.getAttribute?.('data-color-scheme') === colorScheme
 return;
 }
 lastPortalAppearanceSig = nextSig;
+applyAppearanceToRoot(sshHostBadgeHost, settings, { includeFontScale: false, colorScheme });
 applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false, colorScheme });
 applyAppearanceToRoot(portalHost, settings, { includeFontScale: true, colorScheme });
 for (const entry of turnSummaryHosts.values()) {
@@ -44158,6 +44293,7 @@ lastDockKind = '';
 updateFixedFallbackPosition();
 }
 updateResponsiveLayout(dockTarget);
+syncTopLeftSshBadge(dockTarget?.kind === 'flow' ? dockTarget.titlebar : null);
 return Boolean(capsuleHost.isConnected && portalHost.isConnected);
 }
 function scheduleDockSync() {
@@ -45058,6 +45194,7 @@ cur.rpcPending.clear();
 }
 }
 window[WINDOW_BRIDGE_KEY] = cur;
+syncTopLeftSshBadge();
 if (endpointChanged) {
 resetTelemetryForEndpointSwitch();
 void fetchTelemetry({ force: true });
@@ -45241,6 +45378,9 @@ hoverWidgetHost?.destroy();
 } catch {}
 try {
 appInstance?.destroy?.();
+} catch {}
+try {
+sshHostBadgeHost.remove();
 } catch {}
 try {
 capsuleHost.remove();

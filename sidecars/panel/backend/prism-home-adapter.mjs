@@ -129,9 +129,10 @@ function persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalizedSn
       workspaceIds,
       snapshots: prevSnapshots,
     };
-    void saveJsonAsync(filePath, payload);
+    return saveJsonAsync(filePath, payload);
   } catch {
     // Disk persistence is best-effort
+    return Promise.resolve(false);
   }
 }
 
@@ -258,7 +259,10 @@ function storeRemoteSidecarHomeCacheEntry(endpoint, cacheKey, remoteSnap, nowMs,
     }
     sidecarCache.set(cacheKey, { snapshot: normalized, fetchedAtMs: nowMs, fromDiskCache: false });
   }
-  persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalized, nowMs, cacheDir);
+  const persistPromise = persistRemoteSidecarHomeSnapshotToDisk(endpoint, cacheKey, normalized, nowMs, cacheDir);
+  if (endpoint) {
+    endpoint.lastRemoteHomeDiskPersistPromise = persistPromise;
+  }
   return normalized;
 }
 
@@ -676,7 +680,7 @@ export async function buildPrismHomeSnapshot(opts = {}) {
         // Fallback to cache or desktop-synced remote endpoint snapshot
       }
     }
-    if (!opts.force && sidecarCache) {
+    if (sidecarCache) {
       if (!endpoint?.remoteSidecarHomeDiskHydrated) {
         hydrateRemoteSidecarHomeCacheFromDisk(endpoint, nowMs, cacheDir);
       }
@@ -1102,6 +1106,9 @@ export async function warmRemoteSidecarHomeSnapshot(endpoint, opts = {}) {
           return null;
         }
       }
+    }
+    if (endpoint?.lastRemoteHomeDiskPersistPromise) {
+      await endpoint.lastRemoteHomeDiskPersistPromise.catch(() => false);
     }
     return primarySnap;
   })().finally(() => {
