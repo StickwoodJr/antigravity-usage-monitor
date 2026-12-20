@@ -658,6 +658,7 @@ export function buildBundle(panelDir = PANEL_DIR) {
     'src/views/StepsDetailView.js',
     'src/views/SettingsView.js',
     'src/App.js',
+    'src/components/layout/TopbarSshSwitcher.js',
     'src/components/layout/WindowOverlayShell.js',
     'src/main.js',
   ];

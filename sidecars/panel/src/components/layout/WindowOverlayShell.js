@@ -56,6 +56,12 @@ import {
 } from '../widgets/ChatTurnSummaryBar.js';
 import { createDynamicWidgetHost } from '../../registries/widgetRegistry.js';
 import {
+  TITLEBAR_CLEAN_STYLE_ID,
+  TITLEBAR_SSH_SWITCHER_CSS,
+  createTopbarSshSwitcher,
+  findPrimarySidebarToggle,
+} from './TopbarSshSwitcher.js';
+import {
   DEFAULT_CLIENT_HOVER_MODULES,
   extractHostRouteCascadeId,
   fetchTelemetry,
@@ -2425,11 +2431,6 @@ export function mountWindowOverlay() {
   }
 
   // --- 1. 创建顶栏/输入框双胶囊 Shadow Host（左：多会话实时信息；右：单会话指标胶囊） ---
-  const SSH_BADGE_HOST_ID = 'ag-usage-monitor-ssh-badge';
-  const TITLEBAR_CLEAN_STYLE_ID = 'ag-usage-monitor-titlebar-clean-css';
-  try {
-    document.getElementById?.(SSH_BADGE_HOST_ID)?.remove?.();
-  } catch {}
   let titlebarCleanStyleEl = null;
   function ensureTitlebarCleanStyle() {
     if (disposed || typeof document === 'undefined') return;
@@ -2437,6 +2438,9 @@ export function mountWindowOverlay() {
     try {
       const existing = document.getElementById?.(TITLEBAR_CLEAN_STYLE_ID);
       if (existing) {
+        if (existing.textContent !== TITLEBAR_SSH_SWITCHER_CSS) {
+          existing.textContent = TITLEBAR_SSH_SWITCHER_CSS;
+        }
         titlebarCleanStyleEl = existing;
         return;
       }
@@ -2444,33 +2448,158 @@ export function mountWindowOverlay() {
       if (!head || typeof document.createElement !== 'function') return;
       const styleEl = document.createElement('style');
       styleEl.id = TITLEBAR_CLEAN_STYLE_ID;
-      styleEl.textContent =
-        '[data-ag-clean-titlebar="1"] > div:first-child { font-size: 0 !important; gap: 0 !important; }\n' +
-        '[data-ag-clean-titlebar="1"] > div:first-child > :not(#ag-usage-monitor-ssh-badge) { display: none !important; }';
+      styleEl.textContent = TITLEBAR_SSH_SWITCHER_CSS;
       head.appendChild(styleEl);
       titlebarCleanStyleEl = styleEl;
     } catch {}
   }
-  const sshHostBadgeHost = document.createElement('div');
-  sshHostBadgeHost.id = SSH_BADGE_HOST_ID;
-  sshHostBadgeHost.className = 'wm-ssh-badge-host';
-  sshHostBadgeHost.setAttribute('data-ag-owned', '1');
-  const sshBadgeShadow = sshHostBadgeHost.attachShadow({ mode: 'open' });
-  attachShadowStyles(sshBadgeShadow, stylesCss, { slimCapsule: true });
-  const sshBadgeIcon = createSvgIcon('terminal', { size: 13, className: 'wm-ssh-badge-icon' });
-  const sshBadgePrefix = h('span', { className: 'wm-ssh-badge-prefix', text: 'SSH' });
-  const sshBadgeSep = h('span', { className: 'wm-ssh-badge-sep', 'aria-hidden': 'true' });
-  const sshBadgeHostText = h('span', { className: 'wm-ssh-badge-host', text: '' });
-  const sshBadgePill = h('div', { className: 'wm-ssh-badge' }, [
-    sshBadgeIcon,
-    sshBadgePrefix,
-    sshBadgeSep,
-    sshBadgeHostText,
-  ]);
-  sshBadgeShadow.appendChild(sshBadgePill);
+
+  const topbarSshSwitcher = createTopbarSshSwitcher({
+    doc: document,
+    win: typeof window !== 'undefined' ? window : null,
+    onBeforeOpen: () => {
+      setPopoverOpen(false);
+      setTooltipOpen(false);
+      setMultiOpen(false);
+    },
+  });
 
   let resolvedSshRemoteHost = '';
   let sshRemoteStateProbeStarted = false;
+  let sshBadgeSyncRafId = 0;
+  let sshSidebarAttrObserver = null;
+  let sshSidebarResizeObserver = null;
+  let observedSshSidebarFirstPane = null;
+  let observedSshSidebarTargetsKey = '';
+  let observedSshSidebarTargetRefs = [];
+
+  function disconnectSshSidebarObservers() {
+    if (sshBadgeSyncRafId && typeof cancelAnimationFrame === 'function') {
+      try {
+        cancelAnimationFrame(sshBadgeSyncRafId);
+      } catch {}
+      sshBadgeSyncRafId = 0;
+    }
+    try {
+      sshSidebarAttrObserver?.disconnect?.();
+    } catch {}
+    sshSidebarAttrObserver = null;
+    try {
+      sshSidebarResizeObserver?.disconnect?.();
+    } catch {}
+    sshSidebarResizeObserver = null;
+    if (observedSshSidebarFirstPane) {
+      try {
+        observedSshSidebarFirstPane.removeEventListener?.('transitionend', onSshSidebarTransitionEnd);
+      } catch {}
+      observedSshSidebarFirstPane = null;
+    }
+    observedSshSidebarTargetsKey = '';
+    observedSshSidebarTargetRefs = [];
+  }
+
+  function scheduleTopLeftSshBadgeSync() {
+    if (disposed) return;
+    const rafFn =
+      (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame.bind(window)
+        : null) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+    if (rafFn) {
+      if (sshBadgeSyncRafId) return;
+      sshBadgeSyncRafId = rafFn(() => {
+        sshBadgeSyncRafId = 0;
+        if (!disposed) syncTopLeftSshBadge();
+      });
+      return;
+    }
+    syncTopLeftSshBadge();
+  }
+
+  function onSshSidebarTransitionEnd(e) {
+    if (disposed) return;
+    const prop = String(e?.propertyName || '');
+    if (prop && prop !== 'width' && prop !== 'left' && prop !== 'visibility' && prop !== 'transform') {
+      return;
+    }
+    scheduleTopLeftSshBadgeSync();
+  }
+
+  function ensureSshSidebarObservers() {
+    if (disposed || typeof document === 'undefined') return;
+    const sidebarSplit = document.querySelector?.('[data-testid="sidebar-split"]') || null;
+    const firstPane = sidebarSplit?.firstElementChild || null;
+    const peekSurface =
+      firstPane?.querySelector?.('[data-peek-surface]') ||
+      document.querySelector?.('[data-peek-surface]') ||
+      null;
+    const primaryToggle = findPrimarySidebarToggle(document);
+    const popoverBackdrop = document.querySelector?.('[data-testid="sidebar-popover-backdrop"]') || null;
+    const popoverDrawer = popoverBackdrop?.nextElementSibling || null;
+
+    if (observedSshSidebarFirstPane !== firstPane) {
+      if (observedSshSidebarFirstPane) {
+        try {
+          observedSshSidebarFirstPane.removeEventListener?.('transitionend', onSshSidebarTransitionEnd);
+        } catch {}
+      }
+      observedSshSidebarFirstPane = firstPane;
+      if (firstPane) {
+        try {
+          firstPane.addEventListener?.('transitionend', onSshSidebarTransitionEnd);
+        } catch {}
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        try {
+          sshSidebarResizeObserver?.disconnect?.();
+        } catch {}
+        sshSidebarResizeObserver = null;
+        if (firstPane) {
+          try {
+            sshSidebarResizeObserver = new ResizeObserver(() => scheduleTopLeftSshBadgeSync());
+            sshSidebarResizeObserver.observe(firstPane);
+          } catch {}
+        }
+      }
+    }
+
+    const targets = [firstPane, peekSurface, primaryToggle, popoverBackdrop, popoverDrawer].filter(
+      Boolean
+    );
+    const sameTargets =
+      targets.length === observedSshSidebarTargetRefs.length &&
+      targets.every((el, idx) => el === observedSshSidebarTargetRefs[idx] && el.isConnected !== false);
+    const nextKey = targets.map((el) => el.getAttribute?.('data-testid') || el.tagName || 'n').join('|');
+    if (sameTargets && nextKey === observedSshSidebarTargetsKey && sshSidebarAttrObserver) {
+      return;
+    }
+    observedSshSidebarTargetRefs = targets;
+    observedSshSidebarTargetsKey = nextKey;
+
+    if (typeof MutationObserver !== 'undefined') {
+      try {
+        sshSidebarAttrObserver?.disconnect?.();
+      } catch {}
+      sshSidebarAttrObserver = null;
+      if (targets.length > 0) {
+        try {
+          sshSidebarAttrObserver = new MutationObserver(() => scheduleTopLeftSshBadgeSync());
+          for (const target of targets) {
+            sshSidebarAttrObserver.observe(target, {
+              attributes: true,
+              attributeFilter: [
+                'style',
+                'class',
+                'aria-expanded',
+                'aria-hidden',
+                'data-peek-surface',
+                'data-browser-occluder',
+              ],
+            });
+          }
+        } catch {}
+      }
+    }
+  }
 
   function resolveEffectiveSshHostLabel() {
     const br = readInjectedWindowBridge();
@@ -2502,45 +2631,39 @@ export function mountWindowOverlay() {
 
     const hostName = resolveEffectiveSshHostLabel();
     if (!hostName) {
-      if (sshHostBadgeHost.isConnected) {
-        try {
-          sshHostBadgeHost.remove();
-        } catch {}
-      }
+      disconnectSshSidebarObservers();
+      topbarSshSwitcher.sync({ hostName: '' });
       return;
     }
-    const cleanHost = hostName.replace(/^SSH\s*[:·]\s*/i, '').trim();
-    const hasDistinctHost = Boolean(cleanHost && !/^SSH$/i.test(cleanHost));
-    patchText(sshBadgeHostText, hasDistinctHost ? cleanHost : '');
-    patchAttr(sshBadgeSep, 'hidden', !hasDistinctHost);
-    patchAttr(sshBadgeHostText, 'hidden', !hasDistinctHost);
-    patchAttr(sshBadgePill, 'title', hasDistinctHost ? `SSH · ${cleanHost}` : 'SSH Remote');
+
+    ensureSshSidebarObservers();
+
+    let leftContainer = null;
+    if (isDesktopTitlebar) {
+      const rightGroup =
+        titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
+      const firstChild = titlebar.firstElementChild;
+      leftContainer =
+        firstChild && firstChild !== rightGroup && firstChild !== topbarSshSwitcher.hostEl
+          ? firstChild
+          : titlebar;
+    }
+
+    const res = topbarSshSwitcher.sync({
+      hostName,
+      leftContainer: isDesktopTitlebar ? leftContainer : null,
+      onNeedsRecheck: () => syncTopLeftSshBadge(),
+    });
+
     if (
       typeof window !== 'undefined' &&
-      hasDistinctHost &&
-      !/^\d+$/.test(cleanHost) &&
+      res.hasDistinctHost &&
+      !/^\d+$/.test(res.cleanHost) &&
       !window.__agPrismScopeKey
     ) {
       try {
-        window.__agPrismScopeKey = `ssh:${cleanHost}`;
+        window.__agPrismScopeKey = `ssh:${res.cleanHost}`;
       } catch {}
-    }
-
-    if (!isDesktopTitlebar) {
-      return;
-    }
-    const rightGroup = titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
-    const firstChild = titlebar.firstElementChild;
-    const leftContainer =
-      firstChild && firstChild !== rightGroup && firstChild !== sshHostBadgeHost
-        ? firstChild
-        : titlebar;
-    if (sshHostBadgeHost.parentElement !== leftContainer) {
-      if (leftContainer.firstChild) {
-        leftContainer.insertBefore(sshHostBadgeHost, leftContainer.firstChild);
-      } else {
-        leftContainer.appendChild(sshHostBadgeHost);
-      }
     }
   }
 
@@ -3209,7 +3332,6 @@ export function mountWindowOverlay() {
       return;
     }
     lastPortalAppearanceSig = nextSig;
-    applyAppearanceToRoot(sshHostBadgeHost, settings, { includeFontScale: false, colorScheme });
     applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false, colorScheme });
     applyAppearanceToRoot(portalHost, settings, { includeFontScale: true, colorScheme });
     for (const entry of turnSummaryHosts.values()) {
@@ -4464,6 +4586,9 @@ export function mountWindowOverlay() {
   function setPopoverOpen(nextOpen, { instant = false } = {}) {
     const targetOpen = Boolean(nextOpen);
     if (targetOpen) {
+      if (topbarSshSwitcher.isOpen()) {
+        topbarSshSwitcher.closeMenu({ restoreFocus: false });
+      }
       setTooltipOpen(false);
       if (multiOpen) {
         setMultiOpen(false);
@@ -4804,6 +4929,9 @@ export function mountWindowOverlay() {
   }
 
   const onDocMouseDown = (e) => {
+    if (topbarSshSwitcher.isOpen() && !topbarSshSwitcher.containsEvent(e)) {
+      topbarSshSwitcher.closeMenu({ restoreFocus: false });
+    }
     if (popoverOpen && !isEventInside(e, popoverEl) && !isEventInside(e, capsuleHost)) {
       setPopoverOpen(false);
     }
@@ -4814,6 +4942,10 @@ export function mountWindowOverlay() {
 
   const onDocKeyDown = (e) => {
     if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (topbarSshSwitcher.isOpen()) {
+        topbarSshSwitcher.closeMenu({ restoreFocus: true });
+        return;
+      }
       if (popoverOpen) {
         setPopoverOpen(false);
         return;
@@ -4827,6 +4959,9 @@ export function mountWindowOverlay() {
   const onWindowPointerMove = (e) => recordPointerCoords(e);
   const onWindowBlur = () => {
     hasPointerCoords = false;
+    if (topbarSshSwitcher.isOpen()) {
+      topbarSshSwitcher.closeMenu({ restoreFocus: false });
+    }
     if (tooltipOpen) {
       setTooltipOpen(false);
     }
@@ -4837,6 +4972,7 @@ export function mountWindowOverlay() {
   const onWindowResize = () => {
     updateResponsiveLayout();
     positionCacheAlertElements();
+    syncTopLeftSshBadge();
   };
   const onPopState = () => syncHostRouteIfChanged();
   const onHostRouteChangeEvent = (e) => {
@@ -4864,6 +5000,9 @@ export function mountWindowOverlay() {
       stopCacheTickTimer();
       multiRunningWidget?.refs?.pauseTicker();
       hasPointerCoords = false;
+      if (topbarSshSwitcher.isOpen()) {
+        topbarSshSwitcher.closeMenu({ restoreFocus: false });
+      }
       if (tooltipOpen) {
         setTooltipOpen(false);
       }
@@ -5018,6 +5157,7 @@ export function mountWindowOverlay() {
     if (shouldCheckRouteAndTurns) {
       syncChatTurnSummaries();
     }
+    syncTopLeftSshBadge();
     positionCacheAlertElements();
   }
   function scheduleHostDomMutationCheck() {
@@ -5225,6 +5365,7 @@ export function mountWindowOverlay() {
       }
     }
     syncChatTurnSummaries();
+    syncTopLeftSshBadge();
   }, 1200);
 
   ensureCapsuleDocked();
@@ -5482,7 +5623,10 @@ export function mountWindowOverlay() {
         appInstance?.destroy?.();
       } catch {}
       try {
-        sshHostBadgeHost.remove();
+        disconnectSshSidebarObservers();
+      } catch {}
+      try {
+        topbarSshSwitcher.destroy();
       } catch {}
       try {
         titlebarCleanStyleEl?.remove?.();
