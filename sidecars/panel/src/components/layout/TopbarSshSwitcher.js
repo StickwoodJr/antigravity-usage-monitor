@@ -31,9 +31,43 @@ const NATIVE_SSH_ICON_PATHS = Object.freeze({
 });
 
 export const TITLEBAR_SSH_SWITCHER_CSS = [
-  '[data-ag-clean-titlebar="1"] > div:first-child { font-size: 0 !important; gap: 0 !important; }',
-  `[data-ag-clean-titlebar="1"] > div:first-child > :not(#${SSH_BADGE_HOST_ID}) { display: none !important; }`,
+  '[data-ag-clean-titlebar="1"] > div:first-child { min-width: 0 !important; flex: 1 1 0% !important; overflow: hidden !important; }',
+  '[data-ag-bc-layout="inline"] { min-width: 0 !important; overflow: hidden !important; }',
+  '[data-ag-bc-layout="inline"] > [data-ag-bc-role="project"] { flex: 0 1 auto !important; max-width: min(36%, 180px) !important; min-width: 44px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
+  '[data-ag-bc-layout="inline"] > [data-ag-bc-role="title"] { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
+  '[data-ag-bc-layout="inline"] [data-testid="breadcrumb-segment"] { min-width: 0 !important; max-width: 100% !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
+  '[data-ag-bc-layout="stacked-col"] { display: flex !important; flex-direction: column !important; align-items: flex-start !important; justify-content: center !important; gap: 1px !important; flex: 1 1 0% !important; min-width: 0 !important; max-width: 100% !important; overflow: hidden !important; font-size: 0 !important; line-height: 0 !important; }',
+  '[data-ag-bc-layout="stacked-grid"] { display: grid !important; grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto auto !important; grid-auto-rows: 0px !important; align-items: center !important; align-content: center !important; justify-items: start !important; column-gap: 0 !important; row-gap: 1px !important; font-size: 0 !important; line-height: 0 !important; }',
+  '[data-ag-bc-layout="stacked-grid"][data-ag-bc-has-ssh="1"] { grid-template-columns: auto minmax(0, 1fr) !important; column-gap: 8px !important; }',
+  '[data-ag-bc-layout="stacked-grid"][data-ag-bc-has-trailing="1"] { grid-template-columns: minmax(0, 1fr) auto !important; column-gap: 6px !important; }',
+  '[data-ag-bc-layout="stacked-grid"][data-ag-bc-has-ssh="1"][data-ag-bc-has-trailing="1"] { grid-template-columns: auto minmax(0, 1fr) auto !important; column-gap: 8px !important; }',
+  `[data-ag-bc-layout="stacked-grid"] > #${SSH_BADGE_HOST_ID} { grid-column: 1 !important; grid-row: 1 / span 2 !important; margin-right: 0 !important; align-self: center !important; }`,
+  '[data-ag-bc-layout="stacked-grid"] > [data-ag-bc-role="project"] { grid-column: 1 !important; grid-row: 1 !important; }',
+  '[data-ag-bc-layout="stacked-grid"] > [data-ag-bc-role="title"] { grid-column: 1 !important; grid-row: 2 !important; }',
+  '[data-ag-bc-layout="stacked-grid"][data-ag-bc-has-ssh="1"] > [data-ag-bc-role="project"] { grid-column: 2 !important; }',
+  '[data-ag-bc-layout="stacked-grid"][data-ag-bc-has-ssh="1"] > [data-ag-bc-role="title"] { grid-column: 2 !important; }',
+  '[data-ag-bc-layout="stacked-grid"] > [data-ag-bc-role="trailing"] { grid-column: 2 !important; grid-row: 1 / span 2 !important; align-self: center !important; font-size: 0.875rem !important; line-height: 1.25rem !important; }',
+  '[data-ag-bc-layout="stacked-grid"][data-ag-bc-has-ssh="1"] > [data-ag-bc-role="trailing"] { grid-column: 3 !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="sep"] { display: none !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="project"] { max-width: 100% !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; font-size: 10.5px !important; line-height: 13px !important; height: 13px !important; margin: 0 !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="project"]:not([data-testid="breadcrumb-segment"]) { padding: 0 !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="project"][data-testid="breadcrumb-segment"], [data-ag-bc-layout^="stacked"] [data-ag-bc-role="project"] [data-testid="breadcrumb-segment"] { max-width: 100% !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; font-size: 10.5px !important; line-height: 13px !important; height: 13px !important; padding: 0 4px !important; margin: 0 !important; font-weight: 450 !important; opacity: 0.84 !important; letter-spacing: 0.01em !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="title"] { max-width: 100% !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; font-size: 12.5px !important; line-height: 16px !important; height: 16px !important; margin: 0 !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="title"]:not([data-testid="breadcrumb-segment"]) { padding: 0 !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-ag-bc-role="title"][data-testid="breadcrumb-segment"], [data-ag-bc-layout^="stacked"] [data-ag-bc-role="title"] [data-testid="breadcrumb-segment"] { max-width: 100% !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; font-size: 12.5px !important; line-height: 16px !important; height: 16px !important; padding: 0 4px !important; margin: 0 !important; font-weight: 500 !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-testid="breadcrumb-segment"]:not(:has(> *)) { display: block !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-testid="breadcrumb-segment"]:has(> *) { display: inline-flex !important; align-items: center !important; gap: 4px !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-testid="breadcrumb-segment"]:has(> *) > :is(span, div) { min-width: 0 !important; max-width: 100% !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
+  '[data-ag-bc-layout^="stacked"] [data-testid="breadcrumb-segment"]:has(> *) > svg { flex-shrink: 0 !important; width: 11px !important; height: 11px !important; }',
   `#${SSH_BADGE_HOST_ID} { display: inline-flex; align-items: center; flex-shrink: 0; max-width: 240px; min-width: 0; margin-right: 8px; font-size: 0.875rem; line-height: 1.25rem; -webkit-app-region: no-drag; pointer-events: auto; user-select: none; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="compact"] { max-width: 152px; margin-right: 6px; font-size: 0.75rem; line-height: 1rem; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="compact"] #${SSH_BADGE_BTN_ID} { height: 26px !important; padding: 2px 7px !important; font-size: 0.75rem !important; line-height: 1rem !important; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="compact"] .ag-ssh-left { gap: 5px !important; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="icon"] { max-width: none; margin-right: 6px; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="icon"] #${SSH_BADGE_BTN_ID} { height: 26px !important; padding: 2px 6px !important; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="icon"] .ag-ssh-left { gap: 0 !important; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="icon"] .ag-ssh-label { display: none !important; }`,
+  `#${SSH_BADGE_HOST_ID}[data-compact="icon"] .ag-ssh-chevron { margin-left: 2px !important; }`,
   `#${SSH_BADGE_HOST_ID}[hidden], #${SSH_MENU_ID}[hidden] { display: none !important; }`,
   `:where(#${SSH_BADGE_BTN_ID}) { display: inline-flex; align-items: center; justify-content: space-between; max-width: 100%; min-width: 0; height: 30px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border, rgba(148, 163, 184, 0.24)); background: var(--card, rgba(24, 24, 27, 0.82)); color: var(--foreground, #f4f4f5); font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; cursor: pointer; -webkit-app-region: no-drag; box-sizing: border-box; }`,
   `:where(#${SSH_BADGE_BTN_ID}:hover) { background: var(--muted, rgba(148, 163, 184, 0.14)); }`,
@@ -43,6 +77,408 @@ export const TITLEBAR_SSH_SWITCHER_CSS = [
   `:where(#${SSH_MENU_ID} .ag-ssh-menu-item) { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--secondary-foreground, var(--foreground, #e4e4e7)); font: inherit; font-size: 0.8125rem; line-height: 1.25rem; text-align: left; cursor: pointer; }`,
   `:where(#${SSH_MENU_ID} .ag-ssh-menu-item:hover), :where(#${SSH_MENU_ID} .ag-ssh-menu-item:focus-visible) { background: var(--secondary, rgba(148, 163, 184, 0.16)); color: var(--foreground, #f4f4f5); outline: none; }`,
 ].join('\n');
+
+const QUOTA_CAPSULE_SLOTS = new Set([
+  'gemini_5h',
+  'gemini_weekly',
+  'claude_5h',
+  'claude_weekly',
+  'gpt_5h',
+  'gpt_weekly',
+]);
+
+function estimateCapsuleSlotWidth(slotId, dense = false) {
+  const id = String(slotId || '');
+  if (QUOTA_CAPSULE_SLOTS.has(id)) return dense ? 66 : 78;
+  if (id === 'tps' || id === 'stream_tps' || id === 'context') return dense ? 52 : 58;
+  if (id === 'session_cost' || id === 'total_tokens') return dense ? 48 : 52;
+  if (id === 'ttft' || id === 'cache_hit') return dense ? 42 : 46;
+  return dense ? 50 : 56;
+}
+
+function estimateCapsuleWidth(slots, { showMulti = true, hasUpdate = false, hasSwarm = true, dense = false } = {}) {
+  const list = Array.isArray(slots) && slots.length ? slots : ['tps', 'ttft', 'context'];
+  let slotsW = dense ? 12 : 18;
+  for (let i = 0; i < list.length; i += 1) {
+    slotsW += estimateCapsuleSlotWidth(list[i], dense);
+    if (i > 0) slotsW += dense ? 11 : 17;
+  }
+  const multiW = showMulti ? (dense ? 74 : 82) : 0;
+  const swarmW = hasSwarm ? (dense ? 31 : 34) : 0;
+  const updateW = hasUpdate ? 56 : 0;
+  const hostGap = dense ? 3 : 6;
+  const pieceCount = (showMulti ? 1 : 0) + 1 + (hasSwarm ? 1 : 0) + (hasUpdate ? 1 : 0);
+  return multiW + slotsW + swarmW + updateW + Math.max(0, pieceCount - 1) * hostGap + 4;
+}
+
+/**
+ * Detect whether Antigravity's right auxiliary sidebar (Usage Monitor, Artifacts, Terminal, etc.)
+ * is currently open and splitting the main content pane horizontally.
+ */
+export function detectAuxSidebarOpen(
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null
+) {
+  if (!doc || typeof doc.querySelector !== 'function') return false;
+  const getStyle =
+    typeof win?.getComputedStyle === 'function' ? win.getComputedStyle.bind(win) : null;
+  const isElHidden = (el) => {
+    if (!el) return true;
+    if (el.hasAttribute?.('hidden') || el.getAttribute?.('aria-hidden') === 'true') return true;
+    if (getStyle) {
+      try {
+        const cs = getStyle(el);
+        if (cs?.display === 'none' || cs?.visibility === 'hidden') return true;
+      } catch {}
+    }
+    return false;
+  };
+  try {
+    const sash = doc.querySelector('[data-testid="aux-pane-sash"]');
+    if (sash && !isElHidden(sash)) {
+      const r = typeof sash.getBoundingClientRect === 'function' ? sash.getBoundingClientRect() : null;
+      if (!r || r.width > 0 || r.height > 0) return true;
+    }
+  } catch {}
+  try {
+    const split = doc.querySelector('[data-testid="aux-pane-split"]');
+    if (split && !isElHidden(split)) {
+      if (split.getAttribute?.('data-ag-cs-aux-dual') === '1') return true;
+      const children = split.children;
+      if (children && children.length >= 2) {
+        const last = children[children.length - 1];
+        if (last && !isElHidden(last)) {
+          const r =
+            typeof last.getBoundingClientRect === 'function' ? last.getBoundingClientRect() : null;
+          if (r && r.width > 40 && r.height > 40) return true;
+        }
+      }
+    }
+  } catch {}
+  return false;
+}
+
+/**
+ * Compute a deterministic, hysteresis-protected layout plan for the main desktop titlebar so the
+ * project name and conversation name stay legible even when the right sidebar narrows the pane.
+ */
+export function computeTopbarTitlebarPlan({
+  titlebarWidth = 1280,
+  contentStart = 12,
+  rightSiblingsWidth = 64,
+  rightPad = 8,
+  sshVisible = false,
+  hasTwoPartBreadcrumb = false,
+  auxOpen = false,
+  showMulti = true,
+  hasUpdate = false,
+  hasSwarm = true,
+  slots = ['tps', 'ttft', 'context'],
+  currentStacked = false,
+  currentSshCompact = 'full',
+} = {}) {
+  const tbW = Math.max(0, Number(titlebarWidth) || 0);
+  const budget = Math.max(0, tbW - contentStart - rightSiblingsWidth - rightPad);
+  const slotList = Array.isArray(slots) && slots.length ? slots : ['tps', 'ttft', 'context'];
+  const slotCount = slotList.length;
+
+  const estWideW = estimateCapsuleWidth(slotList, { showMulti, hasUpdate, hasSwarm, dense: false });
+  const estDenseW = estimateCapsuleWidth(slotList, { showMulti, hasUpdate, hasSwarm, dense: true });
+  const estCompactW = estimateCapsuleWidth(slotList.slice(0, 2), {
+    showMulti,
+    hasUpdate,
+    hasSwarm,
+    dense: true,
+  });
+
+  const sshFullW = sshVisible ? 196 : 0;
+  const sshCompactW = sshVisible ? 142 : 0;
+  const sshIconW = sshVisible ? 44 : 0;
+
+  const singleLineRem = budget - sshFullW - estWideW;
+  let stackBreadcrumb = false;
+  if (hasTwoPartBreadcrumb) {
+    if (auxOpen && tbW < 1320) {
+      stackBreadcrumb = true;
+    } else if (currentStacked) {
+      stackBreadcrumb = singleLineRem < 480;
+    } else {
+      stackBreadcrumb = singleLineRem < 440;
+    }
+  }
+
+  const capsuleDense = Boolean(
+    hasTwoPartBreadcrumb && (auxOpen || stackBreadcrumb || singleLineRem < 360)
+  );
+  const activeWideW = capsuleDense ? estDenseW : estWideW;
+
+  let sshCompactMode = 'full';
+  if (sshVisible) {
+    if (!hasTwoPartBreadcrumb) {
+      const remNoBc = budget - activeWideW;
+      if (remNoBc < 96) sshCompactMode = 'icon';
+      else if (remNoBc < 188) sshCompactMode = 'compact';
+      else sshCompactMode = 'full';
+    } else {
+      const remWithFull = budget - sshFullW - activeWideW;
+      const fullKeep = stackBreadcrumb ? 300 : 410;
+      const fullEnter = stackBreadcrumb ? 324 : 434;
+      const remWithCompactAndCompactCap = budget - sshCompactW - estCompactW;
+      const iconExit = 244;
+      const iconEnter = 216;
+
+      if (currentSshCompact === 'full') {
+        if (remWithFull >= fullKeep) {
+          sshCompactMode = 'full';
+        } else if (remWithCompactAndCompactCap >= iconEnter) {
+          sshCompactMode = 'compact';
+        } else {
+          sshCompactMode = 'icon';
+        }
+      } else if (currentSshCompact === 'compact') {
+        if (remWithFull >= fullEnter) {
+          sshCompactMode = 'full';
+        } else if (remWithCompactAndCompactCap < iconEnter) {
+          sshCompactMode = 'icon';
+        } else {
+          sshCompactMode = 'compact';
+        }
+      } else {
+        if (remWithFull >= fullEnter) {
+          sshCompactMode = 'full';
+        } else if (remWithCompactAndCompactCap >= iconExit) {
+          sshCompactMode = 'compact';
+        } else {
+          sshCompactMode = 'icon';
+        }
+      }
+    }
+  }
+
+  const sshReserve = sshVisible
+    ? sshCompactMode === 'icon'
+      ? sshIconW + 4
+      : sshCompactMode === 'compact'
+        ? sshCompactW + 6
+        : sshFullW
+    : 0;
+
+  // Preserve exact legacy measurement when neither 2-part breadcrumb nor SSH switcher is active
+  if (!hasTwoPartBreadcrumb && !sshVisible) {
+    return {
+      stackBreadcrumb: false,
+      capsuleDense: false,
+      sshCompactMode: 'full',
+      capsuleAvailWidth: budget - 180,
+      sshReserve: 0,
+      minTitleReserve: 180,
+      extraCapsuleWidth: 0,
+    };
+  }
+
+  const minTitleReserve = hasTwoPartBreadcrumb ? (stackBreadcrumb ? 248 : 300) : 160;
+  const assumedWide =
+    256 +
+    (slotCount > 3 ? (slotCount - 3) * 58 : 0) +
+    (hasUpdate ? 52 : 0) -
+    (showMulti ? 0 : 76);
+  const extraCapsuleWidth = Math.max(0, activeWideW - assumedWide);
+  const capsuleAvailWidth = budget - sshReserve - minTitleReserve - extraCapsuleWidth;
+
+  return {
+    stackBreadcrumb,
+    capsuleDense,
+    sshCompactMode,
+    capsuleAvailWidth,
+    sshReserve,
+    minTitleReserve,
+    extraCapsuleWidth,
+  };
+}
+
+function findLowestCommonAncestorWithin(a, b, boundary) {
+  if (!a || !b) return null;
+  const ancestors = new Set();
+  let cur = a;
+  while (cur) {
+    ancestors.add(cur);
+    if (cur === boundary) break;
+    cur = cur.parentElement;
+  }
+  cur = b;
+  while (cur) {
+    if (ancestors.has(cur)) return cur;
+    if (cur === boundary) break;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function directChildContaining(parent, target) {
+  let cur = target;
+  while (cur && cur.parentElement && cur.parentElement !== parent) {
+    cur = cur.parentElement;
+  }
+  return cur && cur.parentElement === parent ? cur : null;
+}
+
+export function clearBreadcrumbLayoutAttrs(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  const clearEl = (el) => {
+    if (!el) return;
+    el.removeAttribute?.('data-ag-bc-layout');
+    el.removeAttribute?.('data-ag-bc-has-ssh');
+    el.removeAttribute?.('data-ag-bc-has-trailing');
+    el.removeAttribute?.('data-ag-bc-role');
+  };
+  clearEl(root);
+  const marked = root.querySelectorAll(
+    '[data-ag-bc-layout], [data-ag-bc-role], [data-ag-bc-has-ssh], [data-ag-bc-has-trailing]'
+  );
+  for (let i = 0; i < marked.length; i += 1) {
+    clearEl(marked[i]);
+  }
+}
+
+/**
+ * Non-destructively annotate Antigravity's native titlebar breadcrumb (`[data-testid="breadcrumb-segment"]`)
+ * so CSS can switch cleanly between inline and 2-line stacked mode without reparenting React DOM nodes.
+ */
+export function syncTitlebarBreadcrumbLayout({
+  titlebar = null,
+  leftContainer = null,
+  sshHostEl = null,
+  sshVisible = false,
+  stacked = false,
+} = {}) {
+  if (!titlebar || typeof titlebar.querySelectorAll !== 'function') {
+    return { segmentCount: 0, mode: 'none' };
+  }
+  const segs = Array.from(titlebar.querySelectorAll('[data-testid="breadcrumb-segment"]'));
+  if (segs.length !== 2) {
+    clearBreadcrumbLayoutAttrs(titlebar);
+    return { segmentCount: segs.length, mode: 'none' };
+  }
+
+  const projSeg = segs[0];
+  const titleSeg = segs[1];
+  const bcRoot = findLowestCommonAncestorWithin(projSeg, titleSeg, titlebar);
+  if (!bcRoot) {
+    clearBreadcrumbLayoutAttrs(titlebar);
+    return { segmentCount: segs.length, mode: 'none' };
+  }
+
+  const projItem = directChildContaining(bcRoot, projSeg);
+  const titleItem = directChildContaining(bcRoot, titleSeg);
+  if (!projItem || !titleItem || projItem === titleItem) {
+    clearBreadcrumbLayoutAttrs(titlebar);
+    return { segmentCount: segs.length, mode: 'none' };
+  }
+
+  // Ensure native hover tooltips reveal full project/conversation text if truncated
+  const projText = String(projSeg.textContent || '').replace(/\s+/g, ' ').trim();
+  const titleText = String(titleSeg.textContent || '').replace(/\s+/g, ' ').trim();
+  if (projText && (!projSeg.getAttribute?.('title') || projSeg.getAttribute?.('data-ag-auto-title') === '1')) {
+    projSeg.setAttribute?.('title', projText);
+    projSeg.setAttribute?.('data-ag-auto-title', '1');
+  }
+  if (titleText && (!titleSeg.getAttribute?.('title') || titleSeg.getAttribute?.('data-ag-auto-title') === '1')) {
+    titleSeg.setAttribute?.('title', titleText);
+    titleSeg.setAttribute?.('data-ag-auto-title', '1');
+  }
+
+  const children = Array.from(bcRoot.children || []);
+  const projIdx = children.indexOf(projItem);
+  const titleIdx = children.indexOf(titleItem);
+  if (projIdx < 0 || titleIdx < 0 || projIdx >= titleIdx) {
+    clearBreadcrumbLayoutAttrs(titlebar);
+    return { segmentCount: segs.length, mode: 'none' };
+  }
+
+  const desiredRoles = new Map();
+  desiredRoles.set(projItem, 'project');
+  desiredRoles.set(titleItem, 'title');
+
+  let hasTrailing = false;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (!child || child === sshHostEl || child === projItem || child === titleItem) continue;
+    if (i > projIdx && i < titleIdx) {
+      desiredRoles.set(child, 'sep');
+    } else if (i > titleIdx) {
+      desiredRoles.set(child, 'trailing');
+      hasTrailing = true;
+    }
+  }
+
+  // Also detect separators wrapped inside projItem (trailing after projSeg) or titleItem (leading before titleSeg)
+  if (projItem !== projSeg) {
+    const projChildren = Array.from(projItem.children || []);
+    const segBranch = directChildContaining(projItem, projSeg);
+    const segIdx = projChildren.indexOf(segBranch);
+    if (segIdx >= 0) {
+      for (let i = segIdx + 1; i < projChildren.length; i += 1) {
+        if (projChildren[i]) desiredRoles.set(projChildren[i], 'sep');
+      }
+    }
+  }
+  if (titleItem !== titleSeg) {
+    const titleChildren = Array.from(titleItem.children || []);
+    const segBranch = directChildContaining(titleItem, titleSeg);
+    const segIdx = titleChildren.indexOf(segBranch);
+    if (segIdx > 0) {
+      for (let i = 0; i < segIdx; i += 1) {
+        if (titleChildren[i]) desiredRoles.set(titleChildren[i], 'sep');
+      }
+    }
+  }
+
+  // Clean up any stale attributes on elements outside the active set
+  const staleNodes = titlebar.querySelectorAll(
+    '[data-ag-bc-layout], [data-ag-bc-role], [data-ag-bc-has-ssh], [data-ag-bc-has-trailing]'
+  );
+  for (let i = 0; i < staleNodes.length; i += 1) {
+    const node = staleNodes[i];
+    if (node !== bcRoot) {
+      node.removeAttribute?.('data-ag-bc-layout');
+      node.removeAttribute?.('data-ag-bc-has-ssh');
+      node.removeAttribute?.('data-ag-bc-has-trailing');
+    }
+    if (!desiredRoles.has(node)) {
+      node.removeAttribute?.('data-ag-bc-role');
+    }
+  }
+
+  const sharesSshParent = Boolean(
+    bcRoot === leftContainer || (sshHostEl && sshHostEl.parentElement === bcRoot)
+  );
+  const mode = stacked ? (sharesSshParent ? 'stacked-grid' : 'stacked-col') : 'inline';
+
+  if (bcRoot.getAttribute?.('data-ag-bc-layout') !== mode) {
+    bcRoot.setAttribute?.('data-ag-bc-layout', mode);
+  }
+  if (mode === 'stacked-grid') {
+    const sshFlag = sshVisible ? '1' : '0';
+    const trailFlag = hasTrailing ? '1' : '0';
+    if (bcRoot.getAttribute?.('data-ag-bc-has-ssh') !== sshFlag) {
+      bcRoot.setAttribute?.('data-ag-bc-has-ssh', sshFlag);
+    }
+    if (bcRoot.getAttribute?.('data-ag-bc-has-trailing') !== trailFlag) {
+      bcRoot.setAttribute?.('data-ag-bc-has-trailing', trailFlag);
+    }
+  } else {
+    bcRoot.removeAttribute?.('data-ag-bc-has-ssh');
+    bcRoot.removeAttribute?.('data-ag-bc-has-trailing');
+  }
+
+  for (const [node, role] of desiredRoles.entries()) {
+    if (node.getAttribute?.('data-ag-bc-role') !== role) {
+      node.setAttribute?.('data-ag-bc-role', role);
+    }
+  }
+
+  return { segmentCount: segs.length, mode, bcRoot };
+}
 
 function createNativeMaterialSvg(doc, name, size, className = '') {
   const pathData = NATIVE_SSH_ICON_PATHS[name];
@@ -284,7 +720,7 @@ export function createTopbarSshSwitcher({
     'flex items-center justify-between px-3 py-1 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-sm font-medium group cursor-pointer';
 
   const triggerLeft = doc.createElement('div');
-  triggerLeft.className = 'flex items-center gap-2 min-w-0 flex-1';
+  triggerLeft.className = 'ag-ssh-left flex items-center gap-2 min-w-0 flex-1';
 
   const triggerTerminalIcon = createNativeMaterialSvg(
     doc,
@@ -293,7 +729,7 @@ export function createTopbarSshSwitcher({
     'shrink-0 text-muted-foreground'
   );
   const triggerLabelSpan = doc.createElement('span');
-  triggerLabelSpan.className = 'truncate text-left flex-1';
+  triggerLabelSpan.className = 'ag-ssh-label truncate text-left flex-1';
   triggerLabelSpan.textContent = 'SSH';
 
   triggerLeft.appendChild(triggerTerminalIcon);
@@ -592,23 +1028,33 @@ export function createTopbarSshSwitcher({
     }
   }
 
-  function updateHostLabel(hostName) {
+  function updateHostLabel(hostName, compactMode = 'full') {
     const raw = String(hostName || '').trim();
     const cleanHost = raw.replace(/^SSH\s*[:·]\s*/i, '').trim();
     const hasDistinctHost = Boolean(cleanHost && !/^SSH$/i.test(cleanHost));
     currentCleanHost = hasDistinctHost ? cleanHost : '';
-    const displayLabel = hasDistinctHost ? `SSH: ${cleanHost}` : 'SSH';
+    const fullLabel = hasDistinctHost ? `SSH: ${cleanHost}` : 'SSH';
+    const mode = compactMode === 'icon' || compactMode === 'compact' ? compactMode : 'full';
+    const displayLabel = mode === 'compact' && hasDistinctHost ? cleanHost : fullLabel;
     if (triggerLabelSpan.textContent !== displayLabel) {
       triggerLabelSpan.textContent = displayLabel;
     }
-    if (triggerBtn.getAttribute('title') !== displayLabel) {
-      triggerBtn.setAttribute('title', displayLabel);
+    if (triggerBtn.getAttribute('title') !== fullLabel) {
+      triggerBtn.setAttribute('title', fullLabel);
+    }
+    if (triggerBtn.getAttribute('aria-label') !== fullLabel) {
+      triggerBtn.setAttribute('aria-label', fullLabel);
+    }
+    if (mode === 'full') {
+      hostEl.removeAttribute('data-compact');
+    } else if (hostEl.getAttribute('data-compact') !== mode) {
+      hostEl.setAttribute('data-compact', mode);
     }
     const statusText = hasDistinctHost ? `Connected to ${cleanHost}` : 'Connected via SSH';
     if (statusTextSpan.textContent !== statusText) {
       statusTextSpan.textContent = statusText;
     }
-    return { cleanHost, hasDistinctHost, displayLabel };
+    return { cleanHost, hasDistinctHost, displayLabel, fullLabel, compactMode: mode };
   }
 
   function hideHost() {
@@ -618,7 +1064,7 @@ export function createTopbarSshSwitcher({
     }
   }
 
-  function sync({ hostName, leftContainer, onNeedsRecheck = null } = {}) {
+  function sync({ hostName, leftContainer, compactMode = 'full', onNeedsRecheck = null } = {}) {
     if (disposed) return { visible: false, cleanHost: '', hasDistinctHost: false };
     if (!hostName) {
       clearTransitionRecheck();
@@ -631,7 +1077,7 @@ export function createTopbarSshSwitcher({
       return { visible: false, cleanHost: '', hasDistinctHost: false };
     }
 
-    const { cleanHost, hasDistinctHost } = updateHostLabel(hostName);
+    const { cleanHost, hasDistinctHost } = updateHostLabel(hostName, compactMode);
     const vis = detectSidebarAndNativeSshVisibility(doc, win);
 
     if (vis.shouldHideTopbarBadge) {

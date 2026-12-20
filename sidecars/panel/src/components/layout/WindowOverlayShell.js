@@ -58,8 +58,12 @@ import { createDynamicWidgetHost } from '../../registries/widgetRegistry.js';
 import {
   TITLEBAR_CLEAN_STYLE_ID,
   TITLEBAR_SSH_SWITCHER_CSS,
+  clearBreadcrumbLayoutAttrs,
+  computeTopbarTitlebarPlan,
   createTopbarSshSwitcher,
+  detectAuxSidebarOpen,
   findPrimarySidebarToggle,
+  syncTitlebarBreadcrumbLayout,
 } from './TopbarSshSwitcher.js';
 import {
   DEFAULT_CLIENT_HOVER_MODULES,
@@ -2466,6 +2470,9 @@ export function mountWindowOverlay() {
 
   let resolvedSshRemoteHost = '';
   let sshRemoteStateProbeStarted = false;
+  let titlebarStackedState = false;
+  let titlebarSshCompactState = 'full';
+  let lastDesktopTitlebarPlan = null;
   let sshBadgeSyncRafId = 0;
   let sshSidebarAttrObserver = null;
   let sshSidebarResizeObserver = null;
@@ -2616,7 +2623,17 @@ export function mountWindowOverlay() {
     return brLabel || telLabel || 'SSH';
   }
 
-  function syncTopLeftSshBadge(titlebarOverride = null) {
+  function resolveTitlebarLeftContainer(titlebar) {
+    if (!titlebar) return null;
+    const rightGroup =
+      titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
+    const firstChild = titlebar.firstElementChild;
+    return firstChild && firstChild !== rightGroup && firstChild !== topbarSshSwitcher.hostEl
+      ? firstChild
+      : titlebar;
+  }
+
+  function syncTopLeftSshBadge(titlebarOverride = null, { skipResponsiveSync = false } = {}) {
     if (disposed) return;
     const titlebar = titlebarOverride || findHostTitlebar();
     const isDesktopTitlebar = Boolean(
@@ -2632,26 +2649,22 @@ export function mountWindowOverlay() {
     const hostName = resolveEffectiveSshHostLabel();
     if (!hostName) {
       disconnectSshSidebarObservers();
+      titlebarSshCompactState = 'full';
       topbarSshSwitcher.sync({ hostName: '' });
+      if (!skipResponsiveSync && capsuleHost) {
+        updateResponsiveLayout();
+      }
       return;
     }
 
     ensureSshSidebarObservers();
 
-    let leftContainer = null;
-    if (isDesktopTitlebar) {
-      const rightGroup =
-        titlebar.querySelector?.(':scope > div.shrink-0') || titlebar.lastElementChild;
-      const firstChild = titlebar.firstElementChild;
-      leftContainer =
-        firstChild && firstChild !== rightGroup && firstChild !== topbarSshSwitcher.hostEl
-          ? firstChild
-          : titlebar;
-    }
+    const leftContainer = isDesktopTitlebar ? resolveTitlebarLeftContainer(titlebar) : null;
 
     const res = topbarSshSwitcher.sync({
       hostName,
-      leftContainer: isDesktopTitlebar ? leftContainer : null,
+      leftContainer,
+      compactMode: titlebarSshCompactState,
       onNeedsRecheck: () => syncTopLeftSshBadge(),
     });
 
@@ -2664,6 +2677,10 @@ export function mountWindowOverlay() {
       try {
         window.__agPrismScopeKey = `ssh:${res.cleanHost}`;
       } catch {}
+    }
+
+    if (!skipResponsiveSync && capsuleHost) {
+      updateResponsiveLayout();
     }
   }
 
@@ -4069,21 +4086,32 @@ export function mountWindowOverlay() {
         const tbRect = titlebar.getBoundingClientRect();
         if (tbRect.width > 0) {
           const titleEl = titlebar.firstElementChild;
-          const titleInner = titleEl?.firstElementChild;
+          let titleInner = null;
+          if (titleEl?.children?.length) {
+            for (let i = 0; i < titleEl.children.length; i += 1) {
+              const cand = titleEl.children[i];
+              if (!cand || cand.hasAttribute?.('hidden')) continue;
+              const cr = cand.getBoundingClientRect?.();
+              if (cr && (cr.width > 0 || cr.height > 0 || cr.left > 0)) {
+                titleInner = cand;
+                break;
+              }
+            }
+          }
+          if (!titleInner && titleEl?.firstElementChild && !titleEl.firstElementChild.hasAttribute?.('hidden')) {
+            titleInner = titleEl.firstElementChild;
+          }
           const macTrafficReserve = isMac() ? 80 : 168;
           const contentStart = titleInner?.getBoundingClientRect
             ? Math.max(8, titleInner.getBoundingClientRect().left - tbRect.left)
             : tbRect.left < macTrafficReserve
               ? macTrafficReserve - tbRect.left
               : 12;
-          const minTitleWidth = 180;
           let siblingButtonsWidth = 64;
           let rightPad = 8;
+          const auxOpen = detectAuxSidebarOpen(document, window);
           const rightGroup = capsuleHost.parentElement;
           if (rightGroup && rightGroup !== titlebar) {
-            const auxOpen =
-              typeof document.querySelector === 'function' &&
-              Boolean(document.querySelector('[data-testid="aux-pane-sash"]'));
             const root =
               typeof document.querySelector === 'function'
                 ? document.querySelector('div.h-screen.w-screen')
@@ -4107,7 +4135,53 @@ export function mountWindowOverlay() {
               if (sum > 0) siblingButtonsWidth = sum + 8;
             }
           }
-          return tbRect.width - contentStart - minTitleWidth - rightPad - siblingButtonsWidth;
+          const isDesktopTitlebar = Boolean(
+            !titlebar.classList?.contains?.('titlebar-container') &&
+              titlebar.getAttribute?.('data-testid') !== 'pane-title-bar'
+          );
+          if (isDesktopTitlebar) {
+            const curTel = telemetryStore.getState().telemetry;
+            const showMulti = curTel?.settings?.showTopbarMultiSession !== false;
+            const curUpdateMode = normalizeClientUpdateMode(
+              curTel?.settings?.pluginUpdateMode,
+              curTel?.settings?.autoUpdatePlugin
+            );
+            const hasUpdate =
+              Boolean(curTel?.cloudStatus?.updateAvailable) && curUpdateMode !== 'off';
+            const slots = normalizeClientTopbarSlots(curTel?.settings?.topbarCapsuleSlots);
+            const hasSwarm = !swarmBtn.hasAttribute('hidden');
+            const sshVisible = Boolean(
+              topbarSshSwitcher.hostEl.isConnected &&
+                !topbarSshSwitcher.hostEl.hasAttribute('hidden')
+            );
+            const segCount =
+              typeof titlebar.querySelectorAll === 'function'
+                ? titlebar.querySelectorAll('[data-testid="breadcrumb-segment"]').length
+                : 0;
+            const plan = computeTopbarTitlebarPlan({
+              titlebarWidth: tbRect.width,
+              contentStart,
+              rightSiblingsWidth: siblingButtonsWidth,
+              rightPad,
+              sshVisible,
+              hasTwoPartBreadcrumb: segCount === 2,
+              auxOpen,
+              showMulti,
+              hasUpdate,
+              hasSwarm,
+              slots,
+              currentStacked: titlebarStackedState,
+              currentSshCompact: titlebarSshCompactState,
+            });
+            lastDesktopTitlebarPlan = {
+              ...plan,
+              titlebar,
+              leftContainer: resolveTitlebarLeftContainer(titlebar),
+              sshVisible,
+            };
+            return plan.capsuleAvailWidth;
+          }
+          return tbRect.width - contentStart - 180 - rightPad - siblingButtonsWidth;
         }
       }
       if (window.innerWidth) {
@@ -4317,8 +4391,28 @@ export function mountWindowOverlay() {
 
   function updateResponsiveLayout(dockOverride = undefined) {
     if (disposed) return;
+    lastDesktopTitlebarPlan = null;
     const dockTarget = dockOverride === undefined ? resolveRuntimeDockTarget() : dockOverride;
     const avail = measureAvailableTitlebarWidth(dockTarget);
+    const plan = lastDesktopTitlebarPlan;
+    if (plan) {
+      titlebarStackedState = Boolean(plan.stackBreadcrumb);
+      if (plan.sshCompactMode !== titlebarSshCompactState) {
+        titlebarSshCompactState = plan.sshCompactMode;
+        syncTopLeftSshBadge(plan.titlebar, { skipResponsiveSync: true });
+      }
+      syncTitlebarBreadcrumbLayout({
+        titlebar: plan.titlebar,
+        leftContainer: plan.leftContainer,
+        sshHostEl: topbarSshSwitcher.hostEl,
+        sshVisible: plan.sshVisible,
+        stacked: plan.stackBreadcrumb,
+      });
+      patchAttr(capsuleHost, 'data-dense', plan.capsuleDense ? '1' : null);
+    } else {
+      titlebarStackedState = false;
+      patchAttr(capsuleHost, 'data-dense', null);
+    }
     const curTel = telemetryStore.getState().telemetry;
     const showMulti = curTel?.settings?.showTopbarMultiSession !== false;
     const curUpdateMode = normalizeClientUpdateMode(
@@ -4473,8 +4567,10 @@ export function mountWindowOverlay() {
       updateFixedFallbackPosition();
     }
 
+    syncTopLeftSshBadge(dockTarget?.kind === 'flow' ? dockTarget.titlebar : null, {
+      skipResponsiveSync: true,
+    });
     updateResponsiveLayout(dockTarget);
-    syncTopLeftSshBadge(dockTarget?.kind === 'flow' ? dockTarget.titlebar : null);
     return Boolean(capsuleHost.isConnected && portalHost.isConnected);
   }
 
@@ -4970,9 +5066,9 @@ export function mountWindowOverlay() {
     }
   };
   const onWindowResize = () => {
+    syncTopLeftSshBadge(null, { skipResponsiveSync: true });
     updateResponsiveLayout();
     positionCacheAlertElements();
-    syncTopLeftSshBadge();
   };
   const onPopState = () => syncHostRouteIfChanged();
   const onHostRouteChangeEvent = (e) => {
@@ -5634,7 +5730,10 @@ export function mountWindowOverlay() {
       } catch {}
       try {
         const cleanedTb = document.querySelector?.('[data-ag-clean-titlebar="1"]');
-        cleanedTb?.removeAttribute?.('data-ag-clean-titlebar');
+        if (cleanedTb) {
+          clearBreadcrumbLayoutAttrs(cleanedTb);
+          cleanedTb.removeAttribute?.('data-ag-clean-titlebar');
+        }
       } catch {}
       try {
         capsuleHost.remove();

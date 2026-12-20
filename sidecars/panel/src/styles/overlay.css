@@ -34,6 +34,61 @@
   margin-right: 4px;
 }
 
+:host(.wm-capsule-host[data-dense="1"]) {
+  gap: 3px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-multi-btn {
+  gap: 4px;
+  padding: 0 6px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-multi-label {
+  min-width: 40px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-capsule-btn {
+  gap: 5px;
+  padding: 0 6px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-seg-quota {
+  gap: 3px;
+  min-width: 60px;
+  padding: 0 1px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-ctx-seg {
+  gap: 4px;
+  width: 52px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-seg-speed,
+:host(.wm-capsule-host[data-dense="1"]) .wm-speed-text {
+  width: 52px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-seg-ttft,
+:host(.wm-capsule-host[data-dense="1"]) .wm-ttft-text {
+  width: 42px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-seg-cost,
+:host(.wm-capsule-host[data-dense="1"]) .wm-cost-text,
+:host(.wm-capsule-host[data-dense="1"]) .wm-seg-tokens,
+:host(.wm-capsule-host[data-dense="1"]) .wm-tokens-text {
+  width: 48px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-seg-cache,
+:host(.wm-capsule-host[data-dense="1"]) .wm-cache-text {
+  width: 40px;
+}
+
+:host(.wm-capsule-host[data-dense="1"]) .wm-swarm-btn {
+  width: 26px;
+}
+
 :host(.wm-capsule-host[data-dock="composer"]) {
   position: relative;
   height: 26px;

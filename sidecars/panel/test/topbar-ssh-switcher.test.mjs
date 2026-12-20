@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   SSH_BADGE_HOST_ID,
   SSH_MENU_ID,
+  TITLEBAR_SSH_SWITCHER_CSS,
+  clearBreadcrumbLayoutAttrs,
+  computeTopbarTitlebarPlan,
   createTopbarSshSwitcher,
+  detectAuxSidebarOpen,
   detectSidebarAndNativeSshVisibility,
   findPrimarySidebarToggle,
+  syncTitlebarBreadcrumbLayout,
 } from '../src/components/layout/TopbarSshSwitcher.js';
 
 function createFakeElement(tagName, doc) {
@@ -411,4 +418,221 @@ test('createTopbarSshSwitcher mirrors native sidebar switcher UI, invokes openLo
   switcher.destroy();
   assert.equal(switcher.hostEl.isConnected, false);
   assert.equal(switcher.menuEl.isConnected, false);
+});
+
+test('Restored titlebar breadcrumb CSS does not hide project/conversation segments and supports SSH compact/icon modes', () => {
+  assert.doesNotMatch(
+    TITLEBAR_SSH_SWITCHER_CSS,
+    /:not\(#ag-usage-monitor-ssh-badge\)\s*\{\s*display:\s*none/
+  );
+  const prismCssPath = path.resolve(import.meta.dirname, '..', 'prism', 'style.css');
+  const prismCss = fs.readFileSync(prismCssPath, 'utf8');
+  assert.doesNotMatch(prismCss, /:not\(#ag-usage-monitor-ssh-badge\)\s*\{\s*display:\s*none/);
+
+  const { doc, win } = createFakeDom();
+  const leftContainer = doc.createElement('div');
+  doc.body.appendChild(leftContainer);
+  const switcher = createTopbarSshSwitcher({ doc, win });
+
+  // Full mode -> "SSH: antigravity-vm"
+  switcher.sync({ hostName: 'antigravity-vm', leftContainer, compactMode: 'full' });
+  assert.equal(switcher.hostEl.hasAttribute('data-compact'), false);
+  assert.equal(switcher.triggerBtn.children[0].children[1].textContent, 'SSH: antigravity-vm');
+  assert.equal(switcher.triggerBtn.getAttribute('title'), 'SSH: antigravity-vm');
+
+  // Compact mode -> drops "SSH: " prefix while keeping host name and full title tooltip
+  switcher.sync({ hostName: 'antigravity-vm', leftContainer, compactMode: 'compact' });
+  assert.equal(switcher.hostEl.getAttribute('data-compact'), 'compact');
+  assert.equal(switcher.triggerBtn.children[0].children[1].textContent, 'antigravity-vm');
+  assert.equal(switcher.triggerBtn.getAttribute('title'), 'SSH: antigravity-vm');
+
+  // Icon mode -> sets data-compact="icon" and preserves full title/aria-label
+  switcher.sync({ hostName: 'antigravity-vm', leftContainer, compactMode: 'icon' });
+  assert.equal(switcher.hostEl.getAttribute('data-compact'), 'icon');
+  assert.equal(switcher.triggerBtn.getAttribute('title'), 'SSH: antigravity-vm');
+  assert.equal(switcher.triggerBtn.getAttribute('aria-label'), 'SSH: antigravity-vm');
+
+  switcher.destroy();
+});
+
+test('computeTopbarTitlebarPlan and detectAuxSidebarOpen keep project/conversation readable when right sidebar is open', () => {
+  const { doc, win } = createFakeDom();
+  assert.equal(detectAuxSidebarOpen(doc, win), false);
+
+  const sash = doc.createElement('div');
+  sash.setAttribute('data-testid', 'aux-pane-sash');
+  sash._rect = { left: 1095, top: 0, right: 1099, bottom: 1033, width: 4, height: 1033 };
+  doc.body.appendChild(sash);
+  assert.equal(detectAuxSidebarOpen(doc, win), true);
+
+  const fourSlots = ['gemini_5h', 'gemini_weekly', 'tps', 'context'];
+
+  // 1. Wide desktop with right sidebar closed -> inline breadcrumb, relaxed capsule, full SSH
+  const wideClosed = computeTopbarTitlebarPlan({
+    titlebarWidth: 1919,
+    contentStart: 8,
+    rightSiblingsWidth: 36,
+    rightPad: 8,
+    sshVisible: true,
+    hasTwoPartBreadcrumb: true,
+    auxOpen: false,
+    showMulti: true,
+    hasSwarm: true,
+    slots: fourSlots,
+  });
+  assert.equal(wideClosed.stackBreadcrumb, false);
+  assert.equal(wideClosed.capsuleDense, false);
+  assert.equal(wideClosed.sshCompactMode, 'full');
+  assert.ok(wideClosed.capsuleAvailWidth >= 400);
+
+  // 2. 1080p desktop with right sidebar open (~1095px main pane) -> stacks project over title, dense capsule keeps all 4 slots, full SSH
+  const aux1080 = computeTopbarTitlebarPlan({
+    titlebarWidth: 1095,
+    contentStart: 8,
+    rightSiblingsWidth: 36,
+    rightPad: 8,
+    sshVisible: true,
+    hasTwoPartBreadcrumb: true,
+    auxOpen: true,
+    showMulti: true,
+    hasSwarm: true,
+    slots: fourSlots,
+  });
+  assert.equal(aux1080.stackBreadcrumb, true);
+  assert.equal(aux1080.capsuleDense, true);
+  assert.equal(aux1080.sshCompactMode, 'full');
+  assert.ok(aux1080.capsuleAvailWidth >= 314, 'All 4 dense slots remain visible at 1095px');
+
+  // 3. Narrower right-sidebar split (~820px main pane) -> stacks breadcrumb, compacts SSH, steps capsule down from wide
+  const aux820 = computeTopbarTitlebarPlan({
+    titlebarWidth: 820,
+    contentStart: 8,
+    rightSiblingsWidth: 36,
+    rightPad: 8,
+    sshVisible: true,
+    hasTwoPartBreadcrumb: true,
+    auxOpen: true,
+    showMulti: true,
+    hasSwarm: true,
+    slots: fourSlots,
+  });
+  assert.equal(aux820.stackBreadcrumb, true);
+  assert.equal(aux820.capsuleDense, true);
+  assert.equal(aux820.sshCompactMode, 'compact');
+  assert.ok(aux820.capsuleAvailWidth < 314, 'Capsule steps down to compact to protect title width');
+
+  // 4. Ultra-narrow right-sidebar split (~540px main pane) -> icon SSH + minimal capsule
+  const aux540 = computeTopbarTitlebarPlan({
+    titlebarWidth: 540,
+    contentStart: 8,
+    rightSiblingsWidth: 36,
+    rightPad: 8,
+    sshVisible: true,
+    hasTwoPartBreadcrumb: true,
+    auxOpen: true,
+    showMulti: true,
+    hasSwarm: true,
+    slots: fourSlots,
+  });
+  assert.equal(aux540.stackBreadcrumb, true);
+  assert.equal(aux540.sshCompactMode, 'icon');
+  assert.ok(aux540.capsuleAvailWidth < 196, 'Capsule steps down to minimal at 540px');
+});
+
+test('syncTitlebarBreadcrumbLayout annotates flat and wrapped breadcrumbs non-destructively without reparenting nodes', () => {
+  const { doc } = createFakeDom();
+
+  // Case A: flat siblings inside leftContainer alongside SSH switcher -> stacked-grid
+  const titlebar = doc.createElement('div');
+  const left = doc.createElement('div');
+  const sshHost = doc.createElement('div');
+  sshHost.id = SSH_BADGE_HOST_ID;
+  const proj = doc.createElement('button');
+  proj.setAttribute('data-testid', 'breadcrumb-segment');
+  proj.textContent = 'Usage Monitor';
+  const sep = doc.createElement('span');
+  sep.textContent = '/';
+  const conv = doc.createElement('button');
+  conv.setAttribute('data-testid', 'breadcrumb-segment');
+  conv.textContent = 'SSH Top Bar Indicator Styling';
+  left.appendChild(sshHost);
+  left.appendChild(proj);
+  left.appendChild(sep);
+  left.appendChild(conv);
+  titlebar.appendChild(left);
+  doc.body.appendChild(titlebar);
+
+  const resGrid = syncTitlebarBreadcrumbLayout({
+    titlebar,
+    leftContainer: left,
+    sshHostEl: sshHost,
+    sshVisible: true,
+    stacked: true,
+  });
+  assert.equal(resGrid.mode, 'stacked-grid');
+  assert.equal(left.getAttribute('data-ag-bc-layout'), 'stacked-grid');
+  assert.equal(left.getAttribute('data-ag-bc-has-ssh'), '1');
+  assert.equal(proj.getAttribute('data-ag-bc-role'), 'project');
+  assert.equal(sep.getAttribute('data-ag-bc-role'), 'sep');
+  assert.equal(conv.getAttribute('data-ag-bc-role'), 'title');
+  assert.equal(proj.getAttribute('title'), 'Usage Monitor');
+  assert.equal(conv.getAttribute('title'), 'SSH Top Bar Indicator Styling');
+  // Verify zero DOM reparenting
+  assert.equal(proj.parentElement, left);
+  assert.equal(conv.parentElement, left);
+
+  // Switch back to inline
+  const resInline = syncTitlebarBreadcrumbLayout({
+    titlebar,
+    leftContainer: left,
+    sshHostEl: sshHost,
+    sshVisible: true,
+    stacked: false,
+  });
+  assert.equal(resInline.mode, 'inline');
+  assert.equal(left.getAttribute('data-ag-bc-layout'), 'inline');
+
+  // Case B: dedicated <nav> wrapper containing wrapped [segment, sep] items -> stacked-col
+  const tb2 = doc.createElement('div');
+  const left2 = doc.createElement('div');
+  const sshHost2 = doc.createElement('div');
+  sshHost2.id = SSH_BADGE_HOST_ID;
+  const nav = doc.createElement('nav');
+  const projWrap = doc.createElement('div');
+  const proj2 = doc.createElement('button');
+  proj2.setAttribute('data-testid', 'breadcrumb-segment');
+  proj2.textContent = 'Usage Monitor';
+  const sep2 = doc.createElement('span');
+  sep2.textContent = '/';
+  projWrap.appendChild(proj2);
+  projWrap.appendChild(sep2);
+  const convWrap = doc.createElement('div');
+  const conv2 = doc.createElement('button');
+  conv2.setAttribute('data-testid', 'breadcrumb-segment');
+  conv2.textContent = 'Long Conversation Title';
+  convWrap.appendChild(conv2);
+  nav.appendChild(projWrap);
+  nav.appendChild(convWrap);
+  left2.appendChild(sshHost2);
+  left2.appendChild(nav);
+  tb2.appendChild(left2);
+  doc.body.appendChild(tb2);
+
+  const resCol = syncTitlebarBreadcrumbLayout({
+    titlebar: tb2,
+    leftContainer: left2,
+    sshHostEl: sshHost2,
+    sshVisible: true,
+    stacked: true,
+  });
+  assert.equal(resCol.mode, 'stacked-col');
+  assert.equal(nav.getAttribute('data-ag-bc-layout'), 'stacked-col');
+  assert.equal(projWrap.getAttribute('data-ag-bc-role'), 'project');
+  assert.equal(sep2.getAttribute('data-ag-bc-role'), 'sep');
+  assert.equal(convWrap.getAttribute('data-ag-bc-role'), 'title');
+
+  clearBreadcrumbLayoutAttrs(tb2);
+  assert.equal(nav.hasAttribute('data-ag-bc-layout'), false);
+  assert.equal(projWrap.hasAttribute('data-ag-bc-role'), false);
+  assert.equal(sep2.hasAttribute('data-ag-bc-role'), false);
 });
