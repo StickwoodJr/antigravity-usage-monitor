@@ -1660,6 +1660,70 @@
     });
   };
 
+  const closeBottomPaneTabs = () => {
+    if (!hostBridge?.reduxStore && !hostBridge?.realTerminalStore) return;
+    batchOps(() => {
+      const bScope = currentPrimaryScope
+        ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+        : null;
+
+      // 1. Close all non-terminal Redux tabs in the bottom pane (do NOT migrate to top)
+      if (hostBridge?.reduxStore && bScope) {
+        const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+        const bSlice = getPaneSlice(st, bScope);
+        if (bSlice?.tabs?.length) {
+          const tabsCopy = bSlice.tabs.slice();
+          for (let i = 0; i < tabsCopy.length; i += 1) {
+            const tabId = tabsCopy[i]?.id;
+            if (!tabId || tabId === NEW_TAB_EMPTY_ID) continue;
+            dispatchInternal({
+              type: 'sidePanelV2/clearContent',
+              payload: { panelScope: bScope, tabId, recordClosed: true },
+            });
+          }
+        }
+        if (bSlice) {
+          dispatchInternal({
+            type: 'sidePanelV2/clearTree',
+            payload: { panelScope: bScope },
+          });
+        }
+      }
+
+      // 2. Dispose all terminals owned by the bottom pane (leave top pane terminals untouched)
+      if (bottomTerminalSet.size > 0) {
+        const ts = hostBridge?.realTerminalStore;
+        if (ts) {
+          try {
+            const toDispose = [];
+            for (const entry of iterAllTerminals(ts)) {
+              const proc = entry?.proc;
+              if (!proc) continue;
+              const tid = String(proc.terminalId);
+              const gk = resolveTerminalGroupKey(ts, proc);
+              if (bottomTerminalSet.has(tid) || (gk && bottomTerminalSet.has(gk))) {
+                toDispose.push(proc);
+              }
+            }
+            for (let i = 0; i < toDispose.length; i += 1) {
+              const proc = toDispose[i];
+              try { ts.detach?.(proc.terminalId); } catch {}
+              try { proc.dispose?.(); } catch {}
+            }
+          } catch {}
+          bottomTerminalSet.clear();
+          fireTerminalListsChanged(ts);
+        } else {
+          bottomTerminalSet.clear();
+        }
+      }
+
+      // 3. Clear bottom pane MRU history for this conversation
+      const mru = mruByConv.get(currentConvState.convKey);
+      if (mru) mru.bottom = [];
+    });
+  };
+
   // ── Split State Transitions ───────────────────────────────────────────────
   const notifyController = () => {
     if (activeController) {
@@ -1763,10 +1827,11 @@
     });
   };
 
-  const collapseSplit = ({ migrateTabs = true } = {}) => {
+  const collapseSplit = ({ migrateTabs = false } = {}) => {
     if (!currentConvState.split) return true;
     return batchOps(() => {
       if (migrateTabs) migrateBottomTabsToTop();
+      else closeBottomPaneTabs();
       currentConvState.split = false;
       currentConvState.ratio = DEFAULT_RATIO;
       currentConvState.hasCustomRatio = false;
@@ -1782,7 +1847,7 @@
     });
   };
 
-  const unsplit = () => collapseSplit({ migrateTabs: true });
+  const unsplit = ({ migrateTabs = false } = {}) => collapseSplit({ migrateTabs: Boolean(migrateTabs) });
 
   const swap = () => {
     if (!currentConvState.split) return false;
@@ -2443,7 +2508,7 @@
       topActionBtnHost = null;
     }
 
-    // 2. Bottom pane header: Swap + Close Split (merges tabs back into Top)
+    // 2. Bottom pane header: Swap + Close Split (closes bottom pane and its tabs)
     if (bottomStrip && currentConvState.split) {
       if (!bottomActionBtnHost || bottomActionBtnHost.parentNode !== bottomStrip) {
         try { bottomActionBtnHost?.remove?.(); } catch {}
@@ -2451,7 +2516,7 @@
         wrap.className = 'ag-ss-hdr-actions';
         wrap.setAttribute('data-ag-owned', '1');
         wrap.appendChild(makeHeaderBtn('swap', 'Swap top and bottom panes', () => swap()));
-        wrap.appendChild(makeHeaderBtn('close', 'Close split (merge tabs into top pane)', () => unsplit()));
+        wrap.appendChild(makeHeaderBtn('close', 'Close bottom pane and its tabs', () => unsplit()));
         bottomStrip.appendChild(wrap);
         bottomActionBtnHost = wrap;
       }

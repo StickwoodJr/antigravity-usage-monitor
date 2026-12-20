@@ -770,11 +770,12 @@ test('supports ANY tab type (Files + Review, two simultaneous Plugins, Browser) 
   }
 });
 
-test('live terminals move between panes without killing PTYs, new terminals open in bottom pane, and unsplit migrates losslessly', async () => {
+test('live terminals move between panes without killing PTYs, new terminals open in bottom pane, and closing bottom pane closes its tabs and terminals', async () => {
   const env = mountAuxSplitSandbox({
     cascadeId: 'conv-term',
     initialTabs: [
       { id: 'file__README.md', content: { type: 'fileView', fileView: { fileUri: 'file:///README.md' } } },
+      { id: 'review', content: { type: 'reviewChanges', reviewChanges: { cascadeId: 'conv-term' } } },
     ],
     initialTerminals: [
       { terminalId: 'term-1', title: 'bash-1' },
@@ -785,8 +786,11 @@ test('live terminals move between panes without killing PTYs, new terminals open
     env.api.sync({ auxSplit: 'on' });
     env.flushRaf();
 
-    // Split by moving term-2 to bottom pane
+    // Split by moving term-2 to bottom pane (zero PTY teardown on move!)
     env.api.split({ tabId: 'terminal__term-2', fromPane: 'top', position: 'bottom' });
+    env.flushRaf();
+    // Also move a non-terminal tab (review) into bottom pane
+    env.api.moveTab('review', 'top', 'bottom');
     env.flushRaf();
 
     // Top sees ONLY term-1; Bottom proxy sees ONLY term-2; neither PTY was disposed!
@@ -795,7 +799,8 @@ test('live terminals move between panes without killing PTYs, new terminals open
     const botTerms = Array.from(botTermProxy.processesById.values()).map((e) => e.proc.terminalId);
     assert.deepEqual(topTerms, ['term-1']);
     assert.deepEqual(botTerms, ['term-2']);
-    assert.equal(env.realTerminalStore.processesById.get('term-2').proc.disposed, false);
+    const term2Proc = env.realTerminalStore.processesById.get('term-2').proc;
+    assert.equal(term2Proc.disposed, false);
 
     // Creating a new terminal inside Bottom pane tags it directly into Bottom pane
     const created = await botTermProxy.createTerminal({ workspaceUri: 'file:///ws' });
@@ -807,12 +812,18 @@ test('live terminals move between panes without killing PTYs, new terminals open
       ['term-1']
     );
 
-    // Unsplit returns ALL terminals back to Top pane losslessly with zero PTY teardown
+    // Closing the bottom pane (unsplit) closes ALL bottom tabs & bottom terminals rather than moving them to Top!
     env.api.unsplit();
     env.flushRaf();
-    const allTopTerms = Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId);
-    assert.equal(allTopTerms.length, 3);
-    assert.ok(allTopTerms.includes('term-1') && allTopTerms.includes('term-2') && allTopTerms.includes(created.terminalId));
+    assert.equal(env.api.getState().active, false);
+    const remainingTopTerms = Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId);
+    assert.deepEqual(remainingTopTerms, ['term-1'], 'only top pane terminal remains; bottom terminals must be closed');
+    assert.equal(term2Proc.disposed, true, 'moved bottom terminal must be disposed when bottom pane is closed');
+    assert.equal(created.disposed, true, 'bottom-created terminal must be disposed when bottom pane is closed');
+    const st = env.reduxStore.getState().sidePanelV2;
+    const topTabIds = (st.conversationPanes['conv-term']?.tabs || []).map((t) => t.id);
+    assert.deepEqual(topTabIds, ['file__README.md'], 'bottom non-terminal tabs must be closed instead of moved to top');
+    assert.equal(st.conversationPanes['ag-aux-b::cascadeId:conv-term'], undefined, 'bottom pane Redux slice must be cleared');
   } finally {
     env.api.destroy();
   }
