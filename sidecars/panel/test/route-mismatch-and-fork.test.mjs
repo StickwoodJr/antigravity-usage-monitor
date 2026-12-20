@@ -22,6 +22,9 @@ import {
   detectRouteMismatch,
   extractModelSteps,
   GRAY_ROUTE_SUFFIX_RE,
+  MEASUREMENT_VERSION,
+  MODEL_IDENTITY_VERSION,
+  normalizeCachedStep,
 } from '../trajectory-metrics.mjs';
 
 test('resolveConversationParentContext & sanitizeStandaloneForkCacheEntry keep standalone /fork as root while keeping /btw & subagents child', () => {
@@ -270,4 +273,94 @@ test('detectRouteMismatch & extractModelSteps detect gray-routes and family mism
   assert.equal(steps[0].selectedModel, 'Gemini 3 Flash');
   assert.equal(steps[0].routedModel, 'claude-sonnet-4-6');
   assert.equal(Boolean(steps[1].routeMismatch), false, 'Orchestrator planner/implementor steps exempted');
+});
+
+test('detectRouteMismatch & normalizeCachedStep treat Gemini codenames without "4" as matching gemini-4-* routes', () => {
+  // Gemini codename models displayed without "4" match their gemini-4-* backend routes
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon', routedModel: 'gemini-4-neon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (High)', routedModel: 'gemini-4-neon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-neon-xhigh' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini 4 Neon (High)', routedModel: 'gemini-neon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Carbon (Medium)', routedModel: 'gemini-4-carbon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Argon (High)', routedModel: 'gemini-4-argon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Hydrogen (High)', routedModel: 'gemini-4-hydrogen' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Helium (High)', routedModel: 'gemini-4-helium' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Helium (Medium)', routedModel: 'gemini-helium' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'MODEL_PLACEHOLDER_M556', routedModel: 'gemini-4-helium' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Helix (Low)', routedModel: 'gemini-4-helix' }), false);
+
+  // Genuine mismatches and gray-routes remain flagged
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (High)', routedModel: 'gemini-4-carbon' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (High)', routedModel: 'gemini-4-neon-tiered' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (High)', routedModel: 'claude-sonnet-4-6' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Flash', routedModel: 'gemini-4-flash' }), true);
+
+  // End-to-end extraction with Gemini Neon display name and gemini-4-neon responseModel
+  const extracted = extractModelSteps(
+    [
+      {
+        status: 'CORTEX_STEP_STATUS_DONE',
+        metadata: {
+          createdAt: '2026-12-19T19:00:00.000Z',
+          completedAt: '2026-12-19T19:00:02.000Z',
+          modelUsage: { model: 'MODEL_PLACEHOLDER_M535', inputTokens: '100', outputTokens: '50' },
+          generatorMetadata: [
+            {
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M535',
+                modelDisplayName: 'Gemini Neon (High)',
+                responseModel: 'gemini-4-neon',
+                usage: { inputTokens: '100', outputTokens: '50' },
+              },
+            },
+          ],
+        },
+      },
+    ],
+    []
+  );
+  assert.equal(extracted.length, 1);
+  assert.equal(Boolean(extracted[0].routeMismatch), false, 'Gemini Neon (High) -> gemini-4-neon must not be flagged');
+
+  // Cached step self-healing clears stale false-positive routeMismatch without clearing genuine ones
+  const baseCached = {
+    measurementVersion: MEASUREMENT_VERSION,
+    modelIdentityVersion: MODEL_IDENTITY_VERSION,
+    inputTokens: 100,
+    cacheReadTokens: 0,
+    outputTokens: 50,
+    thinkingTokens: 10,
+    responseTokens: 40,
+  };
+  const healed = normalizeCachedStep({
+    ...baseCached,
+    selectedModel: 'Gemini Neon (High)',
+    routedModel: 'gemini-4-neon',
+    routeMismatch: true,
+  });
+  assert.equal(Boolean(healed.routeMismatch), false, 'Stale cached Gemini Neon -> gemini-4-neon mismatch cleared');
+
+  const genuineFamily = normalizeCachedStep({
+    ...baseCached,
+    selectedModel: 'Gemini Neon (High)',
+    routedModel: 'claude-sonnet-4-6',
+    routeMismatch: true,
+  });
+  assert.equal(genuineFamily.routeMismatch, true, 'Genuine cached family mismatch preserved');
+
+  const genuineGray = normalizeCachedStep({
+    ...baseCached,
+    selectedModel: 'Gemini Neon (High)',
+    routedModel: 'gemini-4-neon-tiered',
+    routeMismatch: true,
+  });
+  assert.equal(genuineGray.routeMismatch, true, 'Genuine cached gray-route mismatch preserved');
+
+  const unknownRouted = normalizeCachedStep({
+    ...baseCached,
+    selectedModel: 'Gemini Neon (High)',
+    routedModel: 'internal-mystery-route',
+    routeMismatch: true,
+  });
+  assert.equal(unknownRouted.routeMismatch, true, 'Cached mismatch with unrecognized routed model preserved');
 });

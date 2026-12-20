@@ -34,6 +34,10 @@ const ROUTE_MODEL_ALIASES = new Map([
   ['model_placeholder_m525', 'Gemini 4 Hydrogen (High)'],
   ['model_placeholder_m526', 'Gemini 4 Hydrogen (Medium)'],
   ['model_placeholder_m527', 'Gemini 4 Hydrogen (Low)'],
+  ['model_placeholder_m559', 'Gemini 4 Helium (XHigh)'],
+  ['model_placeholder_m556', 'Gemini 4 Helium (High)'],
+  ['model_placeholder_m557', 'Gemini 4 Helium (Medium)'],
+  ['model_placeholder_m558', 'Gemini 4 Helium (Low)'],
   ['model_placeholder_m417', 'Gemini 4 Argon (High)'],
   ['model_placeholder_m418', 'Gemini 4 Argon (Medium)'],
   ['model_placeholder_m419', 'Gemini 4 Argon (Low)'],
@@ -66,6 +70,8 @@ function routeFormatEffort(raw) {
   const clean = raw.toLowerCase();
   if (clean === 'xhigh') return 'XHigh';
   if (clean === 'extra-high') return 'Extra High';
+  if (clean === 'extra-low') return 'Extra Low';
+  if (clean === 'med') return 'Medium';
   return clean[0].toUpperCase() + clean.slice(1);
 }
 
@@ -98,18 +104,28 @@ function routeIdentifyModel(model) {
     const eff = routeFormatEffort(match[3]);
     return { key: `gemini-2.5-${match[2]}`, display: `Gemini 2.5 ${fam}${eff ? ` (${eff})` : ''}` };
   }
-  match = normalized.match(/^gemini-4-(neon|carbon|argon|hydrogen|helix|pro|flash|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
+  match = normalized.match(
+    /^gemini-(?:4-)?(neon|carbon|argon|hydrogen|helium|helix)(?:-(n|xhigh|extra-high|extra|high|medium|med|low|extra-low|minimal|max|thinking))?$/
+  );
   if (match) {
     const fam = match[1][0].toUpperCase() + match[1].slice(1);
     const eff = routeFormatEffort(match[2]);
     return { key: `gemini-4-${match[1]}`, display: `Gemini 4 ${fam}${eff ? ` (${eff})` : ''}` };
   }
-  match = normalized.match(/^gemini-4(?:\.\d+)?(?:-(n|xhigh|extra-high|extra|high|medium|low))?$/);
+  match = normalized.match(
+    /^gemini-4-(pro|flash|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|med|low|extra-low|minimal|max|thinking))?$/
+  );
+  if (match) {
+    const fam = match[1][0].toUpperCase() + match[1].slice(1);
+    const eff = routeFormatEffort(match[2]);
+    return { key: `gemini-4-${match[1]}`, display: `Gemini 4 ${fam}${eff ? ` (${eff})` : ''}` };
+  }
+  match = normalized.match(/^gemini-4(?:\.\d+)?(?:-(n|xhigh|extra-high|extra|high|medium|med|low|extra-low|minimal|max|thinking))?$/);
   if (match) {
     const eff = routeFormatEffort(match[1]);
     return { key: 'gemini-4', display: `Gemini 4${eff ? ` (${eff})` : ''}` };
   }
-  match = normalized.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon|hydrogen|helix))?$/);
+  match = normalized.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon|hydrogen|helium|helix))?$/);
   if (match) {
     return {
       key: 'orchestrator',
@@ -117,7 +133,7 @@ function routeIdentifyModel(model) {
     };
   }
   match = normalized.match(
-    /^claude-(sonnet|opus|haiku)-(\d+(?:\.\d+)?)(?:-(thinking|extra-high|xhigh|high|medium|low|max))?(?:-\d{8})?$/
+    /^claude-(sonnet|opus|haiku|fable)-(\d+(?:\.\d+)?)(?:-(thinking|extra-high|xhigh|high|medium|low|max))?(?:-\d{8})?$/
   );
   if (match) {
     const tier = match[1][0].toUpperCase() + match[1].slice(1);
@@ -144,8 +160,8 @@ function routeModelFamilyOf(raw) {
   const info = routeIdentifyModel(raw);
   const s = (info?.display || String(raw || '')).toLowerCase();
   if (!s) return '';
-  if (/claude|anthropic|sonnet|opus|haiku/.test(s)) return 'claude';
-  if (/gemini|orchestrator|neon|carbon|argon|hydrogen|helix/.test(s)) return 'gemini';
+  if (/claude|anthropic|sonnet|opus|haiku|fable/.test(s)) return 'claude';
+  if (/gemini|orchestrator|neon|carbon|argon|hydrogen|helium|helix/.test(s)) return 'gemini';
   if (/gpt|openai|\bo[134]\b|codex/.test(s)) return 'openai';
   if (/deepseek/.test(s)) return 'deepseek';
   if (/minimax/.test(s)) return 'minimax';
@@ -160,7 +176,7 @@ function routeCanonicalBase(raw) {
     if (idx > 0) s = s.slice(idx + 2);
   }
   const suffixRe =
-    /(?:\s*\[\s*\d+(?:\.\d+)?\s*[km](?:-context)?\s*\]|\s*\((?:extra[\s_-]*high|x?high|medium|med|low|minimal|max|default|thinking)\)|[-_\s]+(?:extra[\s_-]*high|x?high|medium|med|low|minimal|max|default|thinking))$/i;
+    /(?:\s*\[\s*\d+(?:\.\d+)?\s*[km](?:-context)?\s*\]|\s*\((?:extra[\s_-]*(?:high|low)|x?high|medium|med|low|minimal|max|default|thinking)\)|[-_\s]+(?:extra[\s_-]*(?:high|low)|x?high|medium|med|low|minimal|max|default|thinking))$/i;
   let prev;
   do {
     prev = s;
@@ -3163,6 +3179,21 @@ export function normalizeCachedStep(step) {
       thinkingTokens: safeThink,
       responseTokens: safeResp,
     };
+  }
+
+  if (
+    step.routeMismatch &&
+    step.selectedModel &&
+    step.routedModel &&
+    routeModelFamilyOf(step.routedModel) &&
+    !detectRouteMismatch({
+      selectedModel: step.selectedModel,
+      routedModel: step.routedModel,
+      apiProvider: step.apiProvider || null,
+    })
+  ) {
+    step = { ...step };
+    delete step.routeMismatch;
   }
 
   if (step.measurementVersion === MEASUREMENT_VERSION) {
