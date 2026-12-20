@@ -1208,7 +1208,12 @@ test('Capsule odometer digit rolling (0.15s) and color transition (0.1s) stay st
   assert.match(builtStyles, /\[data-modern-ui="true"\]\s+\.select-menu\.is-above/);
   assert.match(
     builtStyles,
-    /\[data-modern-ui="true"\]\s+\.wm-od-track\s*\{[^}]*transition:\s*transform\s+150ms/
+    /\[data-modern-ui="true"\]\s+\.wm-od-track\s*\{[^}]*top:\s*calc\(var\(--od-val,\s*0\)\s*\*\s*-100%\);[^}]*transition:\s*top\s+150ms/
+  );
+  assert.doesNotMatch(
+    builtStyles,
+    /\[data-modern-ui="true"\]\s+\.wm-od-track\s*\{[^}]*(?:translate3d|will-change:\s*transform)/,
+    'Odometer track must stay on the parent layout grid without GPU transform drift'
   );
   assert.match(
     builtStyles,

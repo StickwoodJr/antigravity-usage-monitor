@@ -738,6 +738,7 @@ test('Topbar breadcrumb folder icon mirrors sidebar project icon with Material f
   assert.equal(moreBtn.hasAttribute('data-ag-tb-icon-btn'), false);
 
   // Verify compiled overlay CSS and titlebar CSS enforce symmetric pixel spacing and folder mask
+  assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-bc-layout="inline"\] > \[data-ag-bc-role="project"\].*max-width:\s*none\s*!important/);
   assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-bc-seg="project"\]:not\(:has\(svg\)\)::before/);
   assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-tb-right="1"\].*gap:\s*4px/s);
   assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-tb-icon-btn="1"\].*width:\s*28px.*height:\s*28px/s);

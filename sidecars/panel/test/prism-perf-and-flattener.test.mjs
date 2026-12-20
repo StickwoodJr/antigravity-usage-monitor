@@ -47,6 +47,11 @@ test('css-flatten.cjs flattens nested CSS and expands top-level :is() cleanly', 
   assert.ok(ch1.expression.includes('.agy-scroll-bottom'), 'Compiled Channel 1 expression includes flattened .agy-scroll-bottom rule');
   const flatStyle = compactCss(styleCss);
   assert.ok(flatStyle.includes('.agy-scroll-bottom'), 'compactCss output includes .agy-scroll-bottom');
+  assert.match(
+    flatStyle,
+    /html\[data-ag-cs-style\]\s+\[data-testid="new-conversation-button"\]\s+(?:kbd|\.agy-shortcut-keycap)[^{]*\{display:none\s*!important;?\}/,
+    'Flattened style.css hides the New Conversation shortcut keycap'
+  );
   assert.equal(/:has\(/.test(flatStyle), false, 'Compiled style.css contains zero :has() selectors');
 });
 

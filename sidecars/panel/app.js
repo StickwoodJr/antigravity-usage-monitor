@@ -575,6 +575,7 @@ sidebar: sidebarRestyle ? 'on' : 'off',
 sidebarCompact: normalizePrismBoolFalse(s.prismSidebarCompact),
 sidebarNavFold: normalizePrismOnOff(s.prismSidebarNavFold, 'off'),
 pinnedTabs: normalizePrismOnOff(s.prismPinnedTabs, 'on'),
+auxSplit: normalizePrismOnOff(s.prismAuxSplit, 'on'),
 placeholderStyle: normalizeEnumValue(s.prismPlaceholderStyle, ['studio', 'host'], 'studio'),
 promptStyle: normalizeEnumValue(s.prismPlaceholderStyle, ['studio', 'host'], 'studio'),
 logoInk: normalizeEnumValue(s.prismLogoInk, ['accent', 'mono', 'native'], 'accent'),
@@ -633,6 +634,7 @@ out.prismSidebarRestyle = normalizePrismBoolTrue(raw);
 if ('sidebarCompact' in prismPatch) out.prismSidebarCompact = normalizePrismBoolFalse(prismPatch.sidebarCompact);
 if ('sidebarNavFold' in prismPatch) out.prismSidebarNavFold = normalizePrismOnOff(prismPatch.sidebarNavFold, 'off');
 if ('pinnedTabs' in prismPatch) out.prismPinnedTabs = normalizePrismOnOff(prismPatch.pinnedTabs, 'on');
+if ('auxSplit' in prismPatch) out.prismAuxSplit = normalizePrismOnOff(prismPatch.auxSplit, 'on');
 if ('placeholderStyle' in prismPatch || 'promptStyle' in prismPatch) {
 const raw = 'placeholderStyle' in prismPatch ? prismPatch.placeholderStyle : prismPatch.promptStyle;
 out.prismPlaceholderStyle = normalizeEnumValue(raw, ['studio', 'host'], 'studio');
@@ -40421,7 +40423,7 @@ const TITLEBAR_SSH_SWITCHER_CSS = [
 '[data-ag-tb-right="1"] > [data-ag-tb-icon-group="1"] { display: inline-flex !important; align-items: center !important; gap: 4px !important; margin: 0 !important; padding: 0 !important; flex-shrink: 0 !important; }',
 '[data-ag-tb-right="1"] [data-ag-tb-icon-btn="1"] { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; padding: 0 !important; margin: 0 !important; flex-shrink: 0 !important; }',
 '[data-ag-bc-layout="inline"] { display: inline-flex; align-items: center; min-width: 0 !important; overflow: hidden !important; }',
-'[data-ag-bc-layout="inline"] > [data-ag-bc-role="project"] { flex: 0 1 auto !important; max-width: min(36%, 196px) !important; min-width: 56px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
+'[data-ag-bc-layout="inline"] > [data-ag-bc-role="project"] { flex: 0 1 auto !important; max-width: none !important; min-width: 56px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
 '[data-ag-bc-layout="inline"] > [data-ag-bc-role="title"] { flex: 0 1 auto !important; text-align: left !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
 '[data-ag-bc-layout="inline"] [data-testid="breadcrumb-segment"] { min-width: 0 !important; max-width: 100% !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',
 '[data-ag-bc-layout="inline"] [data-testid="breadcrumb-segment"][data-ag-bc-seg="project"]:not(:has(svg)) { position: relative !important; padding-left: 23px !important; }',
