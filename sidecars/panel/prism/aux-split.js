@@ -1,9 +1,8 @@
 /* Licensed under GPL-3.0-only for antigravity-usage-monitor. */
-// Obsidian Prism — Right Sidebar Drag-to-Split (aux-split.js)
-// Allows dragging a right-sidebar tab vertically into the top or bottom half of the
-// auxiliary panel to split a sidecar view (e.g. Usage Monitor / Usage Efficiency / plugin tab)
-// alongside a native tab (e.g. Terminal, Review, File) using Antigravity's persistent
-// [data-testid="sidecar-iframe-slot"] without reparenting React DOM nodes or duplicating iframes.
+// Obsidian Prism — Right Sidebar Standalone Two-Pane Multitasking (aux-split.js)
+// Mounts a true standalone vertical secondary Antigravity SidePanel inside the right
+// auxiliary pane using Antigravity's own React 18 tree + sidePanelV2 Redux store +
+// isolated Router/Terminal/Workspace proxies, with GPU-composited spring drag-and-drop.
 
 (function (root) {
   'use strict';
@@ -13,16 +12,25 @@
 
   try { G.__agPrismAuxSplit?.destroy?.(); } catch {}
 
-  const STORAGE_KEY = 'ag-prism:aux-split.v1';
+  const STORAGE_KEY_V2 = 'ag-prism:aux-split.v2';
+  const LEGACY_STORAGE_KEY_V1 = 'ag-prism:aux-split.v1';
+  const MAX_STORED_CONVS = 200;
+
   const SASH_ID = 'ag-prism-aux-split-sash';
   const DROP_ID = 'ag-prism-aux-split-drop';
-  const SASH_H = 6;
-  const MIN_PANE_PX = 120;
+  const GHOST_ID = 'ag-prism-aux-split-ghost';
+  const SHIELD_ID = 'ag-prism-aux-split-shield';
+  const SPLIT_CTRL_KEY = '__ag_prism_aux_split_ctrl__';
+  const BOTTOM_SCOPE_PREFIX = 'ag-aux-b::';
+  const NEW_TAB_EMPTY_ID = 'newTab__empty';
+
+  const SASH_HIT_H = 9;
+  const MIN_PANE_PX = 128;
   const DEFAULT_RATIO = 0.5;
-  const DRAG_VERTICAL_MIN_PX = 16;
-  const DRAG_HEADER_MARGIN_PX = 8;
-  const MOUNT_POLL_MS = 30;
-  const MOUNT_WAIT_MAX_MS = 1800;
+  const DRAG_THRESHOLD_PX = 6;
+  const DETACH_VERTICAL_PX = 14;
+  const MAGNETIC_DETENTS = [1 / 3, 0.5, 2 / 3];
+  const MAGNETIC_SNAP_PX = 8;
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const docOf = () => G.document || (typeof document !== 'undefined' ? document : null);
@@ -31,53 +39,99 @@
   const lsOf = () => {
     try { return G.localStorage || (typeof localStorage !== 'undefined' ? localStorage : null); } catch { return null; }
   };
+  const perfNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const recordSpan = (name, startMs) => {
+    try {
+      const probe = G.__agPerfProbe;
+      if (probe && typeof probe.recordSpan === 'function') {
+        probe.recordSpan(name, Math.max(0, perfNow() - startMs));
+      }
+    } catch {}
+  };
+  const getMotionEngine = () => {
+    try { return G.__agMotionEngine || winOf()?.__agMotionEngine || null; } catch { return null; }
+  };
 
+  // ── Module Lifecycle State ────────────────────────────────────────────────
   let enabled = false;
   let destroyed = false;
-  let allowInternalTabClick = false;
-  let suppressClickUntil = 0;
   let listenersBound = false;
-  let pendingWarmToken = 0;
-  let warmTimerId = 0;
-  let layoutRafId = 0;
-  let resizeTimerId = 0;
-  let docObserver = null;
-  let slotObserver = null;
-  let resizeObserver = null;
-  let observedTargets = [];
-  let observedSlotEl = null;
+  let suppressNextClick = false;
+  let suppressClickTimer = 0;
 
-  // Cached DOM references created by this module (data-ag-owned="1")
-  let sashEl = null;
+  // Cached DOM & React Host Bridge
+  let cachedFiberKey = '';
+  let cachedAuxSplitEl = null;
+  let auxSplitObserver = null;
+  let bodyResizeObserver = null;
+  let observedResizeEls = [];
+  let retryMountTimer = 0;
+
+  // Live React 18 / Redux / Router / TerminalStore bridge
+  let hostBridge = null; // { gzeFiber, originalGze, reduxStore, routerCtx, realRouter, terminalCtx, realTerminalStore, workspaceScopeCtx, realWorkspaceScopeVal, reactElType, DMb, Hze }
+  let activeController = null; // mounted AuxSplitController instance
+  let reduxUnsub = null;
+  let lastReduxSidePanelRef = null;
+  let lastConvKey = '';
+  let currentPrimaryScope = null;
+  let currentCascadeId = '';
+
+  // Terminal store split filtering (zero PTY teardown on move/unsplit)
+  let terminalStoreHooked = null;
+  let origProcessesValues = null;
+  let bottomTerminalSet = new Set(); // terminalIds / groupKeys owned by bottom pane in current conv
+  const bottomTerminalsByConv = new Map(); // convKey -> Set<string>
+  let cachedPane2TermProxy = null;
+  let cachedPane2TermSource = null;
+  let cachedPane2TermConvKey = '';
+  let cachedPane2RouterProxy = null;
+  let cachedPane2RouterSource = null;
+  let cachedPane2RouterScopeKey = '';
+  let cachedPane2WsProxy = null;
+  let cachedPane2WsSource = null;
+  let cachedPane2WsCascadeId = '';
+
+  // In-memory store cache (hostScope -> convKey -> { split, ratio, focusedPane, bottomTerminals, updatedAt })
+  let storeCache = null;
+  let storeCacheHost = '';
+
+  // Live per-conversation active layout state
+  let currentConvState = {
+    convKey: 'home',
+    split: false,
+    ratio: DEFAULT_RATIO,
+    focusedPane: 'top', // 'top' | 'bottom'
+  };
+
+  // Owned UI DOM references (data-ag-owned="1")
+  let shieldEl = null;
   let dropEl = null;
   let dropZoneEl = null;
   let dropBadgeEl = null;
+  let dropIconEl = null;
+  let dropTextEl = null;
+  let ghostEl = null;
 
-  // Last nodes stamped with attributes/vars so we clean up cleanly
-  let stampedBodyEl = null;
-  let stampedSlotEl = null;
-  let stampedTabEls = [];
-  let lastAppliedSig = '';
-  let lastLayoutApplied = false;
-  let lastNativeH = -1;
+  // Frame-coalesced layout & animation state
+  let layoutRafId = 0;
+  let dragRafId = 0;
+  let sashRafId = 0;
+  let postCommitResizeTimer = 0;
+  let activeSplitContainerEl = null;
+  let topActionBtnHost = null;
+  let bottomActionBtnHost = null;
+  let lastSashRatio = -1;
 
-  // Active drag state
-  let tabDrag = null;  // { tabId, label, isSidecar, startX, startY, active, canDrop, dropZone, pairTabId, pairLabel }
-  let sashDrag = null; // { startY, bodyTop, availH, startRatio, currentRatio }
+  // Finite-state drag machines
+  // tabDrag.mode: 'pending' | 'reorder' | 'detach' | 'settling'
+  let tabDrag = null;
+  let sashDrag = null;
 
-  // Persistent state (scoped per host/origin in localStorage)
-  let state = {
-    active: false,
-    sidecarTabId: '',
-    nativeTabId: '',
-    sidecarPos: 'bottom', // 'top' | 'bottom'
-    ratio: DEFAULT_RATIO, // fraction allocated to the TOP pane
-  };
-
+  // ── Pure Utilities ────────────────────────────────────────────────────────
   const clampRatio = (r, availH = 0) => {
     const num = Number(r);
     let val = Number.isFinite(num) ? num : DEFAULT_RATIO;
-    const innerH = availH > SASH_H ? availH - SASH_H : 0;
+    const innerH = availH > SASH_HIT_H ? availH - SASH_HIT_H : 0;
     const minFrac = innerH > MIN_PANE_PX * 2 ? Math.max(0.18, MIN_PANE_PX / innerH) : 0.2;
     const maxFrac = 1 - minFrac;
     if (val < minFrac) val = minFrac;
@@ -85,96 +139,18 @@
     return Math.round(val * 1000) / 1000;
   };
 
-  const getScopeKey = () => {
-    const loc = locOf();
-    const h = String(loc?.host || loc?.origin || '').trim();
-    return h || 'default';
-  };
-
-  const readStoreRoot = () => {
-    const ls = lsOf();
-    if (!ls || typeof ls.getItem !== 'function') return {};
-    try {
-      const raw = ls.getItem(STORAGE_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
+  const applyMagneticDetent = (ratio, availH, bypass = false) => {
+    const clamped = clampRatio(ratio, availH);
+    if (bypass || availH <= SASH_HIT_H) return clamped;
+    const innerH = availH - SASH_HIT_H;
+    const snapFrac = MAGNETIC_SNAP_PX / Math.max(1, innerH);
+    for (let i = 0; i < MAGNETIC_DETENTS.length; i += 1) {
+      const target = MAGNETIC_DETENTS[i];
+      if (Math.abs(clamped - target) <= snapFrac) {
+        return clampRatio(target, availH);
+      }
     }
-  };
-
-  const loadState = () => {
-    const rootObj = readStoreRoot();
-    const scope = rootObj[getScopeKey()];
-    if (!scope || typeof scope !== 'object') {
-      state = { active: false, sidecarTabId: '', nativeTabId: '', sidecarPos: 'bottom', ratio: DEFAULT_RATIO };
-      return state;
-    }
-    state = {
-      active: scope.active === true && Boolean(scope.sidecarTabId),
-      sidecarTabId: String(scope.sidecarTabId || '').trim(),
-      nativeTabId: String(scope.nativeTabId || '').trim(),
-      sidecarPos: scope.sidecarPos === 'top' ? 'top' : 'bottom',
-      ratio: clampRatio(scope.ratio),
-    };
-    return state;
-  };
-
-  const saveState = () => {
-    const ls = lsOf();
-    if (!ls || typeof ls.setItem !== 'function') return;
-    try {
-      const rootObj = readStoreRoot();
-      rootObj[getScopeKey()] = {
-        active: Boolean(state.active && state.sidecarTabId),
-        sidecarTabId: String(state.sidecarTabId || ''),
-        nativeTabId: String(state.nativeTabId || ''),
-        sidecarPos: state.sidecarPos === 'top' ? 'top' : 'bottom',
-        ratio: clampRatio(state.ratio),
-      };
-      ls.setItem(STORAGE_KEY, JSON.stringify(rootObj));
-    } catch {}
-  };
-
-  const isOwnNode = (el) => {
-    if (!el) return false;
-    if (el === sashEl || el === dropEl) return true;
-    try {
-      if (el.getAttribute?.('data-ag-owned') === '1') return true;
-      if (el.closest?.(`#${SASH_ID}, #${DROP_ID}`)) return true;
-    } catch {}
-    return false;
-  };
-
-  const makeSvgIcon = (kind) => {
-    const D = docOf();
-    if (!D || typeof D.createElementNS !== 'function') return null;
-    const svg = D.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('width', '12');
-    svg.setAttribute('height', '12');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.5');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    const addPath = (d) => {
-      const p = D.createElementNS(SVG_NS, 'path');
-      p.setAttribute('d', d);
-      svg.appendChild(p);
-    };
-    if (kind === 'swap') {
-      addPath('M5 3v10');
-      addPath('M2.5 5.5 5 3l2.5 2.5');
-      addPath('M11 13V3');
-      addPath('M8.5 10.5 11 13l2.5-2.5');
-    } else if (kind === 'close') {
-      addPath('M4 4l8 8');
-      addPath('M12 4l-8 8');
-    }
-    return svg;
+    return clamped;
   };
 
   const parseSidecarTabId = (tabId) => {
@@ -186,163 +162,183 @@
     return { sidecarId: rest.slice(0, sep), path: rest.slice(sep + 2) || '/' };
   };
 
-  const getTabFiberContent = (tabEl) => {
+  const normalizeSidecarUrl = (rawUrl, sidecarIdHint = '') => {
+    const src = String(rawUrl || '').trim();
+    if (!src) return { sidecarId: String(sidecarIdHint || ''), path: '/' };
     try {
-      if (!tabEl) return null;
-      const fk = Object.keys(tabEl).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-      let f = fk ? tabEl[fk] : null;
-      for (let i = 0; i < 6 && f; i += 1, f = f.return) {
-        const mp = f.memoizedProps;
-        if (mp && mp.tab && mp.tab.content) return mp.tab;
-      }
-    } catch {}
-    return null;
-  };
-
-  const isTabActiveEl = (tabEl) => {
-    if (!tabEl) return false;
-    try {
-      if (tabEl.getAttribute?.('aria-selected') === 'true') return true;
-      if (tabEl.getAttribute?.('data-active') === 'true') return true;
-      if (tabEl.classList?.contains?.('bg-secondary')) return true;
-      const cls = String(tabEl.className || '');
-      if (/\bbg-secondary\b/.test(cls)) return true;
-    } catch {}
-    return false;
-  };
-
-  const getAuxRefs = () => {
-    const D = docOf();
-    if (!D || typeof D.querySelector !== 'function') return null;
-    const split = D.querySelector('[data-testid="aux-pane-split"]');
-    if (!split) return null;
-    const auxPane = split.lastElementChild || split.children?.[split.children.length - 1] || null;
-    if (!auxPane || auxPane === split.firstElementChild) return null;
-    const scroller = auxPane.querySelector?.('[data-testid="side-panel-tab-strip-scroller"]') || null;
-    if (!scroller) return null;
-    const header = scroller.parentElement || null;
-    const body = header?.nextElementSibling || null;
-    const shell = header?.parentElement || null;
-    if (!header || !body || !shell) return null;
-    return { split, auxPane, scroller, header, body, shell };
-  };
-
-  const listAuxTabs = (refs) => {
-    if (!refs?.scroller?.querySelectorAll) return [];
-    const nodes = Array.from(refs.scroller.querySelectorAll('.agy-aux-tab'));
-    const out = [];
-    for (let i = 0; i < nodes.length; i += 1) {
-      const el = nodes[i];
-      if (!el || isOwnNode(el)) continue;
-      const btn = el.querySelector?.('button[data-tab-id]') || el.querySelector?.('button') || null;
-      let id = btn?.getAttribute?.('data-tab-id') || el.getAttribute?.('data-tab-id') || '';
-      const fiberTab = !id ? getTabFiberContent(el) : null;
-      if (!id && fiberTab?.id) id = String(fiberTab.id);
-      if (!id) continue;
-      const isSidecar = id.startsWith('sidecar__') || fiberTab?.content?.type === 'sidecarView';
-      const label = String(btn?.getAttribute?.('title') || el.getAttribute?.('title') || el.textContent || id)
-        .replace(/\s+/g, ' ')
-        .trim();
-      out.push({
-        id,
-        el,
-        btn,
-        isSidecar,
-        isActive: isTabActiveEl(el),
-        label: label || id,
-        meta: parseSidecarTabId(id),
-      });
-    }
-    return out;
-  };
-
-  const rectVisible = (r) => Boolean(r && r.width >= 40 && r.height >= 160);
-
-  const findSidecarSlots = () => {
-    const D = docOf();
-    if (!D || typeof D.querySelectorAll !== 'function') return [];
-    return Array.from(D.querySelectorAll('[data-testid="sidecar-iframe-slot"]'));
-  };
-
-  const iframeMatchesSidecarTab = (iframe, tabInfo) => {
-    if (!iframe || !tabInfo) return false;
-    const src = String(iframe.getAttribute?.('src') || '');
-    const title = String(iframe.getAttribute?.('title') || '').trim().toLowerCase();
-    const label = String(tabInfo.label || '').trim().toLowerCase();
-    const meta = tabInfo.meta || parseSidecarTabId(tabInfo.id);
-    if (meta?.path && src) {
-      try {
-        const u = new URL(src, 'http://127.0.0.1');
-        const targetPath = meta.path.startsWith('/') ? meta.path : '/' + meta.path;
-        const norm = (p) => (String(p || '/').replace(/\/+$/, '') || '/');
-        if (norm(u.pathname) === norm(targetPath)) {
-          if (!title || !label || title === label || title.includes(label) || label.includes(title)) {
-            return true;
-          }
-          // Same path and sidecarId hint in src
-          if (meta.sidecarId && src.toLowerCase().includes(meta.sidecarId.toLowerCase().split('/')[0])) {
-            return true;
-          }
-          return true;
+      const u = new URL(src, 'http://127.0.0.1');
+      let pathname = String(u.pathname || '/');
+      let sidecarId = String(sidecarIdHint || '');
+      if (u.protocol === 'plugin:') {
+        // plugin://<plugin-id>/<sidecar-name>/<route...> -> normalize path by stripping leading /<sidecar-name>
+        const segs = pathname.split('/').filter(Boolean);
+        if (!sidecarId && u.hostname) {
+          sidecarId = segs.length > 0 ? `${u.hostname}/${segs[0]}` : u.hostname;
         }
-        return false;
-      } catch {}
+        if (sidecarId && sidecarId.includes('/')) {
+          const prefix = '/' + sidecarId.split('/').slice(1).join('/');
+          if (pathname === prefix || pathname.startsWith(prefix + '/')) {
+            pathname = pathname.slice(prefix.length) || '/';
+          }
+        } else if (segs.length >= 1) {
+          pathname = '/' + segs.slice(1).join('/');
+        }
+      }
+      const normPath = pathname.replace(/\/+$/, '') || '/';
+      return { sidecarId, path: normPath };
+    } catch {
+      return { sidecarId: String(sidecarIdHint || ''), path: '/' };
     }
-    if (title && label && (title === label || title.includes(label) || label.includes(title))) {
-      return true;
-    }
-    return false;
   };
 
-  const findMatchingSidecarSlot = (tabInfo) => {
-    const slots = findSidecarSlots();
-    if (slots.length === 0) return null;
-    for (let i = 0; i < slots.length; i += 1) {
-      const slot = slots[i];
-      const iframe = slot.querySelector?.('iframe[data-testid="sidecar-iframe"], iframe') || null;
-      if (iframe && iframeMatchesSidecarTab(iframe, tabInfo)) return slot;
+  const buildConvKey = (scope) => {
+    if (!scope || typeof scope !== 'object') {
+      const loc = locOf();
+      const m = String(loc?.pathname || '').match(/\/c\/([0-9a-f-]{8,})/i);
+      if (m && m[1]) return `cascadeId:${m[1]}`;
+      return 'home';
     }
-    // If only one persistent slot exists and we couldn't definitively rule it out by URL path,
-    // allow matching when its iframe has no competing path or tabInfo lacks a parsed path.
-    if (slots.length === 1) {
-      const iframe = slots[0].querySelector?.('iframe[data-testid="sidecar-iframe"], iframe') || null;
-      if (!iframe) return slots[0];
-      const meta = tabInfo?.meta || parseSidecarTabId(tabInfo?.id);
-      if (!meta?.path) return slots[0];
-      const src = String(iframe.getAttribute?.('src') || '');
-      if (!src) return slots[0];
+    if (scope.kind === 'cascadeId' && scope.cascadeId) return `cascadeId:${scope.cascadeId}`;
+    if (scope.kind === 'draft') return `draft:${scope.projectId || scope.cascadeId || 'default'}`;
+    if (scope.kind === 'customView' && scope.viewId) return `customView:${scope.viewId}`;
+    return 'home';
+  };
+
+  const buildBottomScope = (convKey, primaryScope) => ({
+    kind: 'draft',
+    cascadeId: `${BOTTOM_SCOPE_PREFIX}${convKey || 'home'}`,
+    ...(primaryScope?.projectId ? { projectId: primaryScope.projectId } : {}),
+  });
+
+  const getHostScopeKey = () => {
+    const loc = locOf();
+    const h = String(loc?.host || loc?.origin || '').trim();
+    return h || 'default';
+  };
+
+  const isMapLike = (m) => Boolean(m && typeof m === 'object' && typeof m.values === 'function' && typeof m.get === 'function');
+
+  const isTerminalTabId = (tabId) => String(tabId || '').startsWith('terminal__');
+  const getTerminalKeyFromTabId = (tabId) => {
+    const s = String(tabId || '');
+    return s.startsWith('terminal__') ? s.slice('terminal__'.length) : '';
+  };
+
+  const isSidecarTabId = (tabId) => String(tabId || '').startsWith('sidecar__');
+
+  const getPaneSlice = (sidePanelV2, scope) => {
+    if (!sidePanelV2 || !scope) return null;
+    if (scope.kind === 'cascadeId' || scope.kind === 'draft') {
+      return sidePanelV2.conversationPanes?.[scope.cascadeId] || null;
+    }
+    if (scope.kind === 'customView') {
+      return sidePanelV2.customViewPanes?.[scope.viewId] || null;
     }
     return null;
   };
 
-  const triggerTabClick = (tabInfo) => {
-    if (!tabInfo) return false;
-    const target = tabInfo.btn || tabInfo.el;
-    if (!target) return false;
-    allowInternalTabClick = true;
+  // ── Per-Conversation Persistence (v2, LRU-capped, cleans legacy v1) ───────
+  const loadHostStoreMap = () => {
+    const hostKey = getHostScopeKey();
+    if (storeCache && storeCacheHost === hostKey) return storeCache;
+    storeCacheHost = hostKey;
+    storeCache = Object.create(null);
+    const ls = lsOf();
+    if (!ls || typeof ls.getItem !== 'function') return storeCache;
     try {
-      if (typeof target.click === 'function') {
-        target.click();
-        return true;
+      // Clean up legacy v1 storage once migrated
+      try { if (ls.getItem(LEGACY_STORAGE_KEY_V1)) ls.removeItem?.(LEGACY_STORAGE_KEY_V1); } catch {}
+      const raw = ls.getItem(STORAGE_KEY_V2);
+      if (!raw) return storeCache;
+      const parsed = JSON.parse(raw);
+      const hostEntries = parsed?.scopes?.[hostKey];
+      if (hostEntries && typeof hostEntries === 'object' && !Array.isArray(hostEntries)) {
+        for (const [k, v] of Object.entries(hostEntries)) {
+          if (!v || typeof v !== 'object') continue;
+          storeCache[k] = {
+            split: v.split === true,
+            ratio: clampRatio(v.ratio),
+            focusedPane: v.focusedPane === 'bottom' ? 'bottom' : 'top',
+            bottomTerminals: Array.isArray(v.bottomTerminals) ? v.bottomTerminals.map(String).filter(Boolean).slice(0, 32) : [],
+            updatedAt: Number(v.updatedAt) || Date.now(),
+          };
+        }
       }
-      if (typeof target.dispatchEvent === 'function') {
-        target.dispatchEvent({ type: 'click', bubbles: true, cancelable: true });
-        return true;
-      }
-    } catch {} finally {
-      allowInternalTabClick = false;
-    }
-    return false;
+    } catch {}
+    return storeCache;
   };
 
-  const clearPendingWarm = () => {
-    pendingWarmToken += 1;
-    if (warmTimerId) {
-      try { clearTimeout(warmTimerId); } catch {}
-      warmTimerId = 0;
+  const persistHostStoreMap = () => {
+    const ls = lsOf();
+    if (!ls || typeof ls.setItem !== 'function') return;
+    const hostKey = getHostScopeKey();
+    const map = loadHostStoreMap();
+    // LRU prune to MAX_STORED_CONVS
+    const entries = Object.entries(map);
+    if (entries.length > MAX_STORED_CONVS) {
+      entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+      const trimmed = Object.create(null);
+      for (let i = 0; i < MAX_STORED_CONVS; i += 1) {
+        trimmed[entries[i][0]] = entries[i][1];
+      }
+      storeCache = trimmed;
     }
+    try {
+      let rootObj = { version: 2, scopes: {} };
+      try {
+        const existing = ls.getItem(STORAGE_KEY_V2);
+        if (existing) {
+          const p = JSON.parse(existing);
+          if (p && typeof p === 'object' && p.scopes && typeof p.scopes === 'object') {
+            rootObj = p;
+          }
+        }
+      } catch {}
+      rootObj.version = 2;
+      rootObj.scopes[hostKey] = { ...storeCache };
+      ls.setItem(STORAGE_KEY_V2, JSON.stringify(rootObj));
+    } catch {}
   };
 
+  const getConvTerminalSet = (convKey) => {
+    let set = bottomTerminalsByConv.get(convKey);
+    if (!set) {
+      const saved = loadHostStoreMap()[convKey];
+      set = new Set(Array.isArray(saved?.bottomTerminals) ? saved.bottomTerminals : []);
+      bottomTerminalsByConv.set(convKey, set);
+    }
+    return set;
+  };
+
+  const saveCurrentConvState = () => {
+    const convKey = currentConvState.convKey || 'home';
+    const map = loadHostStoreMap();
+    const tSet = getConvTerminalSet(convKey);
+    map[convKey] = {
+      split: Boolean(currentConvState.split),
+      ratio: clampRatio(currentConvState.ratio),
+      focusedPane: currentConvState.focusedPane === 'bottom' ? 'bottom' : 'top',
+      bottomTerminals: Array.from(tSet).slice(0, 32),
+      updatedAt: Date.now(),
+    };
+    persistHostStoreMap();
+  };
+
+  const activateConvState = (convKey) => {
+    const key = convKey || 'home';
+    const map = loadHostStoreMap();
+    const rec = map[key];
+    bottomTerminalSet = getConvTerminalSet(key);
+    currentConvState = {
+      convKey: key,
+      split: Boolean(rec?.split),
+      ratio: clampRatio(rec?.ratio ?? DEFAULT_RATIO),
+      focusedPane: rec?.focusedPane === 'bottom' ? 'bottom' : 'top',
+    };
+    return currentConvState;
+  };
+
+  // ── DOM / Style Helpers ───────────────────────────────────────────────────
   const setHtmlAttr = (name, val) => {
     const html = docOf()?.documentElement;
     if (!html) return;
@@ -353,397 +349,1389 @@
     }
   };
 
-  const setStyleVar = (el, name, val) => {
-    if (!el?.style) return;
-    if (el.style.getPropertyValue?.(name) !== val) {
-      el.style.setProperty(name, val);
+  const isOwnNode = (el) => {
+    if (!el) return false;
+    if (el === shieldEl || el === dropEl || el === ghostEl) return true;
+    try {
+      if (el.getAttribute?.('data-ag-owned') === '1') return true;
+      if (el.closest?.('[data-ag-owned="1"]')) return true;
+    } catch {}
+    return false;
+  };
+
+  const getMotionTier = () => {
+    const me = getMotionEngine();
+    if (me && typeof me.getMotionTier === 'function') {
+      try { return me.getMotionTier(); } catch {}
     }
+    const html = docOf()?.documentElement;
+    const raw = html?.getAttribute?.('data-ag-cs-motion') || 'standard';
+    return raw;
   };
 
-  const clearStyleVar = (el, name) => {
-    try { el?.style?.removeProperty?.(name); } catch {}
-  };
+  const isMotionOff = () => getMotionTier() === 'off';
 
-  const clearStampedTabRoles = () => {
-    for (let i = 0; i < stampedTabEls.length; i += 1) {
-      try { stampedTabEls[i]?.removeAttribute?.('data-ag-ss-tab-role'); } catch {}
-    }
-    stampedTabEls = [];
-  };
-
-  const dispatchWindowResize = () => {
-    if (resizeTimerId) return;
-    const schedule = (fn) => {
-      try { return setTimeout(fn, 16); } catch { return 0; }
+  const makeSvgIcon = (kind, size = 13) => {
+    const D = docOf();
+    if (!D || typeof D.createElementNS !== 'function') return null;
+    const svg = D.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.5');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const add = (tag, attrs) => {
+      const n = D.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+      svg.appendChild(n);
     };
-    resizeTimerId = schedule(() => {
-      resizeTimerId = 0;
+    if (kind === 'split') {
+      add('rect', { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 });
+      add('line', { x1: 2.5, y1: 8, x2: 13.5, y2: 8 });
+    } else if (kind === 'swap') {
+      add('path', { d: 'M5 3v10' });
+      add('path', { d: 'M2.75 5.25 5 3l2.25 2.25' });
+      add('path', { d: 'M11 13V3' });
+      add('path', { d: 'M8.75 10.75 11 13l2.25-2.25' });
+    } else if (kind === 'close') {
+      add('path', { d: 'M4.25 4.25 11.75 11.75' });
+      add('path', { d: 'M11.75 4.25 4.25 11.75' });
+    } else if (kind === 'dock-top') {
+      add('rect', { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 });
+      add('rect', { x: 3.75, y: 3.75, width: 8.5, height: 3.5, rx: 1, fill: 'currentColor', stroke: 'none', opacity: '0.85' });
+    } else if (kind === 'dock-bottom') {
+      add('rect', { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 });
+      add('rect', { x: 3.75, y: 8.75, width: 8.5, height: 3.5, rx: 1, fill: 'currentColor', stroke: 'none', opacity: '0.85' });
+    } else if (kind === 'dock-strip') {
+      add('rect', { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 });
+      add('line', { x1: 5.5, y1: 5.5, x2: 10.5, y2: 5.5 });
+      add('path', { d: 'M8 8v3.5' });
+      add('path', { d: 'M6.25 9.75 8 8l1.75 1.75' });
+    }
+    return svg;
+  };
+
+  // ── Structural Fiber Discovery (Zero Minified Name Assumptions) ───────────
+  const getFiber = (el) => {
+    if (!el || typeof el !== 'object') return null;
+    try {
+      if (cachedFiberKey && cachedFiberKey in el) return el[cachedFiberKey];
+      const keys = Object.keys(el);
+      for (let i = 0; i < keys.length; i += 1) {
+        if (keys[i].startsWith('__reactFiber$') || keys[i].startsWith('__reactInternalInstance$')) {
+          cachedFiberKey = keys[i];
+          return el[keys[i]];
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const getAuxPaneRoot = () => {
+    const D = docOf();
+    if (!D || typeof D.querySelector !== 'function') return null;
+    const split = cachedAuxSplitEl && cachedAuxSplitEl.isConnected !== false
+      ? cachedAuxSplitEl
+      : D.querySelector('[data-testid="aux-pane-split"]');
+    if (!split) return null;
+    cachedAuxSplitEl = split;
+    const auxPane = split.lastElementChild || split.children?.[split.children.length - 1] || null;
+    if (!auxPane || auxPane === split.firstElementChild) return null;
+    return { split, auxPane };
+  };
+
+  const getAuxContainerEl = () => {
+    const roots = getAuxPaneRoot();
+    if (!roots) return null;
+    const openEl = roots.auxPane.querySelector?.('[data-aux-pane-open]') || null;
+    if (openEl) return { ...roots, container: openEl };
+    // Fallback for test mocks without data-aux-pane-open wrapper
+    const scroller = roots.auxPane.querySelector?.('[data-testid="side-panel-tab-strip-scroller"]');
+    const shell = scroller?.parentElement?.parentElement || null;
+    return shell ? { ...roots, container: shell.parentElement || roots.auxPane } : null;
+  };
+
+  const discoverHostBridge = () => {
+    if (hostBridge && hostBridge.gzeFiber && hostBridge.reduxStore) {
+      // Verify fiber is still attached to the live tree
+      const openEl = getAuxContainerEl()?.container;
+      const curF = openEl ? getFiber(openEl) : null;
+      if (curF && (curF.return === hostBridge.gzeFiber || curF.return === hostBridge.gzeFiber.alternate)) {
+        return hostBridge;
+      }
+    }
+    const ctx = getAuxContainerEl();
+    if (!ctx?.container) return null;
+    const divFiber = getFiber(ctx.container);
+    if (!divFiber) return null;
+
+    // Immediate parent function component rendering div[data-aux-pane-open] is Gze
+    let gzeFiber = divFiber.return;
+    while (gzeFiber && gzeFiber.tag !== 0) gzeFiber = gzeFiber.return;
+    if (!gzeFiber || typeof gzeFiber.type !== 'function') return null;
+
+    let reduxStore = null;
+    let routerCtx = null;
+    let realRouter = null;
+    let terminalCtx = null;
+    let realTerminalStore = null;
+    let workspaceScopeCtx = null;
+    let realWorkspaceScopeVal = null;
+
+    for (let f = gzeFiber.return, depth = 0; f && depth < 140; f = f.return, depth += 1) {
+      const mp = f.memoizedProps;
+      if (!mp || typeof mp !== 'object') continue;
+      if (!reduxStore && mp.store && typeof mp.store.getState === 'function' && typeof mp.store.dispatch === 'function') {
+        reduxStore = mp.store;
+      }
+      if (f.tag === 10 && mp.value !== undefined) {
+        const val = mp.value;
+        const ctxObj = f.type?._context || f.type;
+        if (!reduxStore && val?.store && typeof val.store.getState === 'function' && typeof val.store.dispatch === 'function') {
+          reduxStore = val.store;
+        }
+        if (!realRouter && val && typeof val === 'object' && typeof val.navigate === 'function' && typeof val.parseLocation === 'function' && val.__store) {
+          realRouter = val;
+          routerCtx = ctxObj;
+        }
+        if (!realTerminalStore && val && typeof val === 'object' && isMapLike(val.processesById) && typeof val.createTerminal === 'function') {
+          realTerminalStore = val;
+          terminalCtx = ctxObj;
+        }
+        if (!realWorkspaceScopeVal && val && typeof val === 'object' && val.surface === 'auxPane' && typeof val.useWorkspaceScope === 'function') {
+          realWorkspaceScopeVal = val;
+          workspaceScopeCtx = ctxObj;
+        }
+      }
+    }
+
+    if (!reduxStore) return null;
+
+    // Also inspect divFiber's existing child (DMb -> Hze) so we know them even before first rerender
+    let DMb = null;
+    let Hze = null;
+    let reactElType = Symbol.for('react.element');
+    try {
+      const ch = divFiber.memoizedProps?.children;
+      const firstEl = Array.isArray(ch) ? ch[0] : ch;
+      if (firstEl && typeof firstEl === 'object' && firstEl.$$typeof) {
+        reactElType = firstEl.$$typeof;
+        DMb = firstEl.type || null;
+        const inner = firstEl.props?.children;
+        if (inner && typeof inner === 'object' && typeof inner.type === 'function') {
+          Hze = inner.type;
+          if (inner.props?.panelScope) currentPrimaryScope = inner.props.panelScope;
+        }
+        if (typeof firstEl.props?.value === 'string') currentCascadeId = firstEl.props.value;
+      }
+    } catch {}
+
+    hostBridge = {
+      gzeFiber,
+      originalGze: gzeFiber.elementType || gzeFiber.type,
+      reduxStore,
+      routerCtx,
+      realRouter,
+      terminalCtx,
+      realTerminalStore,
+      workspaceScopeCtx,
+      realWorkspaceScopeVal,
+      reactElType,
+      DMb,
+      Hze,
+    };
+    return hostBridge;
+  };
+
+  // ── Pure React Element Constructor (Zero React Import Required) ───────────
+  const createEl = (type, props, ...children) => {
+    const $$typeof = hostBridge?.reactElType || Symbol.for('react.element');
+    let key = null;
+    let ref = null;
+    const outProps = {};
+    if (props && typeof props === 'object') {
+      for (const k of Object.keys(props)) {
+        if (k === 'key') key = props.key == null ? null : String(props.key);
+        else if (k === 'ref') ref = props.ref;
+        else outProps[k] = props[k];
+      }
+    }
+    if (children.length === 1) outProps.children = children[0];
+    else if (children.length > 1) outProps.children = children;
+    return { $$typeof, type, key, ref, props: outProps, _owner: null };
+  };
+
+  // ── Isolated Terminal Store Proxy & Non-Destructive Pane 1 Filter ─────────
+  const resolveTerminalGroupKey = (termStore, proc) => {
+    if (!proc) return '';
+    try {
+      const gMap = termStore?.splitGroupProvider?.getState?.();
+      const grouped = gMap?.get?.(proc.terminalId);
+      if (grouped) return String(grouped);
+    } catch {}
+    return String(proc.splitGroupId || proc.terminalId || '');
+  };
+
+  const isTerminalAssignedToBottom = (termStore, proc) => {
+    if (!proc || !currentConvState.split || bottomTerminalSet.size === 0) return false;
+    const tid = String(proc.terminalId || '');
+    const gKey = resolveTerminalGroupKey(termStore, proc);
+    return bottomTerminalSet.has(tid) || (gKey && bottomTerminalSet.has(gKey));
+  };
+
+  const fireTerminalListsChanged = (termStore) => {
+    if (!termStore?.listsChanged?.fire) return;
+    try {
+      const keys = new Set();
+      if (isMapLike(termStore.processesById)) {
+        for (const entry of termStore.processesById.values()) {
+          if (entry?.listKey) keys.add(entry.listKey);
+        }
+      }
+      if (currentCascadeId) keys.add(`conv:${currentCascadeId}`);
+      keys.add('conv:');
+      if (keys.size > 0) termStore.listsChanged.fire(keys);
+    } catch {}
+  };
+
+  const ensureTerminalStoreHooked = (termStore) => {
+    if (!termStore?.processesById || terminalStoreHooked === termStore) return;
+    unhookTerminalStore();
+    const map = termStore.processesById;
+    const origValues = typeof map.values === 'function' ? map.values.bind(map) : null;
+    if (!origValues) return;
+    terminalStoreHooked = termStore;
+    origProcessesValues = origValues;
+    map.values = function filteredTopTerminalValues() {
+      const all = Array.from(origValues());
+      if (destroyed || !enabled || !currentConvState.split || bottomTerminalSet.size === 0) {
+        return all[Symbol.iterator]();
+      }
+      return all.filter((entry) => !isTerminalAssignedToBottom(termStore, entry?.proc))[Symbol.iterator]();
+    };
+  };
+
+  const unhookTerminalStore = () => {
+    if (!terminalStoreHooked) return;
+    const store = terminalStoreHooked;
+    try {
+      if (origProcessesValues && store.processesById) {
+        store.processesById.values = origProcessesValues;
+      }
+    } catch {}
+    terminalStoreHooked = null;
+    origProcessesValues = null;
+    cachedPane2TermProxy = null;
+    cachedPane2TermSource = null;
+    fireTerminalListsChanged(store);
+  };
+
+  const getPane2TerminalStoreProxy = (realStore, convKey) => {
+    if (!realStore) return null;
+    if (cachedPane2TermProxy && cachedPane2TermSource === realStore && cachedPane2TermConvKey === convKey) {
+      return cachedPane2TermProxy;
+    }
+    ensureTerminalStoreHooked(realStore);
+    const filteredMap = new Proxy(realStore.processesById, {
+      get(target, prop) {
+        if (prop === 'values') {
+          return () => {
+            const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(Map.prototype.values.call(target));
+            return raw.filter((entry) => isTerminalAssignedToBottom(realStore, entry?.proc))[Symbol.iterator]();
+          };
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+
+    cachedPane2TermSource = realStore;
+    cachedPane2TermConvKey = convKey;
+    cachedPane2TermProxy = new Proxy(realStore, {
+      get(target, prop) {
+        if (prop === 'processesById') return filteredMap;
+        if (prop === 'createTerminal') {
+          return async function createBottomTerminal(opts, ...rest) {
+            const patchedOpts = opts && typeof opts === 'object'
+              ? { ...opts, conversationId: opts.conversationId || currentCascadeId || undefined }
+              : opts;
+            const proc = await target.createTerminal(patchedOpts, ...rest);
+            if (proc && proc.terminalId) {
+              const gKey = resolveTerminalGroupKey(target, proc);
+              bottomTerminalSet.add(String(proc.terminalId));
+              if (gKey) bottomTerminalSet.add(gKey);
+              saveCurrentConvState();
+              fireTerminalListsChanged(target);
+              // Select newly created terminal in bottom pane
+              if (hostBridge?.reduxStore && currentPrimaryScope) {
+                const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+                const tabId = `terminal__${gKey || proc.terminalId}`;
+                hostBridge.reduxStore.dispatch({
+                  type: 'sidePanelV2/setActiveTab',
+                  payload: { panelScope: bScope, tabId },
+                });
+              }
+            }
+            return proc;
+          };
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    return cachedPane2TermProxy;
+  };
+
+  // ── Isolated TanStack Router Proxy for Bottom Pane ────────────────────────
+  const getPane2RouterProxy = (realRouter, bottomScope, reduxStore) => {
+    if (!realRouter) return null;
+    const scopeKey = `${bottomScope.kind}:${bottomScope.cascadeId || ''}`;
+    if (cachedPane2RouterProxy && cachedPane2RouterSource === realRouter && cachedPane2RouterScopeKey === scopeKey) {
+      return cachedPane2RouterProxy;
+    }
+
+    let cachedRawState = null;
+    let cachedCleanState = null;
+    const stripTabFromState = (st) => {
+      if (!st || !st.location?.search || !('tab' in st.location.search)) return st;
+      if (st === cachedRawState) return cachedCleanState;
+      cachedRawState = st;
+      const nextSearch = { ...st.location.search };
+      delete nextSearch.tab;
+      cachedCleanState = { ...st, location: { ...st.location, search: nextSearch } };
+      return cachedCleanState;
+    };
+
+    const proxyStore = realRouter.__store
+      ? new Proxy(realRouter.__store, {
+          get(target, prop) {
+            if (prop === 'state') return stripTabFromState(target.state);
+            if (prop === 'get') return () => stripTabFromState(target.get());
+            const v = Reflect.get(target, prop, target);
+            return typeof v === 'function' ? v.bind(target) : v;
+          },
+        })
+      : null;
+
+    cachedPane2RouterSource = realRouter;
+    cachedPane2RouterScopeKey = scopeKey;
+    cachedPane2RouterProxy = new Proxy(realRouter, {
+      get(target, prop) {
+        if (prop === 'state') return stripTabFromState(target.state);
+        if (prop === '__store' && proxyStore) return proxyStore;
+        if (prop === 'navigate') {
+          return (opts) => {
+            // Intercept mQ() tab-switch search updates and route them exclusively to bottomScope
+            if (opts && typeof opts === 'object' && typeof opts.search === 'function' && !opts.to) {
+              try {
+                const probe = opts.search({ tab: '__ag_probe__' });
+                if (probe && typeof probe === 'object' && probe.tab !== '__ag_probe__') {
+                  const nextTabId = probe.tab;
+                  if (reduxStore && typeof reduxStore.dispatch === 'function') {
+                    if (nextTabId) {
+                      reduxStore.dispatch({
+                        type: 'sidePanelV2/setActiveTab',
+                        payload: { panelScope: bottomScope, tabId: nextTabId },
+                      });
+                    }
+                  }
+                  return Promise.resolve();
+                }
+              } catch {}
+            }
+            return target.navigate(opts);
+          };
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    return cachedPane2RouterProxy;
+  };
+
+  // ── Isolated WorkspaceScope Proxy for Bottom Pane (Terminals in Draft Scope) ──
+  const getPane2WorkspaceScopeProxy = (realVal, realCascadeId) => {
+    if (!realVal) return null;
+    if (cachedPane2WsProxy && cachedPane2WsSource === realVal && cachedPane2WsCascadeId === realCascadeId) {
+      return cachedPane2WsProxy;
+    }
+    cachedPane2WsSource = realVal;
+    cachedPane2WsCascadeId = realCascadeId;
+    cachedPane2WsProxy = {
+      ...realVal,
+      surface: 'auxPane',
+      useWorkspaceScope(convId) {
+        // Resolve workspaceUri / terminalAvailable using the REAL conversation ID
+        return realVal.useWorkspaceScope(convId || realCascadeId || undefined);
+      },
+    };
+    return cachedPane2WsProxy;
+  };
+
+  // ── Same-Plugin Singleton Deduplication ───────────────────────────────────
+  const getSidecarIdentity = (tab) => {
+    if (!tab) return '';
+    if (tab.content?.type === 'sidecarView' && tab.content.sidecarView) {
+      const sv = tab.content.sidecarView;
+      const norm = normalizeSidecarUrl(sv.url, sv.sidecarId);
+      return `${sv.sidecarId || norm.sidecarId}::${sv.path || norm.path}`;
+    }
+    const parsed = parseSidecarTabId(tab.id);
+    if (parsed) return `${parsed.sidecarId}::${parsed.path.replace(/\/+$/, '') || '/'}`;
+    return '';
+  };
+
+  const deduplicateSamePlugin = (targetPane, incomingTab) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope || !incomingTab) return;
+    const identity = getSidecarIdentity(incomingTab);
+    if (!identity) return;
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    if (!st) return;
+    const otherScope = targetPane === 'bottom'
+      ? currentPrimaryScope
+      : buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+    const otherSlice = getPaneSlice(st, otherScope);
+    if (!otherSlice?.tabs?.length) return;
+    for (let i = 0; i < otherSlice.tabs.length; i += 1) {
+      const t = otherSlice.tabs[i];
+      if (getSidecarIdentity(t) === identity) {
+        hostBridge.reduxStore.dispatch({
+          type: 'sidePanelV2/clearContent',
+          payload: { panelScope: otherScope, tabId: t.id, recordClosed: false },
+        });
+      }
+    }
+  };
+
+  // ── Cross-Pane Tab Operations (Works for EVERY Tab Type!) ─────────────────
+  const getPaneTabCount = (paneId) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope) return 0;
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const scope = paneId === 'bottom'
+      ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+      : currentPrimaryScope;
+    const slice = getPaneSlice(st, scope);
+    const reduxCount = Array.isArray(slice?.tabs) ? slice.tabs.length : 0;
+    // Count terminals assigned to this pane
+    let termCount = 0;
+    const ts = hostBridge.realTerminalStore;
+    if (isMapLike(ts?.processesById)) {
+      const seenGroups = new Set();
+      const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(ts.processesById.values());
+      for (let i = 0; i < raw.length; i += 1) {
+        const proc = raw[i]?.proc;
+        if (!proc) continue;
+        const gKey = resolveTerminalGroupKey(ts, proc);
+        if (seenGroups.has(gKey)) continue;
+        seenGroups.add(gKey);
+        const inBottom = isTerminalAssignedToBottom(ts, proc);
+        if ((paneId === 'bottom') === inBottom) termCount += 1;
+      }
+    }
+    return reduxCount + termCount;
+  };
+
+  const findTabInPane = (paneId, tabId) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope || !tabId) return null;
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const scope = paneId === 'bottom'
+      ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+      : currentPrimaryScope;
+    const slice = getPaneSlice(st, scope);
+    const reduxHit = slice?.tabs?.find((t) => t.id === tabId) || null;
+    if (reduxHit) return { kind: 'redux', tab: reduxHit, scope };
+    if (isTerminalTabId(tabId)) {
+      return { kind: 'terminal', tabId, groupKey: getTerminalKeyFromTabId(tabId), scope };
+    }
+    // Check if tab came from DOM fiber (e.g., pinned Review / Sidecar tab)
+    const D = docOf();
+    const btn = D?.querySelector?.(`button[data-tab-id="${CSS?.escape ? CSS.escape(tabId) : tabId}"]`);
+    const tabEl = btn?.closest?.('.agy-aux-tab');
+    const fiberTab = getTabFiberContent(tabEl);
+    if (fiberTab?.content) return { kind: 'fiber', tab: fiberTab, scope };
+    return null;
+  };
+
+  const getTabFiberContent = (tabEl) => {
+    try {
+      if (!tabEl) return null;
+      let f = getFiber(tabEl);
+      for (let i = 0; i < 8 && f; i += 1, f = f.return) {
+        const mp = f.memoizedProps;
+        if (mp && mp.tab && mp.tab.content) return mp.tab;
+      }
+    } catch {}
+    return null;
+  };
+
+  const setActiveTabInPane = (paneId, tabId) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope) return;
+    const scope = paneId === 'bottom'
+      ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+      : currentPrimaryScope;
+    hostBridge.reduxStore.dispatch({
+      type: 'sidePanelV2/setActiveTab',
+      payload: { panelScope: scope, tabId },
+    });
+    if (paneId === 'top' && hostBridge.realRouter?.navigate && tabId && tabId !== NEW_TAB_EMPTY_ID) {
+      try {
+        hostBridge.realRouter.navigate({
+          search: (prev) => ({ ...(prev || {}), tab: tabId }),
+          replace: true,
+        });
+      } catch {}
+    }
+  };
+
+  const moveTabBetweenPanes = (tabId, fromPane, toPane, insertIndex = -1) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope || !tabId) return false;
+    if (fromPane === toPane) return false;
+
+    const srcScope = fromPane === 'bottom'
+      ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+      : currentPrimaryScope;
+    const dstScope = toPane === 'bottom'
+      ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+      : currentPrimaryScope;
+
+    const found = findTabInPane(fromPane, tabId);
+    if (!found) return false;
+
+    // 1. Terminal tab: live PTY reassignment with zero process restart!
+    if (found.kind === 'terminal') {
+      const ts = hostBridge.realTerminalStore;
+      if (!ts) return false;
+      ensureTerminalStoreHooked(ts);
+      const groupKey = found.groupKey;
+      const memberIds = [];
+      try {
+        const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(ts.processesById.values());
+        for (let i = 0; i < raw.length; i += 1) {
+          const proc = raw[i]?.proc;
+          if (!proc) continue;
+          const gk = resolveTerminalGroupKey(ts, proc);
+          if (gk === groupKey || proc.terminalId === groupKey) {
+            memberIds.push(String(proc.terminalId));
+          }
+        }
+      } catch {}
+
+      if (toPane === 'bottom') {
+        bottomTerminalSet.add(groupKey);
+        for (let i = 0; i < memberIds.length; i += 1) bottomTerminalSet.add(memberIds[i]);
+      } else {
+        bottomTerminalSet.delete(groupKey);
+        for (let i = 0; i < memberIds.length; i += 1) bottomTerminalSet.delete(memberIds[i]);
+      }
+      saveCurrentConvState();
+      fireTerminalListsChanged(ts);
+      setActiveTabInPane(toPane, tabId);
+      // Update source pane active tab if it was pointing at the moved terminal
+      const stAfter = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+      const srcSlice = getPaneSlice(stAfter, srcScope);
+      if (srcSlice?.activeTabId === tabId) {
+        const fallback = srcSlice.tabs?.[0]?.id || NEW_TAB_EMPTY_ID;
+        setActiveTabInPane(fromPane, fallback);
+      }
+      return true;
+    }
+
+    // 2. Non-terminal tab (Files, Review, Artifacts, Browser, Subagent, Sidecar/Plugin, etc.)
+    const tabObj = found.tab;
+    if (!tabObj?.content) return false;
+
+    // Deduplicate same plugin across panes cleanly
+    if (tabObj.content.type === 'sidecarView' || isSidecarTabId(tabObj.id)) {
+      deduplicateSamePlugin(toPane, tabObj);
+    }
+
+    // Add to destination pane via native sidePanelV2/setContent
+    hostBridge.reduxStore.dispatch({
+      type: 'sidePanelV2/setContent',
+      payload: {
+        panelScope: dstScope,
+        tabId: tabObj.id,
+        content: tabObj.content,
+        keepOpen: true,
+        background: false,
+      },
+    });
+
+    // Optional insertion index via sidePanelV2/reorderTabs
+    if (insertIndex >= 0) {
+      const stNow = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+      const dstSlice = getPaneSlice(stNow, dstScope);
+      if (dstSlice?.tabs?.length) {
+        const order = dstSlice.tabs.map((t) => t.id).filter((id) => id !== tabObj.id);
+        const clamped = Math.max(0, Math.min(order.length, insertIndex));
+        order.splice(clamped, 0, tabObj.id);
+        hostBridge.reduxStore.dispatch({
+          type: 'sidePanelV2/reorderTabs',
+          payload: { panelScope: dstScope, orderedTabIds: order },
+        });
+      }
+    }
+
+    // Remove from source pane (if it was a regular Redux tab)
+    if (found.kind === 'redux') {
+      hostBridge.reduxStore.dispatch({
+        type: 'sidePanelV2/clearContent',
+        payload: { panelScope: srcScope, tabId: tabObj.id, recordClosed: false },
+      });
+    }
+
+    setActiveTabInPane(toPane, tabObj.id);
+
+    // Ensure source pane selects a valid remaining tab or New Tab launcher
+    const stFinal = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const srcSliceFinal = getPaneSlice(stFinal, srcScope);
+    if (srcSliceFinal) {
+      const stillValid = srcSliceFinal.tabs?.some((t) => t.id === srcSliceFinal.activeTabId);
+      if (!stillValid) {
+        const nextTab = srcSliceFinal.tabs?.[0]?.id;
+        if (nextTab) {
+          setActiveTabInPane(fromPane, nextTab);
+        } else if (getPaneTabCount(fromPane) === 0 && fromPane === 'top') {
+          hostBridge.reduxStore.dispatch({
+            type: 'sidePanelV2/openNewTabView',
+            payload: { panelScope: srcScope },
+          });
+        }
+      }
+    }
+    return true;
+  };
+
+  const closeTabInBottomPane = (tabId) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope || !tabId) return false;
+    const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+
+    if (isTerminalTabId(tabId)) {
+      const ts = hostBridge.realTerminalStore;
+      const gKey = getTerminalKeyFromTabId(tabId);
+      if (ts) {
+        // Dispose terminal processes belonging to this group
+        try {
+          const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(ts.processesById.values());
+          for (let i = 0; i < raw.length; i += 1) {
+            const proc = raw[i]?.proc;
+            if (!proc) continue;
+            const gk = resolveTerminalGroupKey(ts, proc);
+            if (gk === gKey || proc.terminalId === gKey) {
+              bottomTerminalSet.delete(String(proc.terminalId));
+              try { ts.detach?.(proc.terminalId); } catch {}
+              try { proc.dispose?.(); } catch {}
+            }
+          }
+        } catch {}
+        bottomTerminalSet.delete(gKey);
+        saveCurrentConvState();
+        fireTerminalListsChanged(ts);
+      }
+    } else {
+      hostBridge.reduxStore.dispatch({
+        type: 'sidePanelV2/clearContent',
+        payload: { panelScope: bScope, tabId, recordClosed: true },
+      });
+    }
+
+    // Check remaining tabs in bottom pane -> auto-collapse if empty
+    const remaining = getPaneTabCount('bottom');
+    if (remaining === 0) {
+      collapseSplit({ migrateTabs: false });
+      return true;
+    }
+
+    // Focus next available tab in bottom pane
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const bSlice = getPaneSlice(st, bScope);
+    if (bSlice && (!bSlice.activeTabId || bSlice.activeTabId === tabId)) {
+      const nextId = bSlice.tabs?.[0]?.id || (bottomTerminalSet.size > 0 ? `terminal__${Array.from(bottomTerminalSet)[0]}` : NEW_TAB_EMPTY_ID);
+      setActiveTabInPane('bottom', nextId);
+    }
+    return true;
+  };
+
+  const migrateBottomTabsToTop = () => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope) return;
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+    const bSlice = getPaneSlice(st, bScope);
+
+    // 1. Move all non-terminal tabs from bottom -> top losslessly
+    if (bSlice?.tabs?.length) {
+      const tabsCopy = bSlice.tabs.slice();
+      for (let i = 0; i < tabsCopy.length; i += 1) {
+        const t = tabsCopy[i];
+        if (!t?.content) continue;
+        hostBridge.reduxStore.dispatch({
+          type: 'sidePanelV2/setContent',
+          payload: {
+            panelScope: currentPrimaryScope,
+            tabId: t.id,
+            content: t.content,
+            keepOpen: true,
+            background: true,
+          },
+        });
+      }
+      hostBridge.reduxStore.dispatch({
+        type: 'sidePanelV2/clearTree',
+        payload: { panelScope: bScope },
+      });
+    }
+
+    // 2. Return all bottom terminals to top losslessly (zero PTY kill!)
+    if (bottomTerminalSet.size > 0) {
+      bottomTerminalSet.clear();
+      if (hostBridge.realTerminalStore) {
+        fireTerminalListsChanged(hostBridge.realTerminalStore);
+      }
+    }
+  };
+
+  // ── Split State Transitions ───────────────────────────────────────────────
+  const notifyController = () => {
+    try { activeController?.forceUpdate?.(); } catch {}
+    scheduleLayout();
+  };
+
+  const activateSplit = ({ tabId, fromPane = 'top', position = 'bottom', ratio } = {}) => {
+    if (destroyed || !enabled) return false;
+    const bridge = discoverHostBridge();
+    const convKey = buildConvKey(currentPrimaryScope);
+    if (currentConvState.convKey !== convKey) activateConvState(convKey);
+
+    const wasSplit = currentConvState.split;
+    currentConvState.split = true;
+    if (ratio !== undefined) currentConvState.ratio = clampRatio(ratio);
+    currentConvState.focusedPane = position === 'top' ? 'top' : 'bottom';
+    saveCurrentConvState();
+
+    if (bridge?.reduxStore && currentPrimaryScope) {
+      const bScope = buildBottomScope(convKey, currentPrimaryScope);
+      if (tabId) {
+        if (position === 'bottom') {
+          if (fromPane === 'top') {
+            moveTabBetweenPanes(tabId, 'top', 'bottom');
+          } else {
+            setActiveTabInPane('bottom', tabId);
+          }
+        } else if (position === 'top') {
+          if (!wasSplit) {
+            // Dragged a tab to the TOP half while unsplit -> keep dragged tab on top,
+            // move another open tab (if any) to bottom, or open New Tab launcher on bottom.
+            const st = bridge.reduxStore.getState?.()?.sidePanelV2;
+            const topSlice = getPaneSlice(st, currentPrimaryScope);
+            const otherTab = topSlice?.tabs?.find((t) => t.id !== tabId) || null;
+            if (otherTab) {
+              moveTabBetweenPanes(otherTab.id, 'top', 'bottom');
+            } else {
+              bridge.reduxStore.dispatch({
+                type: 'sidePanelV2/openNewTabView',
+                payload: { panelScope: bScope },
+              });
+            }
+            setActiveTabInPane('top', tabId);
+          } else if (fromPane === 'bottom') {
+            moveTabBetweenPanes(tabId, 'bottom', 'top');
+          } else {
+            setActiveTabInPane('top', tabId);
+          }
+        }
+      } else if (!wasSplit) {
+        // Split via button with no specific tab -> open full New Tab launcher in bottom pane
+        const st = bridge.reduxStore.getState?.()?.sidePanelV2;
+        const bSlice = getPaneSlice(st, bScope);
+        if (!bSlice?.tabs?.length && bottomTerminalSet.size === 0) {
+          bridge.reduxStore.dispatch({
+            type: 'sidePanelV2/openNewTabView',
+            payload: { panelScope: bScope },
+          });
+        }
+      }
+    }
+
+    notifyController();
+    if (!wasSplit) animatePaneOpen();
+    return true;
+  };
+
+  const collapseSplit = ({ migrateTabs = true } = {}) => {
+    if (!currentConvState.split) return true;
+    if (migrateTabs) migrateBottomTabsToTop();
+    currentConvState.split = false;
+    currentConvState.focusedPane = 'top';
+    saveCurrentConvState();
+    notifyController();
+    schedulePostCommitResize();
+    return true;
+  };
+
+  const unsplit = () => collapseSplit({ migrateTabs: true });
+
+  const swap = () => {
+    if (!currentConvState.split) return false;
+    const bridge = discoverHostBridge();
+    if (bridge?.reduxStore && currentPrimaryScope) {
+      const st = bridge.reduxStore.getState?.()?.sidePanelV2;
+      const topScope = currentPrimaryScope;
+      const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+      const topSlice = getPaneSlice(st, topScope);
+      const botSlice = getPaneSlice(st, bScope);
+
+      const topTabs = (topSlice?.tabs || []).slice();
+      const botTabs = (botSlice?.tabs || []).slice();
+      const topActive = topSlice?.activeTabId;
+      const botActive = botSlice?.activeTabId;
+
+      // Clear both slices and re-populate swapped
+      for (let i = 0; i < topTabs.length; i += 1) {
+        bridge.reduxStore.dispatch({
+          type: 'sidePanelV2/clearContent',
+          payload: { panelScope: topScope, tabId: topTabs[i].id, recordClosed: false },
+        });
+      }
+      for (let i = 0; i < botTabs.length; i += 1) {
+        bridge.reduxStore.dispatch({
+          type: 'sidePanelV2/clearContent',
+          payload: { panelScope: bScope, tabId: botTabs[i].id, recordClosed: false },
+        });
+      }
+
+      for (let i = 0; i < botTabs.length; i += 1) {
+        bridge.reduxStore.dispatch({
+          type: 'sidePanelV2/setContent',
+          payload: { panelScope: topScope, tabId: botTabs[i].id, content: botTabs[i].content, keepOpen: true, background: true },
+        });
+      }
+      for (let i = 0; i < topTabs.length; i += 1) {
+        bridge.reduxStore.dispatch({
+          type: 'sidePanelV2/setContent',
+          payload: { panelScope: bScope, tabId: topTabs[i].id, content: topTabs[i].content, keepOpen: true, background: true },
+        });
+      }
+
+      // Swap terminal assignments live
+      const ts = bridge.realTerminalStore;
+      if (isMapLike(ts?.processesById)) {
+        ensureTerminalStoreHooked(ts);
+        const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(ts.processesById.values());
+        const nextBottom = new Set();
+        for (let i = 0; i < raw.length; i += 1) {
+          const proc = raw[i]?.proc;
+          if (!proc) continue;
+          if (!isTerminalAssignedToBottom(ts, proc)) {
+            nextBottom.add(String(proc.terminalId));
+            const gk = resolveTerminalGroupKey(ts, proc);
+            if (gk) nextBottom.add(gk);
+          }
+        }
+        bottomTerminalSet.clear();
+        for (const id of nextBottom) bottomTerminalSet.add(id);
+        fireTerminalListsChanged(ts);
+      }
+
+      // Restore active tabs swapped
+      if (botActive) setActiveTabInPane('top', botActive);
+      else if (botTabs[0]) setActiveTabInPane('top', botTabs[0].id);
+      else bridge.reduxStore.dispatch({ type: 'sidePanelV2/openNewTabView', payload: { panelScope: topScope } });
+
+      if (topActive) setActiveTabInPane('bottom', topActive);
+      else if (topTabs[0]) setActiveTabInPane('bottom', topTabs[0].id);
+      else bridge.reduxStore.dispatch({ type: 'sidePanelV2/openNewTabView', payload: { panelScope: bScope } });
+    }
+
+    currentConvState.ratio = clampRatio(1 - currentConvState.ratio);
+    currentConvState.focusedPane = currentConvState.focusedPane === 'top' ? 'bottom' : 'top';
+    saveCurrentConvState();
+    notifyController();
+    return true;
+  };
+
+  const setRatio = (ratio) => {
+    const availH = activeSplitContainerEl?.getBoundingClientRect?.()?.height || 0;
+    currentConvState.ratio = clampRatio(ratio, availH);
+    saveCurrentConvState();
+    applyRatioToContainer(currentConvState.ratio);
+    schedulePostCommitResize();
+    return currentConvState.ratio;
+  };
+
+  const focusPane = (paneId) => {
+    const next = paneId === 'bottom' && currentConvState.split ? 'bottom' : 'top';
+    if (currentConvState.focusedPane !== next) {
+      currentConvState.focusedPane = next;
+      saveCurrentConvState();
+      if (activeSplitContainerEl) {
+        activeSplitContainerEl.setAttribute('data-ag-ss-focused', next);
+      }
+    }
+    return next;
+  };
+
+  const ensureBottomPaneNotBlank = () => {
+    if (!currentConvState.split || !hostBridge?.reduxStore || !currentPrimaryScope) return;
+    const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const bSlice = getPaneSlice(st, bScope);
+    if (!bSlice && bottomTerminalSet.size === 0) {
+      setTimeout(() => {
+        if (!destroyed && enabled && currentConvState.split && hostBridge?.reduxStore && currentPrimaryScope) {
+          const curSt = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+          const curSlice = getPaneSlice(curSt, bScope);
+          if (!curSlice) {
+            hostBridge.reduxStore.dispatch({
+              type: 'sidePanelV2/openNewTabView',
+              payload: { panelScope: bScope },
+            });
+          }
+        }
+      }, 0);
+    }
+  };
+
+  // ── React 18 Zero-Remount AuxSplitController Class Component ──────────────
+  function AuxSplitController(props) {
+    this.props = props;
+  }
+  AuxSplitController.prototype.isReactComponent = {};
+  AuxSplitController.prototype.forceUpdate = function () {
+    try { this.updater?.enqueueForceUpdate?.(this, null, 'forceUpdate'); } catch {}
+  };
+  AuxSplitController.prototype.componentDidMount = function () {
+    activeController = this;
+    ensureBottomPaneNotBlank();
+    scheduleLayout();
+  };
+  AuxSplitController.prototype.componentDidUpdate = function () {
+    activeController = this;
+    ensureBottomPaneNotBlank();
+    scheduleLayout();
+  };
+  AuxSplitController.prototype.componentWillUnmount = function () {
+    if (activeController === this) activeController = null;
+  };
+  AuxSplitController.prototype.render = function () {
+    if (destroyed || !enabled || !currentConvState.split) return null;
+    const { primaryScope, cascadeId, Hze, DMb } = this.props || {};
+    if (!Hze || !primaryScope) return null;
+
+    const convKey = buildConvKey(primaryScope);
+    const bottomScope = buildBottomScope(convKey, primaryScope);
+
+    // Build standalone Bottom SidePanel wrapped in isolated Context Providers
+    let paneContent = createEl(Hze, { panelScope: bottomScope });
+    if (DMb) {
+      paneContent = createEl(DMb, { value: cascadeId }, paneContent);
+    }
+    if (hostBridge?.workspaceScopeCtx && hostBridge.realWorkspaceScopeVal) {
+      const wsProxy = getPane2WorkspaceScopeProxy(hostBridge.realWorkspaceScopeVal, cascadeId);
+      paneContent = createEl(hostBridge.workspaceScopeCtx.Provider, { value: wsProxy }, paneContent);
+    }
+    if (hostBridge?.terminalCtx && hostBridge.realTerminalStore) {
+      const termProxy = getPane2TerminalStoreProxy(hostBridge.realTerminalStore, convKey);
+      paneContent = createEl(hostBridge.terminalCtx.Provider, { value: termProxy }, paneContent);
+    }
+    if (hostBridge?.routerCtx && hostBridge.realRouter) {
+      const routerProxy = getPane2RouterProxy(hostBridge.realRouter, bottomScope, hostBridge.reduxStore);
+      paneContent = createEl(hostBridge.routerCtx.Provider, { value: routerProxy }, paneContent);
+    }
+
+    // Render Sash + Standalone Bottom Pane inside the flex-column container
+    const sashNode = createEl(
+      'div',
+      {
+        id: SASH_ID,
+        key: 'sash',
+        className: 'ag-ss-sash',
+        role: 'separator',
+        tabIndex: 0,
+        'aria-orientation': 'horizontal',
+        'aria-label': 'Resize split sidebar panes',
+        title: 'Drag to resize (double-click to reset 50/50, hold Alt for free resize)',
+        'data-ag-owned': '1',
+        onPointerDown: onSashPointerDown,
+        onDoubleClick: (ev) => {
+          ev.preventDefault?.();
+          setRatio(DEFAULT_RATIO);
+        },
+        onKeyDown: onSashKeyDown,
+      },
+      createEl('div', { className: 'ag-ss-sash-line', 'data-ag-owned': '1' }),
+      createEl('div', { className: 'ag-ss-sash-pill', 'data-ag-owned': '1' })
+    );
+
+    const bottomPaneNode = createEl(
+      'div',
+      {
+        key: `bottom-${convKey}`,
+        className: 'ag-ss-pane ag-ss-pane-bottom',
+        'data-ag-ss-pane': 'bottom',
+        'data-ag-ss-scope-key': convKey,
+      },
+      paneContent
+    );
+
+    return [sashNode, bottomPaneNode];
+  };
+
+  // ── Zero-Remount Gze Fiber Wrapper ────────────────────────────────────────
+  const triggerGzeRerender = (bridge) => {
+    if (!bridge?.gzeFiber || !bridge?.reduxStore) return false;
+    try {
+      // Find useSyncExternalStore hook on Gze (T2 / oQ) and nudge its cached snapshot sentinel
+      const fibers = [bridge.gzeFiber, bridge.gzeFiber.alternate].filter(Boolean);
+      let nudged = false;
+      for (let i = 0; i < fibers.length; i += 1) {
+        for (let h = fibers[i].memoizedState; h; h = h.next) {
+          if (h.queue && typeof h.queue.getSnapshot === 'function') {
+            h.queue.value = Symbol('ag-aux-split-nudge');
+            nudged = true;
+            break;
+          }
+        }
+      }
+      if (nudged) {
+        bridge.reduxStore.dispatch({ type: '@@ag-prism/aux-split-sync' });
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+
+  const makeWrappedGze = (originalGze) => {
+    function AgPrismAuxSplitGzeWrapper(props) {
+      const tree = originalGze(props);
+      if (destroyed || !enabled || !tree || typeof tree !== 'object' || !tree.props) {
+        return tree;
+      }
+      const rawChild = tree.props.children;
+      const firstEl = Array.isArray(rawChild) ? rawChild[0] : rawChild;
+      if (!firstEl || typeof firstEl !== 'object' || !firstEl.props) return tree;
+
+      const DMb = firstEl.type;
+      const cascadeId = typeof firstEl.props.value === 'string' ? firstEl.props.value : '';
+      const hzeEl = firstEl.props.children;
+      const Hze = hzeEl && typeof hzeEl === 'object' ? hzeEl.type : null;
+      const primaryScope = hzeEl?.props?.panelScope || null;
+
+      if (hostBridge) {
+        if (tree.$$typeof) hostBridge.reactElType = tree.$$typeof;
+        if (DMb) hostBridge.DMb = DMb;
+        if (Hze) hostBridge.Hze = Hze;
+      }
+
+      if (primaryScope) {
+        const nextConvKey = buildConvKey(primaryScope);
+        currentPrimaryScope = primaryScope;
+        currentCascadeId = cascadeId;
+        if (nextConvKey !== lastConvKey) {
+          lastConvKey = nextConvKey;
+          activateConvState(nextConvKey);
+          if (hostBridge?.realTerminalStore) {
+            const ts = hostBridge.realTerminalStore;
+            setTimeout(() => { if (!destroyed && enabled) fireTerminalListsChanged(ts); }, 0);
+          }
+        }
+      }
+
+      // Preserve child[0] (exact DMb -> Hze element, key=null) so Pane 1 NEVER unmounts!
+      const ctrlEl = createEl(AuxSplitController, {
+        key: SPLIT_CTRL_KEY,
+        primaryScope,
+        cascadeId,
+        Hze,
+        DMb,
+      });
+
+      const nextProps = {
+        ...tree.props,
+        'data-ag-ss-split': currentConvState.split ? '1' : '0',
+        'data-ag-ss-focused': currentConvState.focusedPane,
+        children: [firstEl, ctrlEl],
+      };
+      return { ...tree, props: nextProps };
+    }
+    AgPrismAuxSplitGzeWrapper.__agPrismWrapped = true;
+    AgPrismAuxSplitGzeWrapper.__agPrismOriginal = originalGze;
+    return AgPrismAuxSplitGzeWrapper;
+  };
+
+  const patchGzeFiber = () => {
+    const bridge = discoverHostBridge();
+    if (!bridge?.gzeFiber) return false;
+    const f = bridge.gzeFiber;
+    if (!f.type?.__agPrismWrapped) {
+      const orig = f.elementType || f.type;
+      bridge.originalGze = orig;
+      const wrapped = makeWrappedGze(orig);
+      f.type = wrapped;
+      if (f.alternate) f.alternate.type = wrapped;
+      triggerGzeRerender(bridge);
+    }
+    ensureReduxSubscription(bridge);
+    return true;
+  };
+
+  const unpatchGzeFiber = () => {
+    if (reduxUnsub) {
+      try { reduxUnsub(); } catch {}
+      reduxUnsub = null;
+    }
+    lastReduxSidePanelRef = null;
+    if (!hostBridge?.gzeFiber) return;
+    const f = hostBridge.gzeFiber;
+    const orig = hostBridge.originalGze || f.elementType;
+    try {
+      if (orig) {
+        f.type = orig;
+        if (f.alternate) f.alternate.type = orig;
+        triggerGzeRerender(hostBridge);
+      }
+    } catch {}
+    hostBridge = null;
+    activeController = null;
+  };
+
+  // ── O(1) Redux Subscription (Replaces document.body MutationObserver!) ────
+  const ensureReduxSubscription = (bridge) => {
+    if (reduxUnsub || !bridge?.reduxStore?.subscribe) return;
+    lastReduxSidePanelRef = bridge.reduxStore.getState?.()?.sidePanelV2 || null;
+    reduxUnsub = bridge.reduxStore.subscribe(() => {
+      if (destroyed || !enabled) return;
+      const st = bridge.reduxStore.getState?.();
+      const sp = st?.sidePanelV2;
+      if (sp === lastReduxSidePanelRef) return;
+      lastReduxSidePanelRef = sp;
+      if (!currentConvState.split || !currentPrimaryScope) return;
+
+      // Sync same-plugin dedup if user opened an already-open plugin via `+` menu in the other pane
+      const topSlice = getPaneSlice(sp, currentPrimaryScope);
+      const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+      const botSlice = getPaneSlice(sp, bScope);
+      if (topSlice?.tabs?.length && botSlice?.tabs?.length) {
+        const topSc = new Map();
+        for (let i = 0; i < topSlice.tabs.length; i += 1) {
+          const id = getSidecarIdentity(topSlice.tabs[i]);
+          if (id) topSc.set(id, topSlice.tabs[i]);
+        }
+        for (let i = 0; i < botSlice.tabs.length; i += 1) {
+          const bt = botSlice.tabs[i];
+          const id = getSidecarIdentity(bt);
+          if (id && topSc.has(id)) {
+            // Keep it in whichever pane is focused, remove from the other
+            const removeFromTop = currentConvState.focusedPane === 'bottom';
+            const rmScope = removeFromTop ? currentPrimaryScope : bScope;
+            const rmTabId = removeFromTop ? topSc.get(id).id : bt.id;
+            setTimeout(() => {
+              if (!destroyed && enabled && hostBridge?.reduxStore) {
+                hostBridge.reduxStore.dispatch({
+                  type: 'sidePanelV2/clearContent',
+                  payload: { panelScope: rmScope, tabId: rmTabId, recordClosed: false },
+                });
+              }
+            }, 0);
+            break;
+          }
+        }
+      }
+      scheduleLayout();
+    });
+  };
+
+  // ── Per-Pane Header Action Buttons (Split Down / Swap / Close Split) ──────
+  const makeHeaderBtn = (kind, label, onClick) => {
+    const D = docOf();
+    const btn = D.createElement('button');
+    btn.type = 'button';
+    btn.className = `ag-ss-hdr-btn ag-ss-hdr-${kind}`;
+    btn.setAttribute('data-ag-owned', '1');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+    const icon = makeSvgIcon(kind, 13);
+    if (icon) btn.appendChild(icon);
+    btn.addEventListener('pointerdown', (ev) => { ev.stopPropagation?.(); });
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      onClick();
+    });
+    return btn;
+  };
+
+  const syncHeaderActionClusters = (container) => {
+    const D = docOf();
+    if (!D || !container) return;
+
+    const topScopeEl = container.firstElementChild;
+    const topStrip = topScopeEl?.querySelector?.('[data-side-panel-strip="true"]') || null;
+    const bottomPaneEl = container.querySelector?.('[data-ag-ss-pane="bottom"]') || null;
+    const bottomStrip = bottomPaneEl?.querySelector?.('[data-side-panel-strip="true"]') || null;
+
+    // 1. Top pane header: subtle Split button when unsplit
+    if (topStrip && !currentConvState.split) {
+      if (!topActionBtnHost || !topStrip.contains(topActionBtnHost)) {
+        try { topActionBtnHost?.remove?.(); } catch {}
+        const wrap = D.createElement('div');
+        wrap.className = 'ag-ss-hdr-actions';
+        wrap.setAttribute('data-ag-owned', '1');
+        wrap.appendChild(makeHeaderBtn('split', 'Split sidebar vertically', () => activateSplit({ position: 'bottom' })));
+        topStrip.appendChild(wrap);
+        topActionBtnHost = wrap;
+      }
+    } else if (topActionBtnHost) {
+      try { topActionBtnHost.remove(); } catch {}
+      topActionBtnHost = null;
+    }
+
+    // 2. Bottom pane header: Swap + Close Split (merges tabs back into Top)
+    if (bottomStrip && currentConvState.split) {
+      if (!bottomActionBtnHost || !bottomStrip.contains(bottomActionBtnHost)) {
+        try { bottomActionBtnHost?.remove?.(); } catch {}
+        const wrap = D.createElement('div');
+        wrap.className = 'ag-ss-hdr-actions';
+        wrap.setAttribute('data-ag-owned', '1');
+        wrap.appendChild(makeHeaderBtn('swap', 'Swap top and bottom panes', () => swap()));
+        wrap.appendChild(makeHeaderBtn('close', 'Close split (merge tabs into top pane)', () => unsplit()));
+        bottomStrip.appendChild(wrap);
+        bottomActionBtnHost = wrap;
+      }
+    } else if (bottomActionBtnHost) {
+      try { bottomActionBtnHost.remove(); } catch {}
+      bottomActionBtnHost = null;
+    }
+  };
+
+  // ── Layout Engine (Pure CSS Variables, 1 rAF Max, Zero Reflow Thrash) ─────
+  const applyRatioToContainer = (ratio) => {
+    const container = activeSplitContainerEl;
+    if (!container?.style) return;
+    const r = clampRatio(ratio);
+    if (r === lastSashRatio && container.style.getPropertyValue?.('--ag-ss-ratio')) return;
+    lastSashRatio = r;
+    container.style.setProperty('--ag-ss-ratio', String(r));
+    container.style.setProperty('--ag-ss-top-pct', `${(r * 100).toFixed(3)}%`);
+    container.style.setProperty('--ag-ss-bot-pct', `${((1 - r) * 100).toFixed(3)}%`);
+  };
+
+  const schedulePostCommitResize = () => {
+    if (postCommitResizeTimer) {
+      try { clearTimeout(postCommitResizeTimer); } catch {}
+    }
+    postCommitResizeTimer = setTimeout(() => {
+      postCommitResizeTimer = 0;
       try {
         const W = winOf();
         if (W && typeof W.dispatchEvent === 'function' && typeof W.Event === 'function') {
           W.dispatchEvent(new W.Event('resize'));
         }
       } catch {}
-    });
+    }, 32);
   };
 
-  const hideSplitVisuals = ({ keepState = true } = {}) => {
-    if (stampedBodyEl) {
-      try { stampedBodyEl.removeAttribute('data-ag-ss-native'); } catch {}
-      clearStyleVar(stampedBodyEl, '--ag-ss-native-h');
-      clearStyleVar(stampedBodyEl, '--ag-ss-native-mt');
-      stampedBodyEl = null;
-    }
-    if (stampedSlotEl) {
-      try { stampedSlotEl.removeAttribute('data-ag-ss-pinned'); } catch {}
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-left');
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-top');
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-w');
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-h');
-      stampedSlotEl = null;
-    }
-    if (sashEl) {
-      sashEl.hidden = true;
-      sashEl.setAttribute('data-visible', '0');
-    }
-    clearStampedTabRoles();
-    setHtmlAttr('data-ag-ss-active', null);
-    if (lastLayoutApplied) {
-      lastLayoutApplied = false;
-      lastAppliedSig = '';
-      lastNativeH = -1;
-      dispatchWindowResize();
-    }
-    if (!keepState) {
-      state.active = false;
-      state.sidecarTabId = '';
-      state.nativeTabId = '';
-      saveState();
-    }
-  };
-
-  const ensureSashMounted = () => {
-    const D = docOf();
-    if (!D?.body) return null;
-    if (sashEl && sashEl.isConnected !== false) return sashEl;
-    const existing = D.getElementById?.(SASH_ID);
-    if (existing) {
-      sashEl = existing;
-      return sashEl;
-    }
-    const sash = D.createElement('div');
-    sash.id = SASH_ID;
-    sash.className = 'ag-ss-sash';
-    sash.hidden = true;
-    sash.setAttribute('data-ag-owned', '1');
-    sash.setAttribute('data-visible', '0');
-    sash.setAttribute('role', 'separator');
-    sash.setAttribute('aria-orientation', 'horizontal');
-    sash.setAttribute('aria-label', 'Resize split sidebar');
-    sash.setAttribute('title', 'Drag to resize (double-click to reset 50/50)');
-
-    const bar = D.createElement('div');
-    bar.className = 'ag-ss-sash-line';
-    sash.appendChild(bar);
-
-    const tools = D.createElement('div');
-    tools.className = 'ag-ss-sash-tools';
-
-    const swapBtn = D.createElement('button');
-    swapBtn.type = 'button';
-    swapBtn.className = 'ag-ss-sash-btn ag-ss-swap-btn';
-    swapBtn.setAttribute('data-ag-owned', '1');
-    swapBtn.setAttribute('aria-label', 'Swap top and bottom panes');
-    swapBtn.setAttribute('title', 'Swap top and bottom panes');
-    const swapIcon = makeSvgIcon('swap');
-    if (swapIcon) swapBtn.appendChild(swapIcon);
-    swapBtn.addEventListener('pointerdown', (ev) => { ev.stopPropagation?.(); });
-    swapBtn.addEventListener('click', (ev) => {
-      ev.preventDefault?.();
-      ev.stopPropagation?.();
-      swap();
-    });
-
-    const closeBtn = D.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'ag-ss-sash-btn ag-ss-close-btn';
-    closeBtn.setAttribute('data-ag-owned', '1');
-    closeBtn.setAttribute('aria-label', 'Close split view');
-    closeBtn.setAttribute('title', 'Close split view');
-    const closeIcon = makeSvgIcon('close');
-    if (closeIcon) closeBtn.appendChild(closeIcon);
-    closeBtn.addEventListener('pointerdown', (ev) => { ev.stopPropagation?.(); });
-    closeBtn.addEventListener('click', (ev) => {
-      ev.preventDefault?.();
-      ev.stopPropagation?.();
-      unsplit();
-    });
-
-    tools.appendChild(swapBtn);
-    tools.appendChild(closeBtn);
-    sash.appendChild(tools);
-
-    sash.addEventListener('pointerdown', onSashPointerDown);
-    sash.addEventListener('dblclick', (ev) => {
-      if (ev.target?.closest?.('.ag-ss-sash-btn')) return;
-      ev.preventDefault?.();
-      setRatio(DEFAULT_RATIO);
-    });
-
-    D.body.appendChild(sash);
-    sashEl = sash;
-    return sashEl;
-  };
-
-  const ensureDropOverlayMounted = () => {
-    const D = docOf();
-    if (!D?.body) return null;
-    if (dropEl && dropEl.isConnected !== false) return dropEl;
-    const existing = D.getElementById?.(DROP_ID);
-    if (existing) {
-      dropEl = existing;
-      dropZoneEl = existing.querySelector?.('.ag-ss-drop-zone') || null;
-      dropBadgeEl = existing.querySelector?.('.ag-ss-drop-badge') || null;
-      return dropEl;
-    }
-    const overlay = D.createElement('div');
-    overlay.id = DROP_ID;
-    overlay.className = 'ag-ss-drop';
-    overlay.hidden = true;
-    overlay.setAttribute('data-ag-owned', '1');
-    overlay.setAttribute('aria-hidden', 'true');
-
-    const zone = D.createElement('div');
-    zone.className = 'ag-ss-drop-zone';
-    const badge = D.createElement('span');
-    badge.className = 'ag-ss-drop-badge';
-    zone.appendChild(badge);
-    overlay.appendChild(zone);
-
-    D.body.appendChild(overlay);
-    dropEl = overlay;
-    dropZoneEl = zone;
-    dropBadgeEl = badge;
-    return dropEl;
-  };
-
-  const hideDropOverlay = () => {
-    if (dropEl) {
-      dropEl.hidden = true;
-      dropEl.removeAttribute('data-zone');
-      dropEl.removeAttribute('data-valid');
-    }
-    setHtmlAttr('data-ag-ss-tab-dragging', null);
-  };
-
-  const showDropOverlay = (auxRect, headerBottom, zone, canDrop, message) => {
-    const overlay = ensureDropOverlayMounted();
-    if (!overlay || !dropZoneEl || !dropBadgeEl) return;
-    const paneTop = Math.round(headerBottom);
-    const paneH = Math.max(0, Math.round(auxRect.bottom - headerBottom));
-    const halfH = Math.round(paneH / 2);
-    const zTop = zone === 'top' ? paneTop : paneTop + halfH;
-    const zH = zone === 'top' ? halfH : paneH - halfH;
-
-    overlay.hidden = false;
-    overlay.setAttribute('data-zone', zone);
-    overlay.setAttribute('data-valid', canDrop ? '1' : '0');
-    overlay.style.left = `${auxRect.left}px`;
-    overlay.style.top = `${paneTop}px`;
-    overlay.style.width = `${auxRect.width}px`;
-    overlay.style.height = `${paneH}px`;
-
-    dropZoneEl.style.top = `${zTop - paneTop + 6}px`;
-    dropZoneEl.style.height = `${Math.max(40, zH - 12)}px`;
-    dropBadgeEl.textContent = message;
-    setHtmlAttr('data-ag-ss-tab-dragging', '1');
-  };
-
-  const updateObservedTargets = (refs, slotEl) => {
-    if (typeof ResizeObserver === 'function') {
-      if (!resizeObserver) {
-        resizeObserver = new ResizeObserver(() => scheduleLayout());
+  const animatePaneOpen = () => {
+    if (isMotionOff()) return;
+    requestAnimationFrame(() => {
+      const bot = activeSplitContainerEl?.querySelector?.('[data-ag-ss-pane="bottom"]');
+      if (!bot) return;
+      const me = getMotionEngine();
+      if (me && typeof me.spring === 'function') {
+        me.spring(
+          bot,
+          [
+            { opacity: 0, transform: 'translate3d(0, 14px, 0) scale(0.985)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+          ],
+          { preset: 'snappy', slot: 'aux-split-open' }
+        );
       }
-      const next = [refs?.auxPane, refs?.shell, refs?.header, slotEl?.offsetParent].filter(Boolean);
-      const changed = next.length !== observedTargets.length || next.some((t, i) => t !== observedTargets[i]);
-      if (changed) {
-        try { resizeObserver.disconnect(); } catch {}
-        observedTargets = next;
-        for (let i = 0; i < next.length; i += 1) {
-          try { resizeObserver.observe(next[i]); } catch {}
-        }
-      }
-    }
-    if (slotEl !== observedSlotEl) {
-      try { slotObserver?.disconnect?.(); } catch {}
-      slotObserver = null;
-      observedSlotEl = slotEl || null;
-      if (slotEl && typeof MutationObserver === 'function') {
-        slotObserver = new MutationObserver(() => {
-          if (destroyed || !enabled || !state.active) return;
-          if (stampedSlotEl && stampedSlotEl === slotEl && slotEl.getAttribute('data-ag-ss-pinned') !== state.sidecarPos) {
-            scheduleLayout();
+    });
+  };
+
+  const updateScopedResizeObserver = (container) => {
+    if (typeof ResizeObserver !== 'function') return;
+    if (!bodyResizeObserver) {
+      bodyResizeObserver = new ResizeObserver(() => {
+        if (destroyed || !enabled || !currentConvState.split) return;
+        const h = activeSplitContainerEl?.getBoundingClientRect?.()?.height || 0;
+        if (h > SASH_HIT_H) {
+          const clamped = clampRatio(currentConvState.ratio, h);
+          if (clamped !== currentConvState.ratio) {
+            currentConvState.ratio = clamped;
+            applyRatioToContainer(clamped);
           }
-        });
-        try {
-          slotObserver.observe(slotEl, { attributes: true, attributeFilter: ['data-ag-ss-pinned'] });
-        } catch {}
+        }
+      });
+    }
+    const next = container ? [container] : [];
+    if (next.length !== observedResizeEls.length || next[0] !== observedResizeEls[0]) {
+      try { bodyResizeObserver.disconnect(); } catch {}
+      observedResizeEls = next;
+      if (next[0]) {
+        try { bodyResizeObserver.observe(next[0]); } catch {}
       }
     }
   };
 
   const layoutNow = () => {
     layoutRafId = 0;
-    if (destroyed || !enabled || !state.active || !state.sidecarTabId) {
-      hideSplitVisuals({ keepState: true });
-      return false;
-    }
-    const refs = getAuxRefs();
-    if (!refs) {
-      hideSplitVisuals({ keepState: true });
-      return false;
-    }
-    const auxRect = refs.auxPane.getBoundingClientRect?.();
-    const headerRect = refs.header.getBoundingClientRect?.();
-    const shellRect = refs.shell.getBoundingClientRect?.();
-    const bodyRect = refs.body.getBoundingClientRect?.();
-    if (!rectVisible(auxRect) || !headerRect || !shellRect || !bodyRect || bodyRect.width < 40) {
-      hideSplitVisuals({ keepState: true });
+    if (destroyed || !enabled) return false;
+    const t0 = perfNow();
+
+    const ctx = getAuxContainerEl();
+    if (!ctx?.container) {
+      activeSplitContainerEl = null;
+      setHtmlAttr('data-ag-ss-active', null);
       return false;
     }
 
-    const tabs = listAuxTabs(refs);
-    const sidecarTab = tabs.find((t) => t.id === state.sidecarTabId && t.isSidecar) || null;
-    if (!sidecarTab) {
-      hideSplitVisuals({ keepState: true });
-      return false;
-    }
-    const nativeTabs = tabs.filter((t) => !t.isSidecar);
-    if (nativeTabs.length === 0) {
-      hideSplitVisuals({ keepState: true });
-      return false;
+    // Ensure fiber bridge is patched once the right sidebar appears
+    if (!hostBridge || !hostBridge.gzeFiber?.type?.__agPrismWrapped) {
+      patchGzeFiber();
     }
 
-    // Track active native tab cleanly; if Antigravity switched onto the pinned sidecar tab while
-    // split is active (e.g. from external action), keep native tab visible inside the native half.
-    const activeNative = nativeTabs.find((t) => t.isActive) || null;
-    let nativeTab = activeNative || nativeTabs.find((t) => t.id === state.nativeTabId) || nativeTabs[0];
-    if (activeNative && activeNative.id !== state.nativeTabId) {
-      state.nativeTabId = activeNative.id;
-      saveState();
-    }
-    // Wait: if the native tab isn't currently active (e.g. reload auto-restore while sidecar tab is active),
-    // don't hijack unless slot exists and we are explicitly ready.
-    const slot = findMatchingSidecarSlot(sidecarTab);
-    if (!slot) {
-      hideSplitVisuals({ keepState: true });
-      return false;
-    }
-    if (sidecarTab.isActive && !activeNative) {
-      // Sidecar is currently the host's active tab; switch native tab active so native pane renders.
-      if (!pendingWarmToken || !warmTimerId) {
-        triggerTabClick(nativeTab);
-      }
-      hideSplitVisuals({ keepState: true });
-      return false;
+    const container = ctx.container;
+    activeSplitContainerEl = container;
+
+    const isSplit = Boolean(currentConvState.split);
+    container.setAttribute('data-ag-ss-split', isSplit ? '1' : '0');
+    container.setAttribute('data-ag-ss-focused', currentConvState.focusedPane);
+    setHtmlAttr('data-ag-ss-active', isSplit ? '1' : null);
+
+    // Stamp top pane wrapper class on first child (Pane 1)
+    const topChild = container.firstElementChild;
+    if (topChild && topChild.getAttribute?.('data-ag-ss-pane') !== 'top') {
+      topChild.setAttribute('data-ag-ss-pane', 'top');
     }
 
-    const topEdge = headerRect.bottom;
-    const availH = Math.max(0, Math.round(shellRect.bottom - topEdge));
-    if (availH < 160) {
-      hideSplitVisuals({ keepState: true });
-      return false;
-    }
-    const innerH = Math.max(0, availH - SASH_H);
-    const ratio = clampRatio(sashDrag ? sashDrag.currentRatio : state.ratio, availH);
-    const topH = Math.round(innerH * ratio);
-    const bottomH = innerH - topH;
-
-    const sidecarIsTop = state.sidecarPos === 'top';
-    const sidecarTop = sidecarIsTop ? topEdge : topEdge + topH + SASH_H;
-    const sidecarH = sidecarIsTop ? topH : bottomH;
-    const nativeH = sidecarIsTop ? bottomH : topH;
-    const nativeMt = sidecarIsTop ? topH + SASH_H : 0;
-    const sashTop = topEdge + topH;
-
-    const leftEdge = bodyRect.left;
-    const totalW = Math.round(bodyRect.width);
-    const slotParent = slot.offsetParent || docOf()?.body;
-    const spRect = slotParent?.getBoundingClientRect?.() || { left: 0, top: 0 };
-    const relLeft = Math.round((leftEdge - spRect.left) * 2) / 2;
-    const relTop = Math.round((sidecarTop - spRect.top) * 2) / 2;
-
-    const sig = [
-      state.sidecarPos, state.sidecarTabId, nativeTab?.id || '',
-      Math.round(leftEdge), Math.round(topEdge), totalW, availH,
-      topH, bottomH, relLeft, relTop,
-    ].join('|');
-
-    if (stampedBodyEl && stampedBodyEl !== refs.body) {
-      try { stampedBodyEl.removeAttribute('data-ag-ss-native'); } catch {}
-      clearStyleVar(stampedBodyEl, '--ag-ss-native-h');
-      clearStyleVar(stampedBodyEl, '--ag-ss-native-mt');
-    }
-    if (stampedSlotEl && stampedSlotEl !== slot) {
-      try { stampedSlotEl.removeAttribute('data-ag-ss-pinned'); } catch {}
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-left');
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-top');
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-w');
-      clearStyleVar(stampedSlotEl, '--ag-ss-slot-h');
+    if (isSplit) {
+      applyRatioToContainer(sashDrag ? sashDrag.currentRatio : currentConvState.ratio);
+    } else {
+      lastSashRatio = -1;
+      container.style?.removeProperty?.('--ag-ss-ratio');
+      container.style?.removeProperty?.('--ag-ss-top-pct');
+      container.style?.removeProperty?.('--ag-ss-bot-pct');
     }
 
-    refs.body.setAttribute('data-ag-ss-native', '1');
-    setStyleVar(refs.body, '--ag-ss-native-h', `${nativeH}px`);
-    setStyleVar(refs.body, '--ag-ss-native-mt', `${nativeMt}px`);
-    stampedBodyEl = refs.body;
-
-    slot.setAttribute('data-ag-ss-pinned', state.sidecarPos);
-    setStyleVar(slot, '--ag-ss-slot-left', `${relLeft}px`);
-    setStyleVar(slot, '--ag-ss-slot-top', `${relTop}px`);
-    setStyleVar(slot, '--ag-ss-slot-w', `${totalW}px`);
-    setStyleVar(slot, '--ag-ss-slot-h', `${sidecarH}px`);
-    stampedSlotEl = slot;
-
-    const sash = ensureSashMounted();
-    if (sash) {
-      sash.hidden = false;
-      sash.setAttribute('data-visible', '1');
-      sash.style.left = `${leftEdge}px`;
-      sash.style.top = `${Math.round(sashTop)}px`;
-      sash.style.width = `${bodyRect.width}px`;
-      sash.style.height = `${SASH_H}px`;
-    }
-
-    clearStampedTabRoles();
-    const nativePos = sidecarIsTop ? 'bottom' : 'top';
-    try {
-      sidecarTab.el.setAttribute('data-ag-ss-tab-role', state.sidecarPos);
-      stampedTabEls.push(sidecarTab.el);
-    } catch {}
-    if (nativeTab?.el) {
-      try {
-        nativeTab.el.setAttribute('data-ag-ss-tab-role', nativePos);
-        stampedTabEls.push(nativeTab.el);
-      } catch {}
-    }
-
-    setHtmlAttr('data-ag-ss-active', '1');
-    updateObservedTargets(refs, slot);
-
-    if (sig !== lastAppliedSig || nativeH !== lastNativeH) {
-      lastAppliedSig = sig;
-      lastNativeH = nativeH;
-      lastLayoutApplied = true;
-      dispatchWindowResize();
-    }
-    return true;
+    syncHeaderActionClusters(container);
+    updateScopedResizeObserver(isSplit ? container : null);
+    recordSpan('auxSplit.layout', t0);
+    return isSplit;
   };
 
   const scheduleLayout = (immediate = false) => {
     if (destroyed) return;
     if (immediate) {
-      if (layoutRafId && typeof cancelAnimationFrame === 'function') {
-        try { cancelAnimationFrame(layoutRafId); } catch {}
+      if (layoutRafId) {
+        try {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRafId);
+          else clearTimeout(layoutRafId);
+        } catch {}
         layoutRafId = 0;
       }
       layoutNow();
@@ -757,146 +1745,575 @@
     }
   };
 
-  const activateSplit = ({ sidecarTabId, nativeTabId, sidecarPos, ratio } = {}) => {
-    if (destroyed || !enabled) return false;
-    const refs = getAuxRefs();
-    if (!refs) return false;
-    const tabs = listAuxTabs(refs);
-    const sidecarTab = tabs.find((t) => t.id === sidecarTabId && t.isSidecar) || tabs.find((t) => t.isSidecar) || null;
-    const nativeTab = tabs.find((t) => t.id === nativeTabId && !t.isSidecar) || tabs.find((t) => !t.isSidecar) || null;
-    if (!sidecarTab || !nativeTab) return false;
+  // ── Owned Overlay Primitives (Drag Shield, Glassmorphic Drop Preview, GPU Ghost) ──
+  const ensureDragShield = () => {
+    const D = docOf();
+    if (!D?.body) return null;
+    if (shieldEl && shieldEl.isConnected !== false) return shieldEl;
+    const existing = D.getElementById?.(SHIELD_ID);
+    if (existing) { shieldEl = existing; return shieldEl; }
+    const el = D.createElement('div');
+    el.id = SHIELD_ID;
+    el.className = 'ag-ss-shield';
+    el.hidden = true;
+    el.setAttribute('data-ag-owned', '1');
+    el.setAttribute('data-browser-occluder', 'true');
+    el.setAttribute('aria-hidden', 'true');
+    D.body.appendChild(el);
+    shieldEl = el;
+    return shieldEl;
+  };
 
-    clearPendingWarm();
-    state.active = true;
-    state.sidecarTabId = sidecarTab.id;
-    state.nativeTabId = nativeTab.id;
-    state.sidecarPos = sidecarPos === 'top' ? 'top' : 'bottom';
-    if (ratio !== undefined) state.ratio = clampRatio(ratio);
-    saveState();
+  const setDragShieldVisible = (visible, cursor = '') => {
+    const el = visible ? ensureDragShield() : shieldEl;
+    if (!el) return;
+    el.hidden = !visible;
+    if (visible && cursor) el.style.cursor = cursor;
+    else if (!visible) el.style.cursor = '';
+  };
 
-    const applyWithSlotReady = () => {
-      if (!nativeTab.isActive) {
-        const freshTabs = listAuxTabs(getAuxRefs());
-        const freshNative = freshTabs.find((t) => t.id === nativeTab.id) || freshTabs.find((t) => !t.isSidecar);
-        if (freshNative && !freshNative.isActive) triggerTabClick(freshNative);
-      }
-      scheduleLayout(true);
-    };
-
-    const existingSlot = findMatchingSidecarSlot(sidecarTab);
-    if (existingSlot) {
-      applyWithSlotReady();
-      return true;
+  const ensureDropOverlay = () => {
+    const D = docOf();
+    if (!D?.body) return null;
+    if (dropEl && dropEl.isConnected !== false) return dropEl;
+    const existing = D.getElementById?.(DROP_ID);
+    if (existing) {
+      dropEl = existing;
+      dropZoneEl = existing.querySelector?.('.ag-ss-drop-zone') || null;
+      dropBadgeEl = existing.querySelector?.('.ag-ss-drop-badge') || null;
+      dropIconEl = existing.querySelector?.('.ag-ss-drop-icon') || null;
+      dropTextEl = existing.querySelector?.('.ag-ss-drop-text') || null;
+      return dropEl;
     }
+    const overlay = D.createElement('div');
+    overlay.id = DROP_ID;
+    overlay.className = 'ag-ss-drop';
+    overlay.hidden = true;
+    overlay.setAttribute('data-ag-owned', '1');
+    overlay.setAttribute('data-browser-occluder', 'true');
+    overlay.setAttribute('aria-hidden', 'true');
 
-    // Sidecar tab hasn't been mounted yet in this session; click it briefly so Antigravity
-    // creates the persistent [data-testid="sidecar-iframe-slot"], then switch back to nativeTab.
-    const token = pendingWarmToken;
-    const startedAt = Date.now();
-    triggerTabClick(sidecarTab);
+    const zone = D.createElement('div');
+    zone.className = 'ag-ss-drop-zone';
 
-    const poll = () => {
-      warmTimerId = 0;
-      if (destroyed || !enabled || token !== pendingWarmToken) return;
-      const refsNow = getAuxRefs();
-      const tabsNow = refsNow ? listAuxTabs(refsNow) : [];
-      const scNow = tabsNow.find((t) => t.id === state.sidecarTabId && t.isSidecar) || null;
-      const ntNow = tabsNow.find((t) => t.id === state.nativeTabId && !t.isSidecar) || tabsNow.find((t) => !t.isSidecar) || null;
-      if (!scNow || !ntNow) return;
-      const slotNow = findMatchingSidecarSlot(scNow);
-      if (slotNow) {
-        if (!ntNow.isActive) triggerTabClick(ntNow);
-        scheduleLayout(true);
+    const badge = D.createElement('div');
+    badge.className = 'ag-ss-drop-badge';
+    const iconWrap = D.createElement('span');
+    iconWrap.className = 'ag-ss-drop-icon';
+    const textSpan = D.createElement('span');
+    textSpan.className = 'ag-ss-drop-text';
+    badge.appendChild(iconWrap);
+    badge.appendChild(textSpan);
+    zone.appendChild(badge);
+    overlay.appendChild(zone);
+
+    D.body.appendChild(overlay);
+    dropEl = overlay;
+    dropZoneEl = zone;
+    dropBadgeEl = badge;
+    dropIconEl = iconWrap;
+    dropTextEl = textSpan;
+    return dropEl;
+  };
+
+  let lastDropKey = '';
+  const updateDropPreview = (rect, kind, label) => {
+    const overlay = ensureDropOverlay();
+    if (!overlay || !dropZoneEl) return;
+    if (!rect || rect.width < 16 || rect.height < 16) {
+      hideDropPreview();
+      return;
+    }
+    overlay.hidden = false;
+    overlay.setAttribute('data-zone', kind);
+    // GPU-only transform positioning (zero top/left/width/height transitions!)
+    const tx = Math.round(rect.left);
+    const ty = Math.round(rect.top);
+    const w = Math.max(24, Math.round(rect.width));
+    const h = Math.max(24, Math.round(rect.height));
+    dropZoneEl.style.width = `${w}px`;
+    dropZoneEl.style.height = `${h}px`;
+    dropZoneEl.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+
+    const nextKey = `${kind}|${label}`;
+    if (nextKey !== lastDropKey) {
+      lastDropKey = nextKey;
+      if (dropIconEl) {
+        dropIconEl.textContent = '';
+        const iconKind = kind === 'top' ? 'dock-top' : kind === 'bottom' ? 'dock-bottom' : 'dock-strip';
+        const svg = makeSvgIcon(iconKind, 14);
+        if (svg) dropIconEl.appendChild(svg);
+      }
+      if (dropTextEl) dropTextEl.textContent = label;
+    }
+  };
+
+  const hideDropPreview = () => {
+    lastDropKey = '';
+    if (dropEl) {
+      dropEl.hidden = true;
+      dropEl.removeAttribute('data-zone');
+    }
+  };
+
+  const mountTabGhost = (tabEl, label, rect) => {
+    const D = docOf();
+    if (!D?.body) return null;
+    if (ghostEl) {
+      try { ghostEl.remove(); } catch {}
+      ghostEl = null;
+    }
+    const ghost = D.createElement('div');
+    ghost.id = GHOST_ID;
+    ghost.className = 'ag-ss-ghost';
+    ghost.setAttribute('data-ag-owned', '1');
+    ghost.setAttribute('data-browser-occluder', 'true');
+    ghost.setAttribute('aria-hidden', 'true');
+
+    // Clone tab's SVG icon cleanly if present
+    const origSvg = tabEl?.querySelector?.('svg');
+    if (origSvg && typeof origSvg.cloneNode === 'function') {
+      const iconWrap = D.createElement('span');
+      iconWrap.className = 'ag-ss-ghost-icon';
+      iconWrap.appendChild(origSvg.cloneNode(true));
+      ghost.appendChild(iconWrap);
+    }
+    const text = D.createElement('span');
+    text.className = 'ag-ss-ghost-label';
+    text.textContent = label || 'Tab';
+    ghost.appendChild(text);
+
+    ghost.style.width = `${Math.min(220, Math.max(88, Math.round(rect.width)))}px`;
+    ghost.style.height = `${Math.max(26, Math.round(rect.height))}px`;
+    ghost.style.transform = `translate3d(${Math.round(rect.left)}px, ${Math.round(rect.top)}px, 0) scale(1)`;
+    D.body.appendChild(ghost);
+    ghostEl = ghost;
+
+    // Snappy lift-off micro-spring
+    if (!isMotionOff()) {
+      const me = getMotionEngine();
+      if (me && typeof me.spring === 'function') {
+        me.spring(
+          ghost,
+          [
+            { opacity: 0.72 },
+            { opacity: 0.96 },
+          ],
+          { preset: 'micro', durationMs: 120, slot: 'ghost-lift' }
+        );
+      }
+    }
+    return ghost;
+  };
+
+  const removeTabGhost = (animateToRect = null) => {
+    const g = ghostEl;
+    ghostEl = null;
+    if (!g) return;
+    if (animateToRect && !isMotionOff() && typeof g.animate === 'function') {
+      const curTransform = g.style.transform || '';
+      const destTransform = `translate3d(${Math.round(animateToRect.left)}px, ${Math.round(animateToRect.top)}px, 0) scale(0.96)`;
+      const me = getMotionEngine();
+      const handle = me && typeof me.spring === 'function'
+        ? me.spring(g, [{ transform: curTransform, opacity: 0.96 }, { transform: destTransform, opacity: 0 }], { preset: 'snappy', durationMs: 165, slot: 'ghost-settle' })
+        : null;
+      if (handle?.finished) {
+        handle.finished.finally(() => { try { g.remove(); } catch {} });
         return;
       }
-      if (Date.now() - startedAt < MOUNT_WAIT_MAX_MS) {
-        warmTimerId = setTimeout(poll, MOUNT_POLL_MS);
-      } else {
-        // Fallback: switch back to native tab cleanly rather than leaving user stranded
-        if (!ntNow.isActive) triggerTabClick(ntNow);
-        scheduleLayout(true);
+    }
+    try { g.remove(); } catch {}
+  };
+
+  // ── FLIP Sibling Tab Parting Helper ───────────────────────────────────────
+  let shiftedSiblings = [];
+  const clearSiblingShifts = () => {
+    for (let i = 0; i < shiftedSiblings.length; i += 1) {
+      const el = shiftedSiblings[i];
+      try {
+        el.style.transform = '';
+        el.removeAttribute('data-ag-ss-shift');
+      } catch {}
+    }
+    shiftedSiblings = [];
+  };
+
+  const applySiblingParting = (stripSnapshot, dragTabId, dragWidth, insertIndex, isSameStrip) => {
+    clearSiblingShifts();
+    if (!stripSnapshot || insertIndex < 0) return;
+    const shiftPx = Math.min(180, Math.max(48, Math.round(dragWidth || 96)));
+    const tabs = stripSnapshot.tabs;
+    let srcIdx = -1;
+    if (isSameStrip) {
+      srcIdx = tabs.findIndex((t) => t.id === dragTabId);
+    }
+    for (let i = 0; i < tabs.length; i += 1) {
+      const item = tabs[i];
+      if (!item.el || item.id === dragTabId) continue;
+      let dx = 0;
+      if (isSameStrip && srcIdx !== -1) {
+        if (srcIdx < insertIndex && i > srcIdx && i <= insertIndex) dx = -shiftPx;
+        else if (srcIdx > insertIndex && i >= insertIndex && i < srcIdx) dx = shiftPx;
+      } else if (!isSameStrip) {
+        if (i >= insertIndex) dx = Math.round(shiftPx * 0.55);
       }
-    };
-    warmTimerId = setTimeout(poll, MOUNT_POLL_MS);
-    return true;
+      if (dx !== 0) {
+        item.el.setAttribute('data-ag-ss-shift', '1');
+        item.el.style.transform = `translate3d(${dx}px, 0, 0)`;
+        shiftedSiblings.push(item.el);
+      }
+    }
   };
 
-  const swap = () => {
-    if (!state.active) return false;
-    state.sidecarPos = state.sidecarPos === 'top' ? 'bottom' : 'top';
-    saveState();
-    scheduleLayout(true);
-    return true;
-  };
-
-  const unsplit = () => {
-    clearPendingWarm();
-    hideSplitVisuals({ keepState: false });
-    return true;
-  };
-
-  const setRatio = (ratio) => {
-    const refs = getAuxRefs();
-    const headerRect = refs?.header?.getBoundingClientRect?.();
-    const shellRect = refs?.shell?.getBoundingClientRect?.();
-    const availH = headerRect && shellRect ? Math.max(0, shellRect.bottom - headerRect.bottom) : 0;
-    state.ratio = clampRatio(ratio, availH);
-    saveState();
-    if (state.active) scheduleLayout(true);
-    return state.ratio;
-  };
-
+  // ── Sash Resize Handler (rAF-Coalesced, Magnetic Detents, Zero Jitter) ────
   const onSashPointerDown = (ev) => {
     if (ev.button !== undefined && ev.button !== 0) return;
-    if (ev.target?.closest?.('.ag-ss-sash-btn')) return;
-    const refs = getAuxRefs();
-    if (!refs || !state.active) return;
-    const headerRect = refs.header.getBoundingClientRect?.();
-    const shellRect = refs.shell.getBoundingClientRect?.();
-    if (!headerRect || !shellRect) return;
-    const availH = Math.max(0, shellRect.bottom - headerRect.bottom);
-    if (availH <= SASH_H + 80) return;
+    const container = activeSplitContainerEl;
+    if (!container || !currentConvState.split) return;
+    const rect = container.getBoundingClientRect?.();
+    if (!rect || rect.height <= SASH_HIT_H + 80) return;
 
     ev.preventDefault?.();
     ev.stopPropagation?.();
     sashDrag = {
-      startY: ev.clientY,
-      bodyTop: headerRect.bottom,
-      availH,
-      startRatio: clampRatio(state.ratio, availH),
-      currentRatio: clampRatio(state.ratio, availH),
+      top: rect.top,
+      height: rect.height,
+      startRatio: clampRatio(currentConvState.ratio, rect.height),
+      currentRatio: clampRatio(currentConvState.ratio, rect.height),
+      pendingY: ev.clientY,
+      altKey: Boolean(ev.altKey),
+      dirty: false,
     };
     setHtmlAttr('data-ag-ss-dragging', '1');
+    setHtmlAttr('data-ag-cs-resizing', '1');
+    setDragShieldVisible(true, 'row-resize');
   };
 
-  const resolveDragPair = (refs, dragInfo) => {
-    const tabs = listAuxTabs(refs);
-    if (dragInfo.isSidecar) {
-      const pair =
-        (state.active && tabs.find((t) => t.id === state.nativeTabId && !t.isSidecar)) ||
-        tabs.find((t) => t.isActive && !t.isSidecar) ||
-        tabs.find((t) => !t.isSidecar) ||
-        null;
-      return pair;
+  const onSashKeyDown = (ev) => {
+    if (!currentConvState.split) return;
+    const step = ev.shiftKey ? 0.01 : 0.05;
+    if (ev.key === 'ArrowUp') {
+      ev.preventDefault?.();
+      setRatio(currentConvState.ratio - step);
+    } else if (ev.key === 'ArrowDown') {
+      ev.preventDefault?.();
+      setRatio(currentConvState.ratio + step);
+    } else if (ev.key === 'Home' || ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault?.();
+      setRatio(DEFAULT_RATIO);
     }
-    const pair =
-      (state.active && tabs.find((t) => t.id === state.sidecarTabId && t.isSidecar)) ||
-      tabs.find((t) => t.isActive && t.isSidecar) ||
-      tabs.find((t) => t.isSidecar) ||
-      null;
-    return pair;
+  };
+
+  const flushSashFrame = () => {
+    sashRafId = 0;
+    if (!sashDrag || !sashDrag.dirty) return;
+    const t0 = perfNow();
+    sashDrag.dirty = false;
+    const innerH = Math.max(1, sashDrag.height - SASH_HIT_H);
+    const rawRatio = (sashDrag.pendingY - sashDrag.top - SASH_HIT_H / 2) / innerH;
+    const nextRatio = applyMagneticDetent(rawRatio, sashDrag.height, sashDrag.altKey);
+    if (nextRatio !== sashDrag.currentRatio) {
+      sashDrag.currentRatio = nextRatio;
+      applyRatioToContainer(nextRatio);
+    }
+    recordSpan('auxSplit.sashFrame', t0);
+  };
+
+  const finishSashDrag = (commit) => {
+    if (!sashDrag) return;
+    if (sashRafId) {
+      try { cancelAnimationFrame(sashRafId); } catch {}
+      sashRafId = 0;
+    }
+    const nextRatio = commit ? sashDrag.currentRatio : sashDrag.startRatio;
+    sashDrag = null;
+    setDragShieldVisible(false);
+    setHtmlAttr('data-ag-ss-dragging', null);
+    setHtmlAttr('data-ag-cs-resizing', null);
+    currentConvState.ratio = clampRatio(nextRatio);
+    saveCurrentConvState();
+    applyRatioToContainer(currentConvState.ratio);
+    schedulePostCommitResize();
+  };
+
+  // ── Unified Tab Drag State Machine (Snapshot-Once, Zero-Reflow Hit-Test) ──
+  const snapshotDragGeometry = (container) => {
+    const containerRect = container.getBoundingClientRect();
+    const panes = [];
+    const paneIds = currentConvState.split ? ['top', 'bottom'] : ['top'];
+
+    for (let p = 0; p < paneIds.length; p += 1) {
+      const pid = paneIds[p];
+      const paneEl = pid === 'bottom'
+        ? container.querySelector?.('[data-ag-ss-pane="bottom"]')
+        : container.firstElementChild;
+      if (!paneEl) continue;
+      const paneRect = paneEl.getBoundingClientRect();
+      const stripEl = paneEl.querySelector?.('[data-side-panel-strip="true"]') || null;
+      const scrollerEl = paneEl.querySelector?.('[data-testid="side-panel-tab-strip-scroller"]') || null;
+      const stripRect = stripEl ? stripEl.getBoundingClientRect() : { left: paneRect.left, right: paneRect.right, top: paneRect.top, bottom: paneRect.top + 40, width: paneRect.width, height: 40 };
+      const tabEls = scrollerEl ? Array.from(scrollerEl.querySelectorAll('.agy-aux-tab')) : [];
+      const tabs = [];
+      for (let i = 0; i < tabEls.length; i += 1) {
+        const el = tabEls[i];
+        if (!el || isOwnNode(el)) continue;
+        const btn = el.querySelector?.('button[data-tab-id]') || el.querySelector?.('button');
+        const id = btn?.getAttribute?.('data-tab-id') || el.getAttribute?.('data-tab-id') || '';
+        if (!id) continue;
+        const r = el.getBoundingClientRect();
+        tabs.push({ id, el, left: r.left, right: r.right, midX: r.left + r.width / 2, width: r.width, height: r.height });
+      }
+      panes.push({
+        paneId: pid,
+        paneRect: { left: paneRect.left, right: paneRect.right, top: paneRect.top, bottom: paneRect.bottom, width: paneRect.width, height: paneRect.height },
+        stripRect: { left: stripRect.left, right: stripRect.right, top: stripRect.top, bottom: stripRect.bottom, width: stripRect.width, height: stripRect.height },
+        bodyTop: stripRect.bottom,
+        tabs,
+      });
+    }
+    return {
+      containerRect: { left: containerRect.left, right: containerRect.right, top: containerRect.top, bottom: containerRect.bottom, width: containerRect.width, height: containerRect.height },
+      panes,
+    };
+  };
+
+  const computeInsertIndex = (tabs, clientX, excludeTabId) => {
+    let idx = 0;
+    for (let i = 0; i < tabs.length; i += 1) {
+      if (tabs[i].id === excludeTabId) continue;
+      if (clientX > tabs[i].midX) idx += 1;
+    }
+    return idx;
+  };
+
+  const flushTabDragFrame = () => {
+    dragRafId = 0;
+    const d = tabDrag;
+    if (!d || d.mode === 'pending' || d.mode === 'settling') return;
+    const t0 = perfNow();
+
+    const cx = d.curX;
+    const cy = d.curY;
+    const vx = cx - d.prevX;
+    d.prevX = cx;
+    d.smoothVx = d.smoothVx * 0.65 + vx * 0.35;
+    const tilt = Math.max(-4, Math.min(4, d.smoothVx * 0.22));
+
+    // Move GPU ghost smoothly
+    if (ghostEl) {
+      const gx = cx - d.grabOffsetX;
+      const gy = cy - d.grabOffsetY;
+      ghostEl.style.transform = `translate3d(${Math.round(gx)}px, ${Math.round(gy)}px, 0) scale(1.03) rotate(${tilt.toFixed(2)}deg)`;
+    }
+
+    const geom = d.geom;
+    const cr = geom.containerRect;
+    const insideSidebarX = cx >= cr.left - 32 && cx <= cr.right + 32;
+    const insideSidebarY = cy >= cr.top - 24 && cy <= cr.bottom + 24;
+
+    if (!insideSidebarX || !insideSidebarY) {
+      d.dropAction = null;
+      clearSiblingShifts();
+      hideDropPreview();
+      recordSpan('auxSplit.dragFrame', t0);
+      return;
+    }
+
+    // Check if hovering any pane's tab strip first (reorder or cross-pane move)
+    let matchedStrip = null;
+    for (let i = 0; i < geom.panes.length; i += 1) {
+      const p = geom.panes[i];
+      if (cy >= p.stripRect.top - 8 && cy <= p.stripRect.bottom + 10) {
+        matchedStrip = p;
+        break;
+      }
+    }
+
+    if (matchedStrip) {
+      const isSameStrip = matchedStrip.paneId === d.fromPane;
+      const insertIdx = computeInsertIndex(matchedStrip.tabs, cx, isSameStrip ? d.tabId : '');
+      applySiblingParting(matchedStrip, d.tabId, d.originRect.width, insertIdx, isSameStrip);
+      if (isSameStrip) {
+        d.mode = 'reorder';
+        d.dropAction = { kind: 'reorder', paneId: matchedStrip.paneId, insertIndex: insertIdx };
+        hideDropPreview();
+      } else {
+        d.mode = 'detach';
+        d.dropAction = { kind: 'move-strip', targetPane: matchedStrip.paneId, insertIndex: insertIdx };
+        const sr = matchedStrip.stripRect;
+        updateDropPreview(
+          { left: sr.left + 4, top: sr.top + 3, width: sr.width - 8, height: Math.max(30, sr.height - 6) },
+          'strip',
+          `Move to ${matchedStrip.paneId} bar · ${d.label}`
+        );
+      }
+      recordSpan('auxSplit.dragFrame', t0);
+      return;
+    }
+
+    clearSiblingShifts();
+    d.mode = 'detach';
+
+    // Hovering sidebar body: vertical Top / Bottom docking zones
+    const pad = 6;
+    if (!currentConvState.split) {
+      const topStripBottom = geom.panes[0]?.bodyTop || cr.top + 40;
+      const bodyH = Math.max(40, cr.bottom - topStripBottom);
+      const halfH = Math.round(bodyH / 2);
+      const zone = cy < topStripBottom + halfH ? 'top' : 'bottom';
+      const rect = zone === 'top'
+        ? { left: cr.left + pad, top: topStripBottom + pad, width: cr.width - pad * 2, height: halfH - pad * 1.5 }
+        : { left: cr.left + pad, top: topStripBottom + halfH + pad * 0.5, width: cr.width - pad * 2, height: bodyH - halfH - pad * 1.5 };
+      d.dropAction = { kind: 'split', position: zone };
+      updateDropPreview(rect, zone, zone === 'top' ? `Split top · ${d.label}` : `Split bottom · ${d.label}`);
+    } else {
+      // Already split: dropping into the OTHER pane's body moves the tab there
+      let targetPane = null;
+      for (let i = 0; i < geom.panes.length; i += 1) {
+        const p = geom.panes[i];
+        if (cy >= p.paneRect.top && cy <= p.paneRect.bottom) {
+          targetPane = p;
+          break;
+        }
+      }
+      if (targetPane && targetPane.paneId !== d.fromPane) {
+        const pr = targetPane.paneRect;
+        const top = targetPane.bodyTop;
+        const rect = { left: pr.left + pad, top: top + pad, width: pr.width - pad * 2, height: Math.max(40, pr.bottom - top - pad * 2) };
+        d.dropAction = { kind: 'move-pane', targetPane: targetPane.paneId };
+        updateDropPreview(rect, targetPane.paneId, `Move to ${targetPane.paneId} pane · ${d.label}`);
+      } else {
+        d.dropAction = null;
+        hideDropPreview();
+      }
+    }
+
+    recordSpan('auxSplit.dragFrame', t0);
+  };
+
+  const enterActiveTabDrag = (d, ev) => {
+    const container = activeSplitContainerEl || getAuxContainerEl()?.container;
+    if (!container) {
+      tabDrag = null;
+      return;
+    }
+    d.geom = snapshotDragGeometry(container);
+    d.mode = Math.abs(ev.clientY - d.startY) >= DETACH_VERTICAL_PX ? 'detach' : 'reorder';
+    d.curX = ev.clientX;
+    d.curY = ev.clientY;
+    d.prevX = ev.clientX;
+
+    // Immediately mount full-viewport shield BEFORE pointer can cross into any iframe or WCV!
+    setHtmlAttr('data-ag-ss-tab-dragging', '1');
+    setDragShieldVisible(true, 'grabbing');
+    try { d.tabEl.setAttribute('data-ag-ss-dragging-source', '1'); } catch {}
+    mountTabGhost(d.tabEl, d.label, d.originRect);
+    flushTabDragFrame();
+  };
+
+  const commitReorderInSamePane = (paneId, tabId, insertIndex) => {
+    if (!hostBridge?.reduxStore || !currentPrimaryScope) return;
+    const scope = paneId === 'bottom'
+      ? buildBottomScope(currentConvState.convKey, currentPrimaryScope)
+      : currentPrimaryScope;
+    const st = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+    const slice = getPaneSlice(st, scope);
+    if (!slice?.tabs?.length) return;
+    const ids = slice.tabs.map((t) => t.id);
+    if (!ids.includes(tabId)) return;
+    const filtered = ids.filter((id) => id !== tabId);
+    const targetIdx = Math.max(0, Math.min(filtered.length, insertIndex));
+    filtered.splice(targetIdx, 0, tabId);
+    hostBridge.reduxStore.dispatch({
+      type: 'sidePanelV2/reorderTabs',
+      payload: { panelScope: scope, orderedTabIds: filtered },
+    });
+  };
+
+  const finishTabDrag = (commit) => {
+    const d = tabDrag;
+    if (!d) return;
+    tabDrag = null;
+    if (dragRafId) {
+      try { cancelAnimationFrame(dragRafId); } catch {}
+      dragRafId = 0;
+    }
+
+    const wasActive = d.mode !== 'pending';
+    try { d.tabEl?.removeAttribute?.('data-ag-ss-dragging-source'); } catch {}
+    clearSiblingShifts();
+    hideDropPreview();
+    setDragShieldVisible(false);
+    setHtmlAttr('data-ag-ss-tab-dragging', null);
+
+    if (!wasActive) return;
+
+    suppressNextClick = true;
+    if (suppressClickTimer) { try { clearTimeout(suppressClickTimer); } catch {} }
+    suppressClickTimer = setTimeout(() => { suppressNextClick = false; suppressClickTimer = 0; }, 220);
+
+    if (!commit || !d.dropAction) {
+      removeTabGhost(d.originRect);
+      return;
+    }
+
+    removeTabGhost(null);
+    const act = d.dropAction;
+    if (act.kind === 'split') {
+      activateSplit({ tabId: d.tabId, fromPane: d.fromPane, position: act.position });
+    } else if (act.kind === 'move-strip') {
+      moveTabBetweenPanes(d.tabId, d.fromPane, act.targetPane, act.insertIndex);
+      focusPane(act.targetPane);
+    } else if (act.kind === 'move-pane') {
+      moveTabBetweenPanes(d.tabId, d.fromPane, act.targetPane);
+      focusPane(act.targetPane);
+    } else if (act.kind === 'reorder') {
+      commitReorderInSamePane(act.paneId, d.tabId, act.insertIndex);
+    }
+  };
+
+  // ── Global Event Listeners (Lightweight, Scoped, Zero transitionend) ──────
+  const findPaneIdForNode = (el) => {
+    if (!el?.closest) return null;
+    if (el.closest('[data-ag-ss-pane="bottom"]')) return 'bottom';
+    if (el.closest('[data-ag-ss-pane="top"]') || el.closest('[data-testid="aux-pane-split"]')) return 'top';
+    return null;
   };
 
   const onPointerDown = (ev) => {
     if (!enabled || destroyed) return;
-    if (ev.button !== undefined && ev.button !== 0) return;
     const target = ev.target;
     if (!target || isOwnNode(target)) return;
+
+    // Track focused pane on any click inside Top or Bottom pane
+    if (currentConvState.split) {
+      const hitPane = findPaneIdForNode(target);
+      if (hitPane) focusPane(hitPane);
+    }
+
+    // Handle middle-click close on bottom pane tabs
+    if (ev.button === 1) {
+      const tabEl = target.closest?.('.agy-aux-tab');
+      if (tabEl && tabEl.closest?.('[data-ag-ss-pane="bottom"]')) {
+        const btn = tabEl.querySelector?.('button[data-tab-id]');
+        const tabId = btn?.getAttribute?.('data-tab-id') || '';
+        if (tabId) {
+          ev.preventDefault?.();
+          ev.stopPropagation?.();
+          closeTabInBottomPane(tabId);
+        }
+      }
+      return;
+    }
+
+    if (ev.button !== undefined && ev.button !== 0) return;
+
     const tabEl = target.closest?.('.agy-aux-tab');
     if (!tabEl) return;
     const scroller = tabEl.closest?.('[data-testid="side-panel-tab-strip-scroller"]');
     if (!scroller) return;
-    // Ignore close button inside a tab wrapper
+
+    // Ignore close button inside tab wrapper (handled in click capture for bottom pane)
     const innerBtn = target.closest?.('button');
     if (innerBtn) {
       const mainBtn = tabEl.querySelector?.('button[data-tab-id]');
@@ -904,86 +2321,72 @@
       const aria = String(innerBtn.getAttribute?.('aria-label') || '');
       if (/\bclose\b/i.test(aria)) return;
     }
-    const refs = getAuxRefs();
-    if (!refs || !refs.scroller.contains?.(tabEl)) return;
-    const info = listAuxTabs(refs).find((t) => t.el === tabEl);
-    if (!info) return;
+
+    const mainBtn = tabEl.querySelector?.('button[data-tab-id]') || tabEl.querySelector?.('button');
+    const tabId = mainBtn?.getAttribute?.('data-tab-id') || tabEl.getAttribute?.('data-tab-id') || '';
+    if (!tabId) return;
+
+    const fromPane = tabEl.closest?.('[data-ag-ss-pane="bottom"]') ? 'bottom' : 'top';
+    const rect = tabEl.getBoundingClientRect?.() || { left: ev.clientX - 40, top: ev.clientY - 14, width: 110, height: 28 };
+    const label = String(mainBtn?.getAttribute?.('title') || tabEl.getAttribute?.('title') || tabEl.textContent || tabId)
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Prevent Antigravity's native qte drag handler from spawning a duplicate drag overlay
+    // while keeping normal click selection 100% intact.
+    ev.stopPropagation?.();
 
     tabDrag = {
-      tabId: info.id,
-      label: info.label,
-      isSidecar: info.isSidecar,
+      mode: 'pending',
+      tabId,
+      fromPane,
+      tabEl,
+      label,
       startX: ev.clientX,
       startY: ev.clientY,
-      active: false,
-      canDrop: false,
-      dropZone: null,
-      pairTabId: '',
-      pairLabel: '',
+      curX: ev.clientX,
+      curY: ev.clientY,
+      prevX: ev.clientX,
+      smoothVx: 0,
+      grabOffsetX: ev.clientX - rect.left,
+      grabOffsetY: ev.clientY - rect.top,
+      originRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      geom: null,
+      dropAction: null,
     };
   };
 
   const onPointerMove = (ev) => {
     if (sashDrag) {
       ev.preventDefault?.();
-      const innerH = Math.max(1, sashDrag.availH - SASH_H);
-      const nextRatio = clampRatio((ev.clientY - sashDrag.bodyTop - SASH_H / 2) / innerH, sashDrag.availH);
-      if (nextRatio !== sashDrag.currentRatio) {
-        sashDrag.currentRatio = nextRatio;
-        scheduleLayout(true);
+      sashDrag.pendingY = ev.clientY;
+      sashDrag.altKey = Boolean(ev.altKey);
+      sashDrag.dirty = true;
+      if (!sashRafId) {
+        sashRafId = typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame(flushSashFrame)
+          : setTimeout(flushSashFrame, 16);
       }
       return;
     }
     if (!tabDrag || !enabled || destroyed) return;
-    const refs = getAuxRefs();
-    if (!refs) {
-      hideDropOverlay();
-      tabDrag.active = false;
-      tabDrag.dropZone = null;
-      return;
-    }
-    const auxRect = refs.auxPane.getBoundingClientRect?.();
-    const headerRect = refs.header.getBoundingClientRect?.();
-    if (!rectVisible(auxRect) || !headerRect) {
-      hideDropOverlay();
-      return;
-    }
-    const dy = ev.clientY - tabDrag.startY;
-    const insideX = ev.clientX >= auxRect.left - 24 && ev.clientX <= auxRect.right + 24;
-    const belowHeader = ev.clientY > headerRect.bottom + DRAG_HEADER_MARGIN_PX;
-    if (!insideX || !belowHeader || (!tabDrag.active && dy < DRAG_VERTICAL_MIN_PX)) {
-      if (tabDrag.active) {
-        hideDropOverlay();
-        tabDrag.active = false;
-        tabDrag.dropZone = null;
-      }
+
+    if (tabDrag.mode === 'pending') {
+      const dx = ev.clientX - tabDrag.startX;
+      const dy = ev.clientY - tabDrag.startY;
+      if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return;
+      enterActiveTabDrag(tabDrag, ev);
       return;
     }
 
-    const pair = resolveDragPair(refs, tabDrag);
-    const paneH = Math.max(1, auxRect.bottom - headerRect.bottom);
-    const zone = ev.clientY < headerRect.bottom + paneH / 2 ? 'top' : 'bottom';
-    tabDrag.active = true;
-    tabDrag.dropZone = zone;
-    tabDrag.canDrop = Boolean(pair);
-    tabDrag.pairTabId = pair?.id || '';
-    tabDrag.pairLabel = pair?.label || '';
-
-    const msg = pair
-      ? `Split ${zone} · ${tabDrag.label}`
-      : 'Open a plugin tab (e.g. Usage Monitor) alongside a native tab to split';
-    showDropOverlay(auxRect, headerRect.bottom, zone, tabDrag.canDrop, msg);
-  };
-
-  const finishSashDrag = (commit) => {
-    if (!sashDrag) return;
-    const nextRatio = commit ? sashDrag.currentRatio : sashDrag.startRatio;
-    sashDrag = null;
-    setHtmlAttr('data-ag-ss-dragging', null);
-    state.ratio = clampRatio(nextRatio);
-    saveState();
-    scheduleLayout(true);
-    dispatchWindowResize();
+    ev.preventDefault?.();
+    tabDrag.curX = ev.clientX;
+    tabDrag.curY = ev.clientY;
+    if (!dragRafId) {
+      dragRafId = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(flushTabDragFrame)
+        : setTimeout(flushTabDragFrame, 16);
+    }
   };
 
   const onPointerUp = (ev) => {
@@ -991,88 +2394,106 @@
       finishSashDrag(ev.type !== 'pointercancel');
       return;
     }
-    if (!tabDrag) return;
-    const d = tabDrag;
-    tabDrag = null;
-    hideDropOverlay();
+    if (tabDrag) {
+      finishTabDrag(ev.type === 'pointerup');
+    }
+  };
 
-    if (ev.type === 'pointerup' && d.active && d.canDrop && d.dropZone && d.pairTabId) {
-      suppressClickUntil = Date.now() + 320;
-      if (d.isSidecar) {
-        activateSplit({ sidecarTabId: d.tabId, nativeTabId: d.pairTabId, sidecarPos: d.dropZone });
-      } else {
-        activateSplit({
-          sidecarTabId: d.pairTabId,
-          nativeTabId: d.tabId,
-          sidecarPos: d.dropZone === 'top' ? 'bottom' : 'top',
-        });
-      }
+  const onDragStart = (ev) => {
+    if (!enabled || destroyed) return;
+    if (tabDrag || ev.target?.closest?.('.agy-aux-tab')) {
+      ev.preventDefault?.();
     }
   };
 
   const onDocClickCapture = (ev) => {
-    if (allowInternalTabClick || !enabled || destroyed) return;
-    if (Date.now() < suppressClickUntil) {
-      const target = ev.target;
-      if (target?.closest?.('.agy-aux-tab')) {
+    if (!enabled || destroyed) return;
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      if (ev.target?.closest?.('.agy-aux-tab')) {
         ev.preventDefault?.();
         ev.stopPropagation?.();
         ev.stopImmediatePropagation?.();
       }
       return;
     }
-    if (!state.active) return;
+
+    // Intercept Close ('x') button clicks on Bottom Pane tabs (host OGd targets Top Pane)
+    // and on the LAST tab of Top Pane while split is active (promote Bottom -> Top instead of closing sidebar).
     const target = ev.target;
     if (!target || isOwnNode(target)) return;
     const tabEl = target.closest?.('.agy-aux-tab');
     if (!tabEl) return;
-    const refs = getAuxRefs();
-    if (!refs || !refs.scroller.contains?.(tabEl)) return;
-    // Allow close button clicks through
     const innerBtn = target.closest?.('button');
     const mainBtn = tabEl.querySelector?.('button[data-tab-id]');
-    if (innerBtn && mainBtn && innerBtn !== mainBtn) return;
+    if (!innerBtn || !mainBtn || innerBtn === mainBtn) return;
+    const aria = String(innerBtn.getAttribute?.('aria-label') || '');
+    const title = String(innerBtn.getAttribute?.('title') || '');
+    const isCloseBtn = /\bclose\b/i.test(aria) || /\bclose\b/i.test(title) || Boolean(innerBtn.closest?.('.agy-hover-actions'));
+    if (!isCloseBtn) return;
+    const tabId = mainBtn.getAttribute?.('data-tab-id') || '';
+    if (!tabId) return;
 
-    const info = listAuxTabs(refs).find((t) => t.el === tabEl);
-    if (!info) return;
+    if (target.closest?.('[data-ag-ss-pane="bottom"]')) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      ev.stopImmediatePropagation?.();
+      closeTabInBottomPane(tabId);
+      return;
+    }
 
-    if (info.isSidecar) {
-      if (info.id === state.sidecarTabId) {
-        // Sidecar is already displayed in its split half; keep native pane mounted and focus the iframe.
-        ev.preventDefault?.();
-        ev.stopPropagation?.();
-        ev.stopImmediatePropagation?.();
-        try { stampedSlotEl?.querySelector?.('iframe')?.focus?.(); } catch {}
-      } else {
-        // Switching to a different sidecar tab exits split cleanly.
-        unsplit();
+    if (currentConvState.split && target.closest?.('[data-ag-ss-pane="top"]') && getPaneTabCount('top') <= 1 && getPaneTabCount('bottom') > 0) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      ev.stopImmediatePropagation?.();
+      if (isTerminalTabId(tabId)) {
+        const ts = hostBridge?.realTerminalStore;
+        const gKey = getTerminalKeyFromTabId(tabId);
+        if (ts) {
+          try {
+            const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(ts.processesById.values());
+            for (let i = 0; i < raw.length; i += 1) {
+              const proc = raw[i]?.proc;
+              if (proc && (resolveTerminalGroupKey(ts, proc) === gKey || proc.terminalId === gKey)) {
+                try { ts.detach?.(proc.terminalId); } catch {}
+                try { proc.dispose?.(); } catch {}
+              }
+            }
+          } catch {}
+          fireTerminalListsChanged(ts);
+        }
+      } else if (hostBridge?.reduxStore && currentPrimaryScope) {
+        hostBridge.reduxStore.dispatch({
+          type: 'sidePanelV2/clearContent',
+          payload: { panelScope: currentPrimaryScope, tabId, recordClosed: true },
+        });
       }
-    } else if (info.id !== state.nativeTabId) {
-      state.nativeTabId = info.id;
-      saveState();
-      scheduleLayout();
+      collapseSplit({ migrateTabs: true });
     }
   };
 
   const onKeyDown = (ev) => {
     if (ev.key !== 'Escape') return;
-    if (sashDrag) {
-      finishSashDrag(false);
-    } else if (tabDrag) {
-      tabDrag = null;
-      hideDropOverlay();
-    }
+    if (sashDrag) finishSashDrag(false);
+    else if (tabDrag) finishTabDrag(false);
   };
 
-  const onWinResize = () => {
-    if (state.active) scheduleLayout();
-  };
-
-  const onTransitionEnd = (ev) => {
-    if (!state.active) return;
-    const prop = String(ev.propertyName || '');
-    if (prop === 'width' || prop === 'height' || prop === 'flex-basis' || prop === 'transform') {
-      scheduleLayout();
+  const onWindowBlur = () => {
+    if (sashDrag) finishSashDrag(false);
+    if (tabDrag) finishTabDrag(false);
+    // Detect focus entering a sidecar iframe in Top or Bottom pane
+    if (currentConvState.split) {
+      setTimeout(() => {
+        try {
+          const ae = docOf()?.activeElement;
+          if (ae && ae.tagName === 'IFRAME') {
+            const r = ae.getBoundingClientRect?.();
+            const bot = activeSplitContainerEl?.querySelector?.('[data-ag-ss-pane="bottom"]')?.getBoundingClientRect?.();
+            if (r && bot && r.top >= bot.top - 4) focusPane('bottom');
+            else focusPane('top');
+          }
+        } catch {}
+      }, 0);
     }
   };
 
@@ -1085,11 +2506,11 @@
     D.addEventListener('pointermove', onPointerMove, true);
     D.addEventListener('pointerup', onPointerUp, true);
     D.addEventListener('pointercancel', onPointerUp, true);
+    D.addEventListener('dragstart', onDragStart, true);
     D.addEventListener('click', onDocClickCapture, true);
     D.addEventListener('keydown', onKeyDown, true);
-    D.addEventListener('transitionend', onTransitionEnd, true);
     if (W && typeof W.addEventListener === 'function') {
-      W.addEventListener('resize', onWinResize);
+      W.addEventListener('blur', onWindowBlur);
     }
     listenersBound = true;
   };
@@ -1103,74 +2524,53 @@
       D.removeEventListener('pointermove', onPointerMove, true);
       D.removeEventListener('pointerup', onPointerUp, true);
       D.removeEventListener('pointercancel', onPointerUp, true);
+      D.removeEventListener('dragstart', onDragStart, true);
       D.removeEventListener('click', onDocClickCapture, true);
       D.removeEventListener('keydown', onKeyDown, true);
-      D.removeEventListener('transitionend', onTransitionEnd, true);
     }
     if (W && typeof W.removeEventListener === 'function') {
-      W.removeEventListener('resize', onWinResize);
+      W.removeEventListener('blur', onWindowBlur);
     }
     listenersBound = false;
   };
 
-  const isRelevantMutation = (m) => {
-    const t = m?.target;
-    if (!t || isOwnNode(t)) return false;
-    const tid = t.getAttribute?.('data-testid') || '';
-    if (tid === 'sidecar-iframe-slot' || tid === 'side-panel-tab-strip-scroller' || tid === 'aux-pane-split') {
-      return true;
-    }
-    if (t.closest?.('[data-testid="side-panel-tab-strip-scroller"], [data-testid="sidecar-iframe-slot"]')) {
-      return true;
-    }
-    if (stampedBodyEl && t === stampedBodyEl.parentElement) return true;
-    // Also detect newly added or removed aux pane / sidecar slot / tab nodes
-    const checkNodes = (list) => {
-      if (!list) return false;
-      for (let i = 0; i < list.length; i += 1) {
-        const n = list[i];
-        if (!n || n.nodeType !== 1 || isOwnNode(n)) continue;
-        const nt = n.getAttribute?.('data-testid') || '';
-        if (nt === 'sidecar-iframe-slot' || nt === 'aux-pane-split' || nt === 'side-panel-tab-strip-scroller') return true;
-        if (n.classList?.contains?.('agy-aux-tab')) return true;
-        if (n.querySelector?.('[data-testid="sidecar-iframe-slot"], [data-testid="side-panel-tab-strip-scroller"], .agy-aux-tab')) return true;
+  // ── Shallow Scoped Observer on aux-pane-split ONLY (Zero document.body!) ──
+  const attachAuxSplitObserver = () => {
+    if (auxSplitObserver || typeof MutationObserver !== 'function') return;
+    const roots = getAuxPaneRoot();
+    if (!roots?.split) {
+      if (!retryMountTimer && !destroyed && enabled) {
+        retryMountTimer = setTimeout(() => {
+          retryMountTimer = 0;
+          if (!destroyed && enabled) {
+            attachAuxSplitObserver();
+            scheduleLayout();
+          }
+        }, 400);
       }
-      return false;
-    };
-    return checkNodes(m.addedNodes) || checkNodes(m.removedNodes);
-  };
-
-  const startObserver = () => {
-    if (docObserver || typeof MutationObserver !== 'function') return;
-    const D = docOf();
-    if (!D?.body) return;
-    docObserver = new MutationObserver((mutations) => {
-      if (destroyed || !enabled || !state.active) return;
-      for (let i = 0; i < mutations.length; i += 1) {
-        if (isRelevantMutation(mutations[i])) {
-          scheduleLayout();
-          return;
-        }
-      }
+      return;
+    }
+    // Observe ONLY direct childList of aux-pane-split (subtree: false -> near-zero cost!)
+    auxSplitObserver = new MutationObserver(() => {
+      if (destroyed || !enabled) return;
+      scheduleLayout();
     });
     try {
-      docObserver.observe(D.body, { childList: true, subtree: true });
+      auxSplitObserver.observe(roots.split, { childList: true, subtree: false });
     } catch {}
   };
 
   const teardownObservers = () => {
-    try { docObserver?.disconnect?.(); } catch {}
-    docObserver = null;
-    try { slotObserver?.disconnect?.(); } catch {}
-    slotObserver = null;
-    observedSlotEl = null;
-    try { resizeObserver?.disconnect?.(); } catch {}
-    resizeObserver = null;
-    observedTargets = [];
+    if (retryMountTimer) { try { clearTimeout(retryMountTimer); } catch {} retryMountTimer = 0; }
+    try { auxSplitObserver?.disconnect?.(); } catch {}
+    auxSplitObserver = null;
+    try { bodyResizeObserver?.disconnect?.(); } catch {}
+    bodyResizeObserver = null;
+    observedResizeEls = [];
   };
 
-  const teardown = () => {
-    clearPendingWarm();
+  // ── Lifecycle: sync / teardown / destroy ──────────────────────────────────
+  const teardown = ({ migrateTabs = true } = {}) => {
     if (layoutRafId) {
       try {
         if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRafId);
@@ -1178,24 +2578,60 @@
       } catch {}
       layoutRafId = 0;
     }
-    if (resizeTimerId) {
-      try { clearTimeout(resizeTimerId); } catch {}
-      resizeTimerId = 0;
-    }
+    if (dragRafId) { try { cancelAnimationFrame(dragRafId); } catch {} dragRafId = 0; }
+    if (sashRafId) { try { cancelAnimationFrame(sashRafId); } catch {} sashRafId = 0; }
+    if (postCommitResizeTimer) { try { clearTimeout(postCommitResizeTimer); } catch {} postCommitResizeTimer = 0; }
+    if (suppressClickTimer) { try { clearTimeout(suppressClickTimer); } catch {} suppressClickTimer = 0; }
+
     tabDrag = null;
     sashDrag = null;
-    hideDropOverlay();
-    hideSplitVisuals({ keepState: true });
-    setHtmlAttr('data-ag-ss-dragging', null);
-    setHtmlAttr('data-ag-ss-tab-dragging', null);
+    suppressNextClick = false;
+    clearSiblingShifts();
+    hideDropPreview();
+    removeTabGhost(null);
+    setDragShieldVisible(false);
+
+    if (migrateTabs && currentConvState.split) {
+      migrateBottomTabsToTop();
+    }
+
+    unhookTerminalStore();
+    unpatchGzeFiber();
     teardownObservers();
     unbindListeners();
-    try { sashEl?.remove?.(); } catch {}
-    try { dropEl?.remove?.(); } catch {}
-    sashEl = null;
+
+    if (activeSplitContainerEl) {
+      try {
+        activeSplitContainerEl.removeAttribute('data-ag-ss-split');
+        activeSplitContainerEl.removeAttribute('data-ag-ss-focused');
+        activeSplitContainerEl.style?.removeProperty?.('--ag-ss-ratio');
+        activeSplitContainerEl.style?.removeProperty?.('--ag-ss-top-pct');
+        activeSplitContainerEl.style?.removeProperty?.('--ag-ss-bot-pct');
+        activeSplitContainerEl.firstElementChild?.removeAttribute?.('data-ag-ss-pane');
+      } catch {}
+      activeSplitContainerEl = null;
+    }
+
+    for (const node of [shieldEl, dropEl, ghostEl, topActionBtnHost, bottomActionBtnHost]) {
+      try { node?.remove?.(); } catch {}
+    }
+    shieldEl = null;
     dropEl = null;
     dropZoneEl = null;
     dropBadgeEl = null;
+    dropIconEl = null;
+    dropTextEl = null;
+    ghostEl = null;
+    topActionBtnHost = null;
+    bottomActionBtnHost = null;
+    cachedAuxSplitEl = null;
+    lastSashRatio = -1;
+    lastConvKey = '';
+
+    setHtmlAttr('data-ag-ss-active', null);
+    setHtmlAttr('data-ag-ss-dragging', null);
+    setHtmlAttr('data-ag-ss-tab-dragging', null);
+    setHtmlAttr('data-ag-cs-resizing', null);
     enabled = false;
   };
 
@@ -1203,56 +2639,70 @@
     if (destroyed) return;
     const wantOn = !cfg || cfg.auxSplit !== 'off';
     if (!wantOn) {
-      teardown();
+      teardown({ migrateTabs: true });
       setHtmlAttr('data-ag-cs-aux-split', 'off');
       return;
     }
     if (!enabled) {
       enabled = true;
-      loadState();
+      activateConvState(buildConvKey(currentPrimaryScope));
       bindListeners();
-      startObserver();
+      attachAuxSplitObserver();
     }
     setHtmlAttr('data-ag-cs-aux-split', 'on');
+    patchGzeFiber();
     scheduleLayout();
   };
 
   const destroy = () => {
-    teardown();
+    destroyed = true;
+    teardown({ migrateTabs: true });
     setHtmlAttr('data-ag-cs-aux-split', null);
   };
 
-  const getState = () => ({ ...state });
+  const getState = () => ({
+    active: Boolean(currentConvState.split),
+    convKey: currentConvState.convKey,
+    ratio: currentConvState.ratio,
+    focusedPane: currentConvState.focusedPane,
+    bottomTerminals: Array.from(bottomTerminalSet),
+  });
 
   const getDebugState = () => ({
     enabled,
     destroyed,
-    layoutApplied: lastLayoutApplied,
-    state: { ...state },
-    hasSash: Boolean(sashEl && sashEl.isConnected !== false),
-    hasDrop: Boolean(dropEl && dropEl.isConnected !== false),
-    sashVisible: Boolean(sashEl && !sashEl.hidden),
-    draggingTab: Boolean(tabDrag?.active),
+    hostBridged: Boolean(hostBridge?.gzeFiber?.type?.__agPrismWrapped),
+    controllerMounted: Boolean(activeController),
+    hasRouterProxy: Boolean(cachedPane2RouterProxy),
+    hasTerminalProxy: Boolean(cachedPane2TermProxy),
+    state: getState(),
+    draggingTab: Boolean(tabDrag && tabDrag.mode !== 'pending'),
     draggingSash: Boolean(sashDrag),
-    stampedBody: Boolean(stampedBodyEl),
-    stampedSlot: Boolean(stampedSlotEl),
+    hasShield: Boolean(shieldEl && !shieldEl.hidden),
+    hasDrop: Boolean(dropEl && !dropEl.hidden),
+    hasGhost: Boolean(ghostEl && ghostEl.isConnected !== false),
   });
 
   const api = {
     sync,
-    destroy() {
-      destroyed = true;
-      destroy();
-    },
+    destroy,
     split: activateSplit,
-    swap,
     unsplit,
+    swap,
     setRatio,
+    focusPane,
+    moveTab: moveTabBetweenPanes,
+    closeBottomTab: closeTabInBottomPane,
     getState,
     getDebugState,
-    // Expose pure helpers for unit tests
+    // Pure helpers exposed for unit tests
     _clampRatio: clampRatio,
+    _applyMagneticDetent: applyMagneticDetent,
     _parseSidecarTabId: parseSidecarTabId,
+    _normalizeSidecarUrl: normalizeSidecarUrl,
+    _buildConvKey: buildConvKey,
+    _buildBottomScope: buildBottomScope,
+    _AuxSplitController: AuxSplitController,
   };
 
   G.__agPrismAuxSplit = api;

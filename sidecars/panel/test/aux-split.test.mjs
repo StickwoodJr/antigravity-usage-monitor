@@ -16,7 +16,8 @@ import { buildPrismChannel1Expression } from '../prism/prism-bundler.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AUX_SPLIT_PATH = path.resolve(__dirname, '../prism/aux-split.js');
-const STORAGE_KEY = 'ag-prism:aux-split.v1';
+const STORAGE_KEY_V2 = 'ag-prism:aux-split.v2';
+const LEGACY_STORAGE_KEY_V1 = 'ag-prism:aux-split.v1';
 
 function createStorageMock() {
   const map = new Map();
@@ -28,16 +29,103 @@ function createStorageMock() {
   };
 }
 
+function createMockSidePanelRedux(initialConvId = 'conv-aaa', initialTabs = []) {
+  const state = {
+    sidePanelV2: {
+      conversationPanes: {
+        [initialConvId]: {
+          tabs: initialTabs.map((t) => ({ ...t })),
+          activeTabId: initialTabs[0]?.id || 'newTab__empty',
+          tabOrder: initialTabs.map((t) => t.id),
+        },
+      },
+      customViewPanes: {},
+    },
+  };
+  const listeners = new Set();
+  const actions = [];
+
+  const getPane = (scope, create = false) => {
+    const key = scope.kind === 'customView' ? scope.viewId : scope.cascadeId;
+    const bag = scope.kind === 'customView' ? state.sidePanelV2.customViewPanes : state.sidePanelV2.conversationPanes;
+    if (!bag[key] && create) bag[key] = { tabs: [], activeTabId: 'newTab__empty', tabOrder: [] };
+    return bag[key] || null;
+  };
+
+  return {
+    actions,
+    getState: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    dispatch(action) {
+      actions.push(action);
+      const p = action?.payload || {};
+      let mutated = false;
+      if (action?.type === 'sidePanelV2/setContent' && p.panelScope) {
+        const pane = getPane(p.panelScope, true);
+        const idx = pane.tabs.findIndex((t) => t.id === p.tabId);
+        const nextTab = { id: p.tabId, content: p.content };
+        if (idx >= 0) pane.tabs[idx] = nextTab;
+        else pane.tabs.push(nextTab);
+        if (!p.background) pane.activeTabId = p.tabId;
+        pane.tabOrder = pane.tabs.map((t) => t.id);
+        mutated = true;
+      } else if (action?.type === 'sidePanelV2/clearContent' && p.panelScope) {
+        const pane = getPane(p.panelScope, false);
+        if (pane) {
+          pane.tabs = pane.tabs.filter((t) => t.id !== p.tabId);
+          pane.tabOrder = pane.tabs.map((t) => t.id);
+          if (pane.activeTabId === p.tabId) pane.activeTabId = pane.tabs[0]?.id || 'newTab__empty';
+          mutated = true;
+        }
+      } else if (action?.type === 'sidePanelV2/setActiveTab' && p.panelScope) {
+        const pane = getPane(p.panelScope, true);
+        pane.activeTabId = p.tabId;
+        mutated = true;
+      } else if (action?.type === 'sidePanelV2/openNewTabView' && p.panelScope) {
+        const pane = getPane(p.panelScope, true);
+        pane.activeTabId = 'newTab__empty';
+        mutated = true;
+      } else if (action?.type === 'sidePanelV2/reorderTabs' && p.panelScope) {
+        const pane = getPane(p.panelScope, false);
+        if (pane && Array.isArray(p.orderedTabIds)) {
+          const order = new Map(p.orderedTabIds.map((id, idx) => [id, idx]));
+          pane.tabs.sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999));
+          pane.tabOrder = pane.tabs.map((t) => t.id);
+          mutated = true;
+        }
+      } else if (action?.type === 'sidePanelV2/clearTree' && p.panelScope) {
+        const key = p.panelScope.kind === 'customView' ? p.panelScope.viewId : p.panelScope.cascadeId;
+        const bag = p.panelScope.kind === 'customView' ? state.sidePanelV2.customViewPanes : state.sidePanelV2.conversationPanes;
+        delete bag[key];
+        mutated = true;
+      }
+      if (mutated) {
+        state.sidePanelV2 = {
+          ...state.sidePanelV2,
+          conversationPanes: { ...state.sidePanelV2.conversationPanes },
+          customViewPanes: { ...state.sidePanelV2.customViewPanes },
+        };
+      }
+      for (const fn of [...listeners]) fn();
+    },
+  };
+}
+
 function mountAuxSplitSandbox({
   host = '127.0.0.1:45929',
-  activeTab = 'terminal', // 'terminal' | 'usage'
-  mountSlotInitially = true,
-  secondSidecar = false,
-  sidecarOnly = false,
-  terminalOnly = false,
+  cascadeId = 'conv-aaa',
+  initialTabs = [
+    { id: 'file__src/index.ts', content: { type: 'fileView', fileView: { fileUri: 'file:///src/index.ts' } } },
+    { id: 'review', content: { type: 'reviewChanges', reviewChanges: { cascadeId: 'conv-aaa' } } },
+  ],
+  initialTerminals = [],
   auxWidth = 584,
-  auxHeight = 757,
-  initialStorage = null,
+  auxHeight = 760,
+  initialStorageV2 = null,
+  initialStorageV1 = null,
 } = {}) {
   const { body, document, docListeners } = createMockDom({
     onCreateElement(node) {
@@ -55,20 +143,7 @@ function mountAuxSplitSandbox({
         propMap.delete(k);
         delete node.style[k];
       };
-      node.click = () => {
-        const ev = {
-          type: 'click',
-          button: 0,
-          target: node,
-          defaultPrevented: false,
-          propagationStopped: false,
-          preventDefault() { this.defaultPrevented = true; },
-          stopPropagation() { this.propagationStopped = true; },
-          stopImmediatePropagation() { this.propagationStopped = true; },
-        };
-        node.dispatchEvent(ev);
-        return ev;
-      };
+      node.cloneNode = () => document.createElement(node.tagName || 'div');
     },
   });
 
@@ -86,153 +161,344 @@ function mountAuxSplitSandbox({
     return node;
   };
 
-  // Build exact live Antigravity aux-pane-split DOM hierarchy
-  const sheet = document.createElement('div');
-  sheet.className = 'agy-sheet';
-  sheet.setRect({ left: 257, right: 1440, top: 0, bottom: auxHeight, width: 1183, height: auxHeight });
-
-  const split = document.createElement('div');
-  split.setAttribute('data-testid', 'aux-pane-split');
-  split.setRect({ left: 257, right: 1440, top: 0, bottom: auxHeight, width: 1183, height: auxHeight });
-
-  const leftChat = document.createElement('div');
-  leftChat.setRect({ left: 257, right: 848, top: 0, bottom: auxHeight, width: 591, height: auxHeight });
-
-  const sashNative = document.createElement('div');
-  sashNative.setAttribute('data-testid', 'aux-pane-sash');
-
-  const auxPane = document.createElement('div');
-  auxPane.setRect({ left: 849, right: 849 + auxWidth, top: 0, bottom: auxHeight, width: auxWidth, height: auxHeight });
-
-  const shell = document.createElement('div');
-  shell.className = 'h-full w-full flex flex-col browser-hole-ancestor';
-  shell.setRect({ left: 849, right: 849 + auxWidth, top: 0, bottom: auxHeight - 8, width: auxWidth, height: auxHeight - 8 });
-
-  const header = document.createElement('div');
-  header.className = 'agy-layout-vars shrink-0 flex items-center gap-0.5 border-b pl-1.5 pr-20';
-  header.setRect({ left: 849, right: 849 + auxWidth, top: 0, bottom: 40, width: auxWidth, height: 40 });
-
-  const scroller = document.createElement('div');
-  scroller.setAttribute('data-testid', 'side-panel-tab-strip-scroller');
-  scroller.setRect({ left: 855, right: 1200, top: 2, bottom: 38, width: 345, height: 36 });
-
-  const bodyEl = enhanceStyle(document.createElement('div'));
-  bodyEl.className = 'flex-grow basis-0 overflow-hidden';
-  bodyEl.setRect({ left: 849, right: 849 + auxWidth, top: 40, bottom: auxHeight - 8, width: auxWidth, height: auxHeight - 48 });
-
-  header.appendChild(scroller);
-  shell.appendChild(header);
-  shell.appendChild(bodyEl);
-  auxPane.appendChild(shell);
-  split.appendChild(leftChat);
-  split.appendChild(sashNative);
-  split.appendChild(auxPane);
-  sheet.appendChild(split);
-
-  const slotHost = document.createElement('div');
-  slotHost.className = 'absolute inset-0 pointer-events-none overflow-clip z-20';
-  slotHost.setRect({ left: 257, right: 1440, top: 0, bottom: auxHeight, width: 1183, height: auxHeight });
-  sheet.appendChild(slotHost);
-  body.appendChild(sheet);
-
-  let currentActive = activeTab;
-  let slotEl = null;
-  let iframeFocused = false;
-  const tabRecords = {};
-  const tabClicks = [];
-
-  const mountSlot = (src = 'http://127.0.0.1:37441/?conversationId=abc', title = 'Usage Monitor') => {
-    if (slotEl) return slotEl;
-    slotEl = enhanceStyle(document.createElement('div'));
-    slotEl.setAttribute('data-testid', 'sidecar-iframe-slot');
-    slotEl.offsetParent = slotHost;
-    slotEl.setRect({ left: 849, right: 849 + auxWidth, top: 40, bottom: auxHeight - 8, width: auxWidth, height: auxHeight - 48 });
-    const iframe = document.createElement('iframe');
-    iframe.setAttribute('data-testid', 'sidecar-iframe');
-    iframe.setAttribute('src', src);
-    iframe.setAttribute('title', title);
-    iframe.focus = () => { iframeFocused = true; };
-    slotEl.appendChild(iframe);
-    slotHost.appendChild(slotEl);
-    return slotEl;
-  };
-
-  if (mountSlotInitially && !terminalOnly) {
-    mountSlot();
+  // Track MutationObserver registrations to assert zero document.body subtree observers
+  const moObservations = [];
+  class TrackingMO {
+    constructor(cb) { this.cb = cb; }
+    observe(target, opts) { moObservations.push({ target, opts }); }
+    disconnect() {}
   }
 
-  const updateActiveClasses = () => {
-    for (const [key, rec] of Object.entries(tabRecords)) {
-      const isAct = key === currentActive;
-      rec.el.className = isAct
-        ? 'agy-aux-tab group relative flex shrink-0 bg-secondary text-foreground'
-        : 'agy-aux-tab group relative flex shrink-0 bg-transparent text-secondary-foreground';
+  // Track rAF queue manually so we can test coalescing under 200 pointermoves
+  let rafSeq = 0;
+  const rafMap = new Map();
+  const requestAnimationFrame = (fn) => {
+    const id = ++rafSeq;
+    rafMap.set(id, fn);
+    return id;
+  };
+  const cancelAnimationFrame = (id) => {
+    rafMap.delete(id);
+  };
+  const flushRaf = () => {
+    let guard = 0;
+    while (rafMap.size > 0 && guard++ < 10) {
+      const batch = Array.from(rafMap.entries());
+      rafMap.clear();
+      for (const [, fn] of batch) fn(Date.now());
     }
   };
 
-  const addTab = (key, tabId, label) => {
-    const tabWrap = document.createElement('div');
-    const btn = document.createElement('button');
-    btn.setAttribute('type', 'button');
-    btn.setAttribute('data-tab-id', tabId);
-    btn.setAttribute('title', label);
-    btn.textContent = label;
-    btn.click = () => {
-      tabClicks.push(tabId);
-      const ev = {
-        type: 'click',
-        button: 0,
-        target: btn,
-        defaultPrevented: false,
-        propagationStopped: false,
-        preventDefault() { this.defaultPrevented = true; },
-        stopPropagation() { this.propagationStopped = true; },
-        stopImmediatePropagation() { this.propagationStopped = true; },
-      };
-      // Fire document capture listeners first (simulating real browser capture phase)
-      const cap = docListeners.get('click') || [];
-      for (const fn of [...cap]) {
-        fn(ev);
-      }
-      if (!ev.propagationStopped && !ev.defaultPrevented) {
-        currentActive = key;
-        if (tabId.startsWith('sidecar__')) {
-          mountSlot(
-            tabId.endsWith('/efficiency')
-              ? 'http://127.0.0.1:37441/efficiency?conversationId=abc'
-              : 'http://127.0.0.1:37441/?conversationId=abc',
-            label
-          );
-        }
-        updateActiveClasses();
-      }
-      return ev;
-    };
-    tabWrap.appendChild(btn);
-    scroller.appendChild(tabWrap);
-    tabRecords[key] = { el: tabWrap, btn, id: tabId };
+  // Build Antigravity aux-pane-split DOM hierarchy
+  const split = document.createElement('div');
+  split.setAttribute('data-testid', 'aux-pane-split');
+  split.setRect({ left: 256, right: 1440, top: 0, bottom: auxHeight, width: 1184, height: auxHeight });
+
+  const leftChat = document.createElement('div');
+  leftChat.setRect({ left: 256, right: 856, top: 0, bottom: auxHeight, width: 600, height: auxHeight });
+
+  const auxPane = document.createElement('div');
+  auxPane.setRect({ left: 856, right: 856 + auxWidth, top: 0, bottom: auxHeight, width: auxWidth, height: auxHeight });
+
+  const openContainer = enhanceStyle(document.createElement('div'));
+  openContainer.className = 'h-full w-full';
+  openContainer.setAttribute('data-aux-pane-open', 'true');
+  openContainer.setAttribute('data-side-panel-open', 'true');
+  openContainer.setRect({ left: 856, right: 856 + auxWidth, top: 0, bottom: auxHeight, width: auxWidth, height: auxHeight });
+
+  const buildPaneDom = (paneId, paneTop, paneH) => {
+    const scopeEl = document.createElement('div');
+    scopeEl.className = 'h-full w-full flex flex-col browser-hole-ancestor';
+    scopeEl.setAttribute('data-side-panel-focus-scope', 'true');
+    if (paneId === 'bottom') scopeEl.setAttribute('data-ag-ss-pane', 'bottom');
+    scopeEl.setRect({ left: 856, right: 856 + auxWidth, top: paneTop, bottom: paneTop + paneH, width: auxWidth, height: paneH });
+
+    const strip = document.createElement('div');
+    strip.setAttribute('data-side-panel-strip', 'true');
+    strip.setRect({ left: 856, right: 856 + auxWidth, top: paneTop, bottom: paneTop + 40, width: auxWidth, height: 40 });
+
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-testid', 'side-panel-tab-strip-scroller');
+    scroller.setRect({ left: 862, right: 1220, top: paneTop + 4, bottom: paneTop + 36, width: 358, height: 32 });
+
+    const bodyEl = document.createElement('div');
+    bodyEl.setAttribute('data-side-panel-body', 'true');
+    bodyEl.setRect({ left: 856, right: 856 + auxWidth, top: paneTop + 40, bottom: paneTop + paneH, width: auxWidth, height: paneH - 40 });
+
+    strip.appendChild(scroller);
+    scopeEl.appendChild(strip);
+    scopeEl.appendChild(bodyEl);
+    return { scopeEl, strip, scroller, bodyEl };
   };
 
-  if (!terminalOnly) {
-    addTab('usage', 'sidecar__usage-monitor/panel__/', 'Usage Monitor');
+  const topPaneDom = buildPaneDom('top', 0, auxHeight);
+  openContainer.appendChild(topPaneDom.scopeEl);
+  auxPane.appendChild(openContainer);
+  split.appendChild(leftChat);
+  split.appendChild(auxPane);
+  body.appendChild(split);
+
+  // Build mock Redux store, Router, TerminalStore, WorkspaceScope, and React 18 Fiber chain
+  const reduxStore = createMockSidePanelRedux(cascadeId, initialTabs);
+  const routerNavCalls = [];
+  const routerState = { location: { pathname: `/c/${cascadeId}`, search: { tab: initialTabs[0]?.id } } };
+  const realRouter = {
+    state: routerState,
+    __store: {
+      get state() { return routerState; },
+      get: () => routerState,
+      subscribe: () => () => {},
+    },
+    parseLocation: () => routerState.location,
+    navigate(opts) {
+      routerNavCalls.push(opts);
+      if (opts && typeof opts.search === 'function') {
+        routerState.location.search = opts.search(routerState.location.search);
+      }
+      return Promise.resolve();
+    },
+  };
+
+  const processesById = new Map();
+  let nextTermSeq = 1;
+  const listsChangedEvents = [];
+  for (const t of initialTerminals) {
+    processesById.set(t.terminalId, {
+      listKey: `conv:${cascadeId}`,
+      proc: {
+        terminalId: t.terminalId,
+        title: t.title || 'bash',
+        conversationId: cascadeId,
+        disposed: false,
+        dispose() { this.disposed = true; },
+      },
+    });
   }
-  if (secondSidecar) {
-    addTab('efficiency', 'sidecar__usage-monitor/panel__/efficiency', 'Usage Efficiency');
-  }
-  if (!sidecarOnly) {
-    addTab('terminal', 'terminal__split-mock-terminal-1', 'gstickwood@gstickwood-VM');
-  }
-  updateActiveClasses();
+  const realTerminalStore = {
+    processesById,
+    splitGroupProvider: { getState: () => new Map() },
+    listsChanged: { fire: (keys) => listsChangedEvents.push(Array.from(keys)) },
+    detach(id) {
+      const e = processesById.get(id);
+      processesById.delete(id);
+      return e;
+    },
+    async createTerminal(opts) {
+      const terminalId = `term-new-${nextTermSeq++}`;
+      const proc = {
+        terminalId,
+        title: 'zsh',
+        conversationId: opts?.conversationId || cascadeId,
+        disposed: false,
+        dispose() { this.disposed = true; },
+      };
+      processesById.set(terminalId, { listKey: `conv:${proc.conversationId}`, proc });
+      return proc;
+    },
+  };
+
+  const workspaceScopeCalls = [];
+  const realWorkspaceScopeVal = {
+    surface: 'auxPane',
+    useWorkspaceScope(convId) {
+      workspaceScopeCalls.push(convId);
+      return { workspaceUri: `file:///workspace/${convId || 'default'}`, terminalAvailable: true };
+    },
+  };
+
+  const REACT_EL = Symbol.for('react.element');
+  const DMb = function DMbProvider() {};
+  const Hze = function HostSidePanel() {};
+  const RouterCtx = { Provider: function RouterProvider() {} };
+  const TerminalCtx = { Provider: function TerminalProvider() {} };
+  const WorkspaceCtx = { Provider: function WorkspaceProvider() {} };
+
+  let activePrimaryScope = { kind: 'cascadeId', cascadeId };
+  let activeCascadeId = cascadeId;
+
+  const OriginalGze = function OriginalGze() {
+    return {
+      $$typeof: REACT_EL,
+      type: 'div',
+      key: null,
+      ref: null,
+      props: {
+        'data-aux-pane-open': true,
+        children: {
+          $$typeof: REACT_EL,
+          type: DMb,
+          key: null,
+          ref: null,
+          props: {
+            value: activeCascadeId,
+            children: {
+              $$typeof: REACT_EL,
+              type: Hze,
+              key: null,
+              ref: null,
+              props: { panelScope: activePrimaryScope },
+            },
+          },
+        },
+      },
+    };
+  };
+
+  // Fiber chain: divFiber -> gzeFiber -> workspaceFiber -> terminalFiber -> routerFiber -> reduxFiber
+  const reduxFiber = { tag: 10, type: {}, memoizedProps: { store: reduxStore, value: { store: reduxStore } }, return: null };
+  const routerFiber = { tag: 10, type: { _context: RouterCtx }, memoizedProps: { value: realRouter }, return: reduxFiber };
+  const terminalFiber = { tag: 10, type: { _context: TerminalCtx }, memoizedProps: { value: realTerminalStore }, return: routerFiber };
+  const wsFiber = { tag: 10, type: { _context: WorkspaceCtx }, memoizedProps: { value: realWorkspaceScopeVal }, return: terminalFiber };
+
+  const gzeHook = { queue: { value: true, getSnapshot: () => true }, next: null };
+  const gzeFiber = {
+    tag: 0,
+    type: OriginalGze,
+    elementType: OriginalGze,
+    memoizedState: gzeHook,
+    memoizedProps: {},
+    alternate: null,
+    return: wsFiber,
+  };
+  const divFiber = {
+    tag: 5,
+    type: 'div',
+    memoizedProps: OriginalGze().props,
+    return: gzeFiber,
+  };
+  openContainer.__reactFiber$test = divFiber;
+
+  // Mini React reconciler driver for Gze + AuxSplitController so we can test real render output!
+  let mountedController = null;
+  let lastGzeOutput = null;
+  let lastControllerOutput = null;
+  let bottomPaneDom = null;
+  let renderedSashEl = null;
+
+  const renderTabsIntoScroller = (scroller, tabs, paneTop) => {
+    while (scroller.children.length > 0) scroller.removeChild(scroller.children[0]);
+    let x = 862;
+    for (const t of tabs) {
+      const wrap = document.createElement('div');
+      wrap.className = 'agy-aux-tab';
+      wrap.setRect({ left: x, right: x + 110, top: paneTop + 4, bottom: paneTop + 34, width: 110, height: 30 });
+      const btn = document.createElement('button');
+      btn.setAttribute('type', 'button');
+      btn.setAttribute('data-tab-id', t.id);
+      btn.setAttribute('title', t.title || t.id);
+      btn.textContent = t.title || t.id;
+      const closeBtn = document.createElement('button');
+      closeBtn.setAttribute('type', 'button');
+      closeBtn.setAttribute('aria-label', `Close ${t.title || t.id}`);
+      wrap.appendChild(btn);
+      wrap.appendChild(closeBtn);
+      scroller.appendChild(wrap);
+      x += 114;
+    }
+  };
+
+  const syncDomFromController = () => {
+    // Sync top tabs from Redux + non-bottom terminals
+    const sp = reduxStore.getState().sidePanelV2;
+    const topSlice = sp.conversationPanes[activePrimaryScope.cascadeId] || { tabs: [] };
+    const topTerms = Array.from(realTerminalStore.processesById.values()).map((e) => ({
+      id: `terminal__${e.proc.terminalId}`,
+      title: e.proc.title,
+    }));
+    const isSplit = Boolean(lastControllerOutput);
+    const ratio = sandbox.__agPrismAuxSplit?.getState?.().ratio ?? 0.5;
+    const topH = isSplit ? Math.round(auxHeight * ratio) : auxHeight;
+    topPaneDom.scopeEl.setRect({ left: 856, right: 856 + auxWidth, top: 0, bottom: topH, width: auxWidth, height: topH });
+    topPaneDom.strip.setRect({ left: 856, right: 856 + auxWidth, top: 0, bottom: 40, width: auxWidth, height: 40 });
+    renderTabsIntoScroller(topPaneDom.scroller, [...topSlice.tabs, ...topTerms], 0);
+
+    if (renderedSashEl) { try { renderedSashEl.remove(); } catch {} renderedSashEl = null; }
+    if (bottomPaneDom) { try { bottomPaneDom.scopeEl.remove(); } catch {} bottomPaneDom = null; }
+
+    if (Array.isArray(lastControllerOutput)) {
+      const [sashVNode] = lastControllerOutput;
+      renderedSashEl = document.createElement('div');
+      renderedSashEl.id = sashVNode.props.id;
+      renderedSashEl.className = sashVNode.props.className;
+      renderedSashEl.setAttribute('data-ag-owned', '1');
+      if (sashVNode.props.onPointerDown) renderedSashEl.addEventListener('pointerdown', sashVNode.props.onPointerDown);
+      if (sashVNode.props.onDoubleClick) renderedSashEl.addEventListener('dblclick', sashVNode.props.onDoubleClick);
+      if (sashVNode.props.onKeyDown) renderedSashEl.addEventListener('keydown', sashVNode.props.onKeyDown);
+      openContainer.appendChild(renderedSashEl);
+
+      bottomPaneDom = buildPaneDom('bottom', topH + 1, auxHeight - topH - 1);
+      const bKey = `ag-aux-b::cascadeId:${activePrimaryScope.cascadeId}`;
+      const botSlice = sp.conversationPanes[bKey] || { tabs: [] };
+      // Extract bottom terminal proxy from rendered tree to read bottom terminals
+      let cur = lastControllerOutput[1]?.props?.children;
+      let botTermProxy = null;
+      while (cur && typeof cur === 'object') {
+        if (cur.type === TerminalCtx.Provider) botTermProxy = cur.props.value;
+        cur = cur.props?.children;
+      }
+      const botTerms = botTermProxy
+        ? Array.from(botTermProxy.processesById.values()).map((e) => ({
+            id: `terminal__${e.proc.terminalId}`,
+            title: e.proc.title,
+          }))
+        : [];
+      renderTabsIntoScroller(bottomPaneDom.scroller, [...botSlice.tabs, ...botTerms], topH + 1);
+      openContainer.appendChild(bottomPaneDom.scopeEl);
+    }
+  };
+
+  const runGzeRender = () => {
+    lastGzeOutput = gzeFiber.type(gzeFiber.memoizedProps);
+    gzeHook.queue.value = true;
+    const children = lastGzeOutput?.props?.children;
+    const ctrlEl = Array.isArray(children) ? children[1] : null;
+    if (ctrlEl && typeof ctrlEl.type === 'function' && ctrlEl.type.prototype?.isReactComponent) {
+      if (!mountedController || mountedController.constructor !== ctrlEl.type) {
+        mountedController = new ctrlEl.type(ctrlEl.props);
+        mountedController.updater = {
+          enqueueForceUpdate(inst) {
+            lastControllerOutput = inst.render();
+            syncDomFromController();
+            inst.componentDidUpdate?.();
+          },
+        };
+        lastControllerOutput = mountedController.render();
+        syncDomFromController();
+        mountedController.componentDidMount?.();
+      } else {
+        mountedController.props = ctrlEl.props;
+        lastControllerOutput = mountedController.render();
+        syncDomFromController();
+        mountedController.componentDidUpdate?.();
+      }
+    } else {
+      if (mountedController) {
+        mountedController.componentWillUnmount?.();
+        mountedController = null;
+      }
+      lastControllerOutput = null;
+      syncDomFromController();
+    }
+  };
+
+  // Wire Redux subscriber to simulate React 18 useSyncExternalStore nudge on Gze
+  reduxStore.subscribe(() => {
+    if (gzeHook.queue.value !== gzeHook.queue.getSnapshot()) {
+      runGzeRender();
+    } else if (mountedController) {
+      lastControllerOutput = mountedController.render();
+      syncDomFromController();
+    }
+  });
 
   const localStorage = createStorageMock();
-  if (initialStorage) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(initialStorage));
-  }
+  if (initialStorageV2) localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(initialStorageV2));
+  if (initialStorageV1) localStorage.setItem(LEGACY_STORAGE_KEY_V1, JSON.stringify(initialStorageV1));
 
   let resizeEvents = 0;
   const winListeners = new Map();
   const win = {
-    location: { host, origin: `http://${host}`, pathname: '/c/abc' },
+    location: { host, origin: `http://${host}`, pathname: `/c/${cascadeId}` },
     localStorage,
     document,
     Event: class FakeEvent { constructor(type) { this.type = type; } },
@@ -250,6 +516,7 @@ function mountAuxSplitSandbox({
     },
   };
 
+  const perfSpans = [];
   const sandbox = {
     globalThis: null,
     window: win,
@@ -257,19 +524,16 @@ function mountAuxSplitSandbox({
     location: win.location,
     localStorage,
     URL,
+    CSS: { escape: (x) => String(x) },
     console,
+    performance: { now: () => Date.now() },
     setTimeout,
     clearTimeout,
-    requestAnimationFrame: (fn) => setTimeout(fn, 0),
-    cancelAnimationFrame: (id) => clearTimeout(id),
-    MutationObserver: class MockMO {
-      observe() {}
-      disconnect() {}
-    },
-    ResizeObserver: class MockRO {
-      observe() {}
-      disconnect() {}
-    },
+    requestAnimationFrame,
+    cancelAnimationFrame,
+    MutationObserver: TrackingMO,
+    ResizeObserver: class MockRO { observe() {} disconnect() {} },
+    __agPerfProbe: { recordSpan: (name, ms) => perfSpans.push({ name, ms }) },
   };
   sandbox.globalThis = sandbox;
   win.globalThis = sandbox;
@@ -285,6 +549,8 @@ function mountAuxSplitSandbox({
       clientY: 20,
       target: evInit.target || body,
       key: evInit.key || '',
+      altKey: false,
+      shiftKey: false,
       defaultPrevented: false,
       propagationStopped: false,
       preventDefault() { this.defaultPrevented = true; },
@@ -292,286 +558,346 @@ function mountAuxSplitSandbox({
       stopImmediatePropagation() { this.propagationStopped = true; },
       ...evInit,
     };
-    for (const fn of [...(docListeners.get(type) || [])]) {
-      fn(ev);
-    }
+    for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
     return ev;
+  };
+
+  const switchConversation = (nextConvId, nextTabs = []) => {
+    activeCascadeId = nextConvId;
+    activePrimaryScope = { kind: 'cascadeId', cascadeId: nextConvId };
+    win.location.pathname = `/c/${nextConvId}`;
+    if (!reduxStore.getState().sidePanelV2.conversationPanes[nextConvId]) {
+      reduxStore.getState().sidePanelV2.conversationPanes[nextConvId] = {
+        tabs: nextTabs.map((t) => ({ ...t })),
+        activeTabId: nextTabs[0]?.id || 'newTab__empty',
+        tabOrder: nextTabs.map((t) => t.id),
+      };
+    }
+    runGzeRender();
+    flushRaf();
+  };
+
+  const getRenderedProviders = () => {
+    const found = {};
+    let cur = lastControllerOutput?.[1]?.props?.children;
+    while (cur && typeof cur === 'object') {
+      if (cur.type === RouterCtx.Provider) found.router = cur.props.value;
+      if (cur.type === TerminalCtx.Provider) found.terminalStore = cur.props.value;
+      if (cur.type === WorkspaceCtx.Provider) found.workspaceScope = cur.props.value;
+      if (cur.type === DMb) found.cascadeId = cur.props.value;
+      if (cur.type === Hze) found.panelScope = cur.props.panelScope;
+      cur = cur.props?.children;
+    }
+    return found;
   };
 
   return {
     api: sandbox.__agPrismAuxSplit,
     document,
-    body,
-    auxPane,
-    shell,
-    header,
-    bodyEl,
-    slotHost,
-    getSlot: () => slotEl,
-    tabRecords,
-    tabClicks,
+    docListeners,
+    openContainer,
+    topPaneDom,
+    getBottomPaneDom: () => bottomPaneDom,
+    getSashEl: () => renderedSashEl,
+    reduxStore,
+    realRouter,
+    routerNavCalls,
+    realTerminalStore,
+    listsChangedEvents,
+    workspaceScopeCalls,
+    gzeFiber,
+    OriginalGze,
     localStorage,
+    moObservations,
+    perfSpans,
+    flushRaf,
     fireDocEvent,
-    getCurrentActive: () => currentActive,
-    wasIframeFocused: () => iframeFocused,
+    switchConversation,
+    getRenderedProviders,
     getResizeEvents: () => resizeEvents,
-    setAuxSize(w, h) {
-      auxPane.setRect({ left: 849, right: 849 + w, top: 0, bottom: h, width: w, height: h });
-      shell.setRect({ left: 849, right: 849 + w, top: 0, bottom: h - 8, width: w, height: h - 8 });
-      bodyEl.setRect({ left: 849, right: 849 + w, top: 40, bottom: h - 8, width: w, height: h - 48 });
-    },
+    getLastGzeOutput: () => lastGzeOutput,
   };
 }
 
-test('prismAuxSplit schema defaults, normalization, and Channel 1 bundler compilation', () => {
+test('schema defaults, normalization, pure helpers, and Channel 1 bundler compilation', () => {
   const defaults = normalizeFullSettings({});
   assert.equal(defaults.prismAuxSplit, 'on');
   assert.equal(normalizeFullSettings({ prismAuxSplit: 'off' }).prismAuxSplit, 'off');
-
-  const rtOn = mapSettingsToPrismRuntimeConfig({ prismAuxSplit: 'on' });
-  assert.equal(rtOn.auxSplit, 'on');
-  const rtOff = mapSettingsToPrismRuntimeConfig({ prismAuxSplit: 'off' });
-  assert.equal(rtOff.auxSplit, 'off');
-
+  assert.equal(mapSettingsToPrismRuntimeConfig({ prismAuxSplit: 'on' }).auxSplit, 'on');
+  assert.equal(mapSettingsToPrismRuntimeConfig({ prismAuxSplit: 'off' }).auxSplit, 'off');
   assert.deepEqual(mapPrismPatchToSettingsPatch({ auxSplit: 'off' }), { prismAuxSplit: 'off' });
   assert.deepEqual(mapPrismPatchToSettingsPatch({ auxSplit: 'on' }), { prismAuxSplit: 'on' });
+
+  const env = mountAuxSplitSandbox();
+  try {
+    // plugin:// URL normalization fixes the /panel/ pathname mismatch
+    assert.deepEqual({ ...env.api._normalizeSidecarUrl('plugin://usage-monitor/panel/') }, {
+      sidecarId: 'usage-monitor/panel',
+      path: '/',
+    });
+    assert.deepEqual({ ...env.api._normalizeSidecarUrl('plugin://usage-monitor/panel/efficiency?conversationId=abc') }, {
+      sidecarId: 'usage-monitor/panel',
+      path: '/efficiency',
+    });
+    assert.deepEqual({ ...env.api._normalizeSidecarUrl('http://127.0.0.1:42057/efficiency?conversationId=abc', 'usage-monitor/panel') }, {
+      sidecarId: 'usage-monitor/panel',
+      path: '/efficiency',
+    });
+
+    // Magnetic detents snap at 33.3%, 50%, 66.7% and bypass with Alt
+    assert.equal(env.api._applyMagneticDetent(0.505, 800, false), 0.5);
+    assert.notEqual(env.api._applyMagneticDetent(0.505, 800, true), 0.5);
+    assert.equal(env.api._applyMagneticDetent(0.335, 800, false), 0.333);
+  } finally {
+    env.api.destroy();
+  }
 
   const workDir = mkdtempSync(path.join(tmpdir(), 'ag-aux-split-bundle-'));
   const cachePath = path.join(workDir, '.prism-bundle-cache.json');
   try {
     const ch1 = buildPrismChannel1Expression({ palette: 'obsidian', auxSplit: 'on' }, { cachePath, forceRecompile: true });
     assert.ok(ch1.expression.includes('__agPrismAuxSplit'), 'Channel 1 bundle includes aux-split.js');
-    assert.ok(ch1.expression.includes('ag-prism-aux-split-sash'), 'Channel 1 bundle includes aux-split CSS');
+    assert.ok(ch1.expression.includes('ag-prism-aux-split-ghost'), 'Channel 1 bundle includes ghost CSS');
     assert.doesNotThrow(() => new vm.Script(ch1.expression));
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
 });
 
-test('dragging Usage Monitor tab to bottom half splits Terminal on top and Usage Monitor on bottom', async () => {
-  const env = mountAuxSplitSandbox({ activeTab: 'terminal', mountSlotInitially: true });
+test('supports ANY tab type (Files + Review, two simultaneous Plugins, Browser) with zero Pane 1 remount and isolated Router proxy', () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-files-review',
+    initialTabs: [
+      { id: 'file__src/app.js', content: { type: 'fileView', fileView: { fileUri: 'file:///src/app.js' } } },
+      { id: 'review', content: { type: 'reviewChanges', reviewChanges: { cascadeId: 'conv-files-review' } } },
+      { id: 'sidecar__usage-monitor/panel__/', content: { type: 'sidecarView', sidecarView: { sidecarId: 'usage-monitor/panel', path: '/', url: 'http://127.0.0.1:42057/' } } },
+      { id: 'sidecar__usage-monitor/panel__/efficiency', content: { type: 'sidecarView', sidecarView: { sidecarId: 'usage-monitor/panel', path: '/efficiency', url: 'http://127.0.0.1:42057/efficiency' } } },
+    ],
+    initialStorageV1: { legacy: true },
+  });
   try {
     env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
 
-    const umBtn = env.tabRecords.usage.btn;
-    // Start pointer down on Usage Monitor tab (header y=20)
-    env.fireDocEvent('pointerdown', { target: umBtn, clientX: 900, clientY: 20 });
-    // Small horizontal movement stays native reorder — no drop overlay
-    env.fireDocEvent('pointermove', { target: umBtn, clientX: 960, clientY: 22 });
-    const dropHidden = env.document.getElementById('ag-prism-aux-split-drop');
-    assert.equal(dropHidden, null, 'Horizontal drag must not activate split overlay');
+    // Legacy v1 key cleaned up automatically
+    assert.equal(env.localStorage.getItem(LEGACY_STORAGE_KEY_V1), null);
+    // Zero-remount fiber wrap: elementType stays OriginalGze, child[0] keeps exact DMb element
+    assert.equal(env.gzeFiber.elementType, env.OriginalGze);
+    assert.equal(env.gzeFiber.type.__agPrismWrapped, true);
+    assert.equal(env.getLastGzeOutput().props.children[0].key, null);
 
-    // Drag vertically into bottom half (pane spans y=40..749, bottom half > 394)
-    env.fireDocEvent('pointermove', { target: env.bodyEl, clientX: 1000, clientY: 600 });
+    // Drag Review tab down to bottom half -> splits Files (top) + Review (bottom) with NO terminal or sidecar!
+    const reviewBtn = env.topPaneDom.scroller.querySelector('button[data-tab-id="review"]');
+    assert.ok(reviewBtn);
+    env.fireDocEvent('pointerdown', { target: reviewBtn, clientX: 1000, clientY: 20 });
+    // Small move (<6px) does not engage drag
+    env.fireDocEvent('pointermove', { target: reviewBtn, clientX: 1002, clientY: 22 });
+    assert.equal(env.api.getDebugState().draggingTab, false);
+
+    // Cross threshold -> Drag Shield (with data-browser-occluder) & GPU Ghost mount immediately!
+    env.fireDocEvent('pointermove', { target: reviewBtn, clientX: 1000, clientY: 32 });
+    env.flushRaf();
+    assert.equal(env.api.getDebugState().draggingTab, true);
+    const shield = env.document.getElementById('ag-prism-aux-split-shield');
+    assert.ok(shield && !shield.hidden);
+    assert.equal(shield.getAttribute('data-browser-occluder'), 'true');
+    const ghost = env.document.getElementById('ag-prism-aux-split-ghost');
+    assert.ok(ghost && ghost.style.transform.includes('translate3d('));
+
+    // Native HTML5 dragstart is blocked cleanly
+    const dsEv = env.fireDocEvent('dragstart', { target: reviewBtn });
+    assert.equal(dsEv.defaultPrevented, true);
+
+    // Move into bottom half -> Glassmorphic drop preview shows with translate3d
+    env.fireDocEvent('pointermove', { target: env.openContainer, clientX: 1000, clientY: 600 });
+    env.flushRaf();
     const drop = env.document.getElementById('ag-prism-aux-split-drop');
-    assert.ok(drop && !drop.hidden, 'Vertical drag into bottom half shows drop preview');
-    assert.equal(drop.getAttribute('data-zone'), 'bottom');
-    assert.equal(drop.getAttribute('data-valid'), '1');
-
-    // Release to commit split
-    env.fireDocEvent('pointerup', { target: env.bodyEl, clientX: 1000, clientY: 600 });
-    assert.equal(drop.hidden, true, 'Drop overlay hides on release');
-
-    const st = env.api.getState();
-    assert.equal(st.active, true);
-    assert.equal(st.sidecarTabId, 'sidecar__usage-monitor/panel__/');
-    assert.equal(st.nativeTabId, 'terminal__split-mock-terminal-1');
-    assert.equal(st.sidecarPos, 'bottom');
-
-    // Native Terminal stays active in top half (margin-top: 0px)
-    assert.equal(env.getCurrentActive(), 'terminal');
-    assert.equal(env.bodyEl.getAttribute('data-ag-ss-native'), '1');
-    assert.equal(env.bodyEl.style.getPropertyValue('--ag-ss-native-mt'), '0px');
-    const slot = env.getSlot();
-    assert.equal(slot.getAttribute('data-ag-ss-pinned'), 'bottom');
-
-    // Top + sash (6px) + bottom equals exact shell body height (749 - 40 = 709)
-    const nativeH = parseInt(env.bodyEl.style.getPropertyValue('--ag-ss-native-h'), 10);
-    const slotH = parseInt(slot.style.getPropertyValue('--ag-ss-slot-h'), 10);
-    assert.equal(nativeH + 6 + slotH, 709);
-    // Relative slot top matches offset from slotHost (top 0)
-    assert.equal(parseFloat(slot.style.getPropertyValue('--ag-ss-slot-top')), 40 + nativeH + 6);
-    // Relative slot left matches auxPane.left (849) - slotHost.left (257) = 592
-    assert.equal(parseFloat(slot.style.getPropertyValue('--ag-ss-slot-left')), 592);
-
-    // Tab roles stamped cleanly
-    assert.equal(env.tabRecords.usage.el.getAttribute('data-ag-ss-tab-role'), 'bottom');
-    assert.equal(env.tabRecords.terminal.el.getAttribute('data-ag-ss-tab-role'), 'top');
-
-    // Swap flips Usage Monitor to top and pushes native Terminal down with margin-top
-    env.api.swap();
-    assert.equal(env.api.getState().sidecarPos, 'top');
-    assert.equal(slot.getAttribute('data-ag-ss-pinned'), 'top');
-    assert.equal(parseFloat(slot.style.getPropertyValue('--ag-ss-slot-top')), 40);
-    assert.equal(parseInt(env.bodyEl.style.getPropertyValue('--ag-ss-native-mt'), 10), parseInt(slot.style.getPropertyValue('--ag-ss-slot-h'), 10) + 6);
-
-    // Sash resize + double-click reset
-    env.api.setRatio(0.35);
-    assert.equal(env.api.getState().ratio, 0.35);
-    const sash = env.document.getElementById('ag-prism-aux-split-sash');
-    assert.ok(sash && !sash.hidden);
-    assert.equal(Math.round(parseFloat(sash.style.top)), 40 + Math.round((709 - 6) * 0.35));
-
-    // Immediate synthetic click right after pointerup is suppressed cleanly
-    const synthEv = env.tabRecords.usage.btn.click();
-    assert.equal(synthEv.defaultPrevented, true);
-    assert.equal(env.getCurrentActive(), 'terminal');
-
-    // Subsequent click on pinned Usage Monitor tab keeps Terminal mounted and focuses iframe
-    await new Promise((r) => setTimeout(r, 350));
-    const clickEv = env.tabRecords.usage.btn.click();
-    assert.equal(clickEv.defaultPrevented, true);
-    assert.equal(env.getCurrentActive(), 'terminal');
-    assert.equal(env.wasIframeFocused(), true);
-
-    // Unsplit restores body and slot completely
-    env.api.unsplit();
-    assert.equal(env.api.getState().active, false);
-    assert.equal(env.bodyEl.getAttribute('data-ag-ss-native'), null);
-    assert.equal(slot.getAttribute('data-ag-ss-pinned'), null);
-    assert.equal(sash.hidden, true);
-    assert.equal(env.tabRecords.usage.el.getAttribute('data-ag-ss-tab-role'), null);
-    assert.equal(env.document.documentElement.getAttribute('data-ag-ss-active'), null);
-  } finally {
-    env.api.destroy();
-  }
-});
-
-test('dragging native Terminal tab to bottom places Usage Monitor on top, and sash drag updates ratio', () => {
-  const env = mountAuxSplitSandbox({ activeTab: 'usage', mountSlotInitially: true });
-  try {
-    env.api.sync({ auxSplit: 'on' });
-    const termBtn = env.tabRecords.terminal.btn;
-    env.fireDocEvent('pointerdown', { target: termBtn, clientX: 1050, clientY: 20 });
-    env.fireDocEvent('pointermove', { target: env.bodyEl, clientX: 1050, clientY: 620 });
-    env.fireDocEvent('pointerup', { target: env.bodyEl, clientX: 1050, clientY: 620 });
-
-    const st = env.api.getState();
-    assert.equal(st.active, true);
-    assert.equal(st.sidecarPos, 'top', 'Dragging native tab to bottom puts sidecar on top');
-    assert.equal(env.getCurrentActive(), 'terminal', 'Native Terminal tab is activated');
-
-    // Drag sash vertically to ~0.3
-    const sash = env.document.getElementById('ag-prism-aux-split-sash');
-    sash.dispatchEvent({ type: 'pointerdown', button: 0, target: sash, clientX: 1000, clientY: 391, preventDefault() {}, stopPropagation() {} });
-    assert.equal(env.document.documentElement.getAttribute('data-ag-ss-dragging'), '1');
-    env.fireDocEvent('pointermove', { target: env.body, clientX: 1000, clientY: 254 });
-    env.fireDocEvent('pointerup', { target: env.body, clientX: 1000, clientY: 254 });
-    assert.equal(env.document.documentElement.getAttribute('data-ag-ss-dragging'), null);
-    assert.ok(env.api.getState().ratio > 0.25 && env.api.getState().ratio < 0.36);
-
-    // Double-click sash resets to 0.5
-    sash.dispatchEvent({ type: 'dblclick', target: sash, preventDefault() {} });
-    assert.equal(env.api.getState().ratio, 0.5);
-
-    // Collapse right sidebar -> split visuals suspend without losing state
-    env.setAuxSize(0, 757);
-    env.api.sync({ auxSplit: 'on' });
-    // Trigger immediate layout via setRatio
-    env.api.setRatio(0.5);
-    assert.equal(env.bodyEl.getAttribute('data-ag-ss-native'), null);
-    assert.equal(env.getSlot().getAttribute('data-ag-ss-pinned'), null);
-    assert.equal(env.api.getState().active, true, 'Split state preserved while sidebar collapsed');
-
-    // Re-expand -> split resumes
-    env.setAuxSize(584, 757);
-    env.api.setRatio(0.5);
-    assert.equal(env.bodyEl.getAttribute('data-ag-ss-native'), '1');
-    assert.equal(env.getSlot().getAttribute('data-ag-ss-pinned'), 'top');
-  } finally {
-    env.api.destroy();
-  }
-});
-
-test('warms unmounted sidecar slot on split, handles invalid pairs, and exits cleanly when switching to another sidecar', async () => {
-  // 1. Unmounted sidecar slot gets warmed briefly then switches back to native Terminal
-  const env = mountAuxSplitSandbox({ activeTab: 'terminal', mountSlotInitially: false });
-  try {
-    env.api.sync({ auxSplit: 'on' });
-    assert.equal(env.getSlot(), null);
-    env.api.split({
-      sidecarTabId: 'sidecar__usage-monitor/panel__/',
-      nativeTabId: 'terminal__split-mock-terminal-1',
-      sidecarPos: 'bottom',
-    });
-    assert.equal(env.tabClicks[0], 'sidecar__usage-monitor/panel__/', 'Clicks sidecar tab to mount persistent slot');
-    await new Promise((r) => setTimeout(r, 80));
-    assert.ok(env.getSlot(), 'Persistent sidecar slot mounted');
-    assert.equal(env.getCurrentActive(), 'terminal', 'Switched back to native Terminal after warming');
-    assert.equal(env.getSlot().getAttribute('data-ag-ss-pinned'), 'bottom');
-  } finally {
-    env.api.destroy();
-  }
-
-  // 2. Native-only tab strip shows invalid drop hint and does not activate split
-  const envNoSidecar = mountAuxSplitSandbox({ activeTab: 'terminal', terminalOnly: true, mountSlotInitially: false });
-  try {
-    envNoSidecar.api.sync({ auxSplit: 'on' });
-    const termBtn = envNoSidecar.tabRecords.terminal.btn;
-    envNoSidecar.fireDocEvent('pointerdown', { target: termBtn, clientX: 900, clientY: 20 });
-    envNoSidecar.fireDocEvent('pointermove', { target: envNoSidecar.bodyEl, clientX: 900, clientY: 600 });
-    const drop = envNoSidecar.document.getElementById('ag-prism-aux-split-drop');
     assert.ok(drop && !drop.hidden);
-    assert.equal(drop.getAttribute('data-valid'), '0');
-    envNoSidecar.fireDocEvent('pointerup', { target: envNoSidecar.bodyEl, clientX: 900, clientY: 600 });
-    assert.equal(envNoSidecar.api.getState().active, false);
-  } finally {
-    envNoSidecar.api.destroy();
-  }
+    assert.equal(drop.getAttribute('data-zone'), 'bottom');
 
-  // 3. Clicking a different sidecar tab exits split cleanly so user can view it full-height
-  const envTwoSc = mountAuxSplitSandbox({ activeTab: 'terminal', secondSidecar: true, mountSlotInitially: true });
-  try {
-    envTwoSc.api.sync({ auxSplit: 'on' });
-    envTwoSc.api.split({
-      sidecarTabId: 'sidecar__usage-monitor/panel__/',
-      nativeTabId: 'terminal__split-mock-terminal-1',
-      sidecarPos: 'bottom',
-    });
-    assert.equal(envTwoSc.api.getState().active, true);
-    envTwoSc.tabRecords.efficiency.btn.click();
-    assert.equal(envTwoSc.api.getState().active, false);
-    assert.equal(envTwoSc.getCurrentActive(), 'efficiency');
+    // Drop to commit split
+    env.fireDocEvent('pointerup', { target: env.openContainer, clientX: 1000, clientY: 600 });
+    env.flushRaf();
+
+    assert.equal(env.api.getState().active, true);
+    const sp = env.reduxStore.getState().sidePanelV2;
+    const topIds = sp.conversationPanes['conv-files-review'].tabs.map((t) => t.id);
+    const botKey = 'ag-aux-b::cascadeId:conv-files-review';
+    const botIds = sp.conversationPanes[botKey].tabs.map((t) => t.id);
+    assert.deepEqual(botIds, ['review']);
+    assert.ok(!topIds.includes('review') && topIds.includes('file__src/app.js'));
+
+    // Also move Usage Efficiency to Bottom while Usage Monitor stays in Top -> TWO DIFFERENT PLUGINS SIMULTANEOUSLY!
+    env.api.moveTab('sidecar__usage-monitor/panel__/efficiency', 'top', 'bottom');
+    const sp2 = env.reduxStore.getState().sidePanelV2;
+    assert.ok(sp2.conversationPanes['conv-files-review'].tabs.some((t) => t.id === 'sidecar__usage-monitor/panel__/'));
+    assert.ok(sp2.conversationPanes[botKey].tabs.some((t) => t.id === 'sidecar__usage-monitor/panel__/efficiency'));
+    assert.equal(sp2.conversationPanes[botKey].tabs.length, 2, 'Bottom pane holds multiple tabs (Review + Usage Efficiency)');
+
+    // Isolated Router proxy for Bottom Pane: hides ?tab= and routes tab switches exclusively to bottomScope
+    const providers = env.getRenderedProviders();
+    assert.equal(providers.router.state.location.search.tab, undefined);
+    assert.equal(providers.router.__store.get().location.search.tab, undefined);
+    const navBefore = env.routerNavCalls.length;
+    providers.router.navigate({ search: (prev) => ({ ...prev, tab: 'review' }), replace: true });
+    assert.equal(env.routerNavCalls.length, navBefore, 'Bottom pane tab switch never touches real URL router');
+    assert.equal(env.reduxStore.getState().sidePanelV2.conversationPanes[botKey].activeTabId, 'review');
+
+    // WorkspaceScope proxy resolves real conversation workspaceUri for bottom pane
+    const wsRes = providers.workspaceScope.useWorkspaceScope('');
+    assert.equal(wsRes.workspaceUri, 'file:///workspace/conv-files-review');
+
+    // Swap panes flips contents and ratio cleanly
+    env.api.setRatio(0.35);
+    env.api.swap();
+    assert.equal(env.api.getState().ratio, 0.65);
+    const spSwapped = env.reduxStore.getState().sidePanelV2;
+    assert.ok(spSwapped.conversationPanes['conv-files-review'].tabs.some((t) => t.id === 'review'));
+    assert.ok(spSwapped.conversationPanes[botKey].tabs.some((t) => t.id === 'file__src/app.js'));
   } finally {
-    envTwoSc.api.destroy();
+    env.api.destroy();
   }
 });
 
-test('persists split settings per host scope and supports toggling off and back on', () => {
-  const envA = mountAuxSplitSandbox({ host: '127.0.0.1:1001', activeTab: 'terminal', mountSlotInitially: true });
+test('live terminals move between panes without killing PTYs, new terminals open in bottom pane, and unsplit migrates losslessly', async () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-term',
+    initialTabs: [
+      { id: 'file__README.md', content: { type: 'fileView', fileView: { fileUri: 'file:///README.md' } } },
+    ],
+    initialTerminals: [
+      { terminalId: 'term-1', title: 'bash-1' },
+      { terminalId: 'term-2', title: 'bash-2' },
+    ],
+  });
   try {
-    envA.api.sync({ auxSplit: 'on' });
-    envA.api.split({
-      sidecarTabId: 'sidecar__usage-monitor/panel__/',
-      nativeTabId: 'terminal__split-mock-terminal-1',
-      sidecarPos: 'top',
-      ratio: 0.42,
-    });
-    const saved = JSON.parse(envA.localStorage.getItem(STORAGE_KEY));
-    assert.equal(saved['127.0.0.1:1001'].active, true);
-    assert.equal(saved['127.0.0.1:1001'].sidecarPos, 'top');
-    assert.equal(saved['127.0.0.1:1001'].ratio, 0.42);
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
 
-    // Toggle off restores layout and removes sash
-    envA.api.sync({ auxSplit: 'off' });
-    assert.equal(envA.document.documentElement.getAttribute('data-ag-cs-aux-split'), 'off');
-    assert.equal(envA.bodyEl.getAttribute('data-ag-ss-native'), null);
-    assert.equal(envA.document.getElementById('ag-prism-aux-split-sash'), null);
+    // Split by moving term-2 to bottom pane
+    env.api.split({ tabId: 'terminal__term-2', fromPane: 'top', position: 'bottom' });
+    env.flushRaf();
 
-    // Toggle back on re-enables cleanly
-    envA.api.sync({ auxSplit: 'on' });
-    assert.equal(envA.document.documentElement.getAttribute('data-ag-cs-aux-split'), 'on');
-    assert.equal(envA.api.getDebugState().enabled, true);
+    // Top sees ONLY term-1; Bottom proxy sees ONLY term-2; neither PTY was disposed!
+    const topTerms = Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId);
+    const { terminalStore: botTermProxy } = env.getRenderedProviders();
+    const botTerms = Array.from(botTermProxy.processesById.values()).map((e) => e.proc.terminalId);
+    assert.deepEqual(topTerms, ['term-1']);
+    assert.deepEqual(botTerms, ['term-2']);
+    assert.equal(env.realTerminalStore.processesById.get('term-2').proc.disposed, false);
 
-    // Escape cancels active tab drag cleanly
-    const umBtn = envA.tabRecords.usage.btn;
-    envA.fireDocEvent('pointerdown', { target: umBtn, clientX: 900, clientY: 20 });
-    envA.fireDocEvent('pointermove', { target: envA.bodyEl, clientX: 900, clientY: 600 });
-    assert.equal(envA.document.getElementById('ag-prism-aux-split-drop').hidden, false);
-    envA.fireDocEvent('keydown', { key: 'Escape' });
-    assert.equal(envA.document.getElementById('ag-prism-aux-split-drop').hidden, true);
-    assert.equal(envA.api.getDebugState().draggingTab, false);
+    // Creating a new terminal inside Bottom pane tags it directly into Bottom pane
+    const created = await botTermProxy.createTerminal({ workspaceUri: 'file:///ws' });
+    assert.ok(created && created.terminalId);
+    const botTermsAfter = Array.from(botTermProxy.processesById.values()).map((e) => e.proc.terminalId);
+    assert.deepEqual(botTermsAfter, ['term-2', created.terminalId]);
+    assert.deepEqual(
+      Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId),
+      ['term-1']
+    );
+
+    // Unsplit returns ALL terminals back to Top pane losslessly with zero PTY teardown
+    env.api.unsplit();
+    env.flushRaf();
+    const allTopTerms = Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId);
+    assert.equal(allTopTerms.length, 3);
+    assert.ok(allTopTerms.includes('term-1') && allTopTerms.includes('term-2') && allTopTerms.includes(created.terminalId));
   } finally {
-    envA.api.destroy();
+    env.api.destroy();
+  }
+});
+
+test('per-conversation split persistence, auto-collapse on closing last bottom tab, and clean destroy restoration', () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-A',
+    initialTabs: [
+      { id: 'file__a.js', content: { type: 'fileView', fileView: { fileUri: 'file:///a.js' } } },
+      { id: 'review', content: { type: 'reviewChanges', reviewChanges: { cascadeId: 'conv-A' } } },
+    ],
+  });
+  try {
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
+
+    env.api.split({ tabId: 'review', fromPane: 'top', position: 'bottom', ratio: 0.42 });
+    env.flushRaf();
+    assert.equal(env.api.getState().active, true);
+    assert.equal(env.api.getState().convKey, 'cascadeId:conv-A');
+
+    // Switch to conv-B -> starts unsplit!
+    env.switchConversation('conv-B', [
+      { id: 'file__b.js', content: { type: 'fileView', fileView: { fileUri: 'file:///b.js' } } },
+    ]);
+    assert.equal(env.api.getState().active, false);
+    assert.equal(env.api.getState().convKey, 'cascadeId:conv-B');
+
+    // Switch back to conv-A -> restores conv-A's exact split state & ratio!
+    env.switchConversation('conv-A');
+    assert.equal(env.api.getState().active, true);
+    assert.equal(env.api.getState().ratio, 0.42);
+    assert.equal(env.reduxStore.getState().sidePanelV2.conversationPanes['ag-aux-b::cascadeId:conv-A'].tabs[0].id, 'review');
+
+    // Close the last tab in bottom pane -> auto-collapses split cleanly
+    env.api.closeBottomTab('review');
+    env.flushRaf();
+    assert.equal(env.api.getState().active, false);
+  } finally {
+    env.api.destroy();
+  }
+
+  // Destroy restores Gze fiber type cleanly
+  assert.equal(env.gzeFiber.type, env.OriginalGze);
+});
+
+test('performance invariants: zero document.body MutationObserver, zero transitionend listener, rAF-coalesced sash drag with zero mid-drag window resize', async () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-perf',
+    initialTabs: [
+      { id: 'file__1.js', content: { type: 'fileView', fileView: { fileUri: 'file:///1.js' } } },
+      { id: 'file__2.js', content: { type: 'fileView', fileView: { fileUri: 'file:///2.js' } } },
+    ],
+  });
+  try {
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
+
+    // Assert ZERO document.body subtree MutationObserver!
+    for (const obs of env.moObservations) {
+      assert.notEqual(obs.target, env.document.body, 'Must never observe document.body');
+      assert.equal(obs.opts?.subtree, false, 'Scoped observer must use subtree: false');
+    }
+    // Assert ZERO global transitionend capture listeners!
+    assert.equal((env.docListeners.get('transitionend') || []).length, 0);
+
+    // Split and start sash drag
+    env.api.split({ tabId: 'file__2.js', fromPane: 'top', position: 'bottom' });
+    env.flushRaf();
+
+    const sash = env.getSashEl();
+    assert.ok(sash);
+    sash.dispatchEvent({ type: 'pointerdown', button: 0, target: sash, clientY: 380, preventDefault() {}, stopPropagation() {} });
+    assert.equal(env.document.documentElement.getAttribute('data-ag-cs-resizing'), '1');
+
+    const resizesBefore = env.getResizeEvents();
+    const spansBefore = env.perfSpans.filter((s) => s.name === 'auxSplit.sashFrame').length;
+    // Fire 200 rapid pointermove events before a single rAF ticks
+    for (let i = 0; i < 200; i += 1) {
+      env.fireDocEvent('pointermove', { clientY: 220 + i });
+    }
+    // Still zero sash frames computed before rAF!
+    assert.equal(env.perfSpans.filter((s) => s.name === 'auxSplit.sashFrame').length, spansBefore);
+    env.flushRaf();
+    // All 200 pointermoves coalesced into EXACTLY 1 rAF frame!
+    assert.equal(env.perfSpans.filter((s) => s.name === 'auxSplit.sashFrame').length, spansBefore + 1);
+    // ZERO window.resize events fired during drag!
+    assert.equal(env.getResizeEvents(), resizesBefore);
+
+    // Commit sash drag -> releases resizing shield and fires single debounced post-commit resize
+    env.fireDocEvent('pointerup', { clientY: 420 });
+    assert.equal(env.document.documentElement.getAttribute('data-ag-cs-resizing'), null);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(env.getResizeEvents(), resizesBefore + 1);
+  } finally {
+    env.api.destroy();
   }
 });
