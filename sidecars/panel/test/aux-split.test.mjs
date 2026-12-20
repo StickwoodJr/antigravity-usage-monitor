@@ -1183,6 +1183,70 @@ test('efficiency invariants: zero idle pointermove listeners, zero tab-click ref
     assert.ok(auxCssStart > 0);
     const auxCss = cssSrc.slice(auxCssStart);
     assert.equal(auxCss.includes('backdrop-filter'), false, 'aux-split drag overlays must not trigger GPU backdrop-filter readbacks');
+    assert.ok(auxCss.includes('z-index:60'), 'sash must sit above sidecar iframe overlays');
+  } finally {
+    env.api.destroy();
+  }
+});
+
+test('sash capture-phase grab, pointer capture, fast-flick commit, and Usage Monitor 2/3 magnetic snap', () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-sash-um',
+    auxHeight: 1024,
+    auxWidth: 665,
+    initialTabs: [
+      { id: 'sidecar__usage-monitor/panel__/', content: { type: 'sidecarView', sidecarView: { sidecarId: 'usage-monitor/panel', url: 'plugin://usage-monitor/panel/' } } },
+    ],
+  });
+  try {
+    // Mount a mock sidecar iframe slot where #app has full-height scrollHeight=960
+    // while the actual Live Overview content (.overview-modules-host) ends at y=636px!
+    const slot = env.document.createElement('div');
+    slot.setAttribute('data-testid', 'sidecar-iframe-slot');
+    slot.setAttribute('data-sidecar-id', 'usage-monitor/panel');
+    const iframe = env.document.createElement('iframe');
+    iframe.contentDocument = {
+      body: { scrollHeight: 960 },
+      scrollingElement: { scrollTop: 0, scrollHeight: 960 },
+      querySelector(sel) {
+        if (sel.includes('overview-modules-host')) {
+          return { getBoundingClientRect: () => ({ top: 104, bottom: 636, height: 532 }) };
+        }
+        return { scrollHeight: 960 };
+      },
+    };
+    slot.appendChild(iframe);
+    env.topPaneDom.bodyEl.appendChild(slot);
+
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
+
+    // 1. Splitting from Usage Monitor must measure .overview-modules-host (636 + 40 + 8 = 684px)
+    //    and snap cleanly onto the 2/3 magnetic detent (0.667), NOT 0.73+!
+    env.api.split({ position: 'bottom' });
+    env.flushRaf();
+    assert.equal(env.api.getState().ratio, 0.667, 'Usage Monitor split must snap to exact 2/3 magnetic detent right beneath cards');
+
+    // 2. Capture-phase pointerdown on sash via document listener acquires pointer capture
+    //    and fast-flick pointermove + pointerup (before rAF ticks!) commits the final position!
+    const sash = env.getSashEl();
+    assert.ok(sash);
+    sash.setRect({ left: 856, right: 1521, top: 682, bottom: 683, width: 665, height: 1 });
+    let capturedId = null;
+    let releasedId = null;
+    sash.setPointerCapture = (id) => { capturedId = id; };
+    sash.releasePointerCapture = (id) => { releasedId = id; };
+
+    env.fireDocEvent('pointerdown', { target: sash, button: 0, pointerId: 7, clientY: 683 });
+    assert.equal(capturedId, 7, 'capture-phase sash grab must call setPointerCapture');
+    assert.equal(env.api.getDebugState().draggingSash, true);
+
+    // Move to 50% (clientY = 512) and immediately release WITHOUT calling flushRaf()!
+    env.fireDocEvent('pointermove', { target: sash, pointerId: 7, pointerType: 'mouse', buttons: 1, clientY: 512 });
+    env.fireDocEvent('pointerup', { target: sash, pointerId: 7, clientY: 512 });
+    assert.equal(releasedId, 7, 'finishSashDrag must release pointer capture');
+    assert.equal(env.api.getDebugState().draggingSash, false);
+    assert.equal(env.api.getState().ratio, 0.5, 'fast sash flick must flush pendingY before commit instead of snapping back');
   } finally {
     env.api.destroy();
   }

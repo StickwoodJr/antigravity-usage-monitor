@@ -28,9 +28,10 @@
   const MIN_PANE_PX = 128;
   const DEFAULT_RATIO = 0.5;
   const USAGE_MONITOR_SIDECAR_ID = 'usage-monitor/panel';
-  const USAGE_MONITOR_LIVE_DEFAULT_PX = 688;
-  const USAGE_MONITOR_LIVE_NARROW_PX = 768;
-  const USAGE_MONITOR_MAX_FRAC = 0.76;
+  const USAGE_MONITOR_LIVE_DEFAULT_PX = 684;
+  const USAGE_MONITOR_LIVE_NARROW_PX = 720;
+  const USAGE_MONITOR_MAX_FRAC = 0.72;
+  const USAGE_MONITOR_SNAP_PX = 24;
   const PORTAL_OVERLAY_SEL = '[data-radix-popper-content-wrapper],[role="menu"],[role="listbox"],[role="dialog"],[data-slot*="popover"],[data-slot*="menu"],[data-ag-owned="1"]';
   const DRAG_THRESHOLD_PX = 6;
   const DETACH_VERTICAL_PX = 14;
@@ -315,10 +316,14 @@
       const iframe = slot?.querySelector?.('iframe');
       const doc = iframe?.contentDocument;
       if (doc?.body) {
-        const rootEl = doc.querySelector?.('.overview-view, .live-overview, main, #app, #root') || doc.scrollingElement || doc.body;
-        const sh = Number(rootEl?.scrollHeight || 0);
-        if (sh >= 360 && sh <= 960) {
-          return sh + stripH + 12;
+        // Measure the actual Live Overview content host (NOT the 100vh #app/body shell!)
+        const host = doc.querySelector?.('[data-view-pane="overview"] .overview-modules-host, .overview-modules-host, [data-view-pane="overview"]');
+        if (host && typeof host.getBoundingClientRect === 'function') {
+          const scrollTop = Number(doc.scrollingElement?.scrollTop || doc.documentElement?.scrollTop || 0);
+          const bottom = Math.round(host.getBoundingClientRect().bottom + scrollTop);
+          if (bottom >= 300 && bottom <= 900) {
+            return bottom + stripH + 8;
+          }
         }
       }
     } catch {}
@@ -333,6 +338,10 @@
       const idealPx = measureUsageMonitorLiveHeightPx(w, panePos);
       const maxAllowed = Math.min(USAGE_MONITOR_MAX_FRAC, 1 - MIN_PANE_PX / Math.max(1, h - SASH_HIT_H));
       paneFrac = Math.max(DEFAULT_RATIO, Math.min(maxAllowed, idealPx / h));
+      // Snap cleanly onto the 2/3 magnetic detent when right beneath the end of Usage Monitor
+      if (Math.abs(paneFrac - 2 / 3) * h <= USAGE_MONITOR_SNAP_PX) {
+        paneFrac = 2 / 3;
+      }
     }
     const topRatio = panePos === 'bottom' ? 1 - paneFrac : paneFrac;
     return clampRatio(topRatio, h);
@@ -2919,19 +2928,42 @@
     }
   };
 
-  // ── Sash Resize Handler (rAF-Coalesced, Magnetic Detents, Zero Jitter) ────
-  const onSashPointerDown = (ev) => {
+  // ── Sash Resize Handler (Capture + PointerCapture, 1:1 Tracking, Magnetic Detents) ──
+  const startSashDrag = (ev, sashEl = null) => {
+    if (sashDrag) return;
     if (ev.button !== undefined && ev.button !== 0) return;
-    const container = activeSplitContainerEl;
+    const container = activeSplitContainerEl && activeSplitContainerEl.isConnected !== false
+      ? activeSplitContainerEl
+      : getAuxContainerEl()?.container;
     if (!container || !currentConvState.split) return;
+    activeSplitContainerEl = container;
     const rect = container.getBoundingClientRect?.();
     if (!rect || rect.height <= SASH_HIT_H + 80) return;
 
     ev.preventDefault?.();
     ev.stopPropagation?.();
+
+    const targetSash = sashEl || ev.currentTarget || (ev.target?.id === SASH_ID ? ev.target : ev.target?.parentElement?.id === SASH_ID ? ev.target.parentElement : null);
+    let grabOffsetY = 0;
+    try {
+      const sr = targetSash?.getBoundingClientRect?.();
+      if (sr && sr.height > 0 && Number.isFinite(ev.clientY)) {
+        const delta = ev.clientY - (sr.top + sr.height / 2);
+        if (Math.abs(delta) <= 16) grabOffsetY = delta;
+      }
+    } catch {}
+
+    const pointerId = typeof ev.pointerId === 'number' ? ev.pointerId : null;
+    if (pointerId !== null) {
+      try { targetSash?.setPointerCapture?.(pointerId); } catch {}
+    }
+
     sashDrag = {
       top: rect.top,
       height: rect.height,
+      grabOffsetY,
+      sashEl: targetSash || null,
+      pointerId,
       startRatio: clampRatio(currentConvState.ratio, rect.height),
       currentRatio: clampRatio(currentConvState.ratio, rect.height),
       pendingY: ev.clientY,
@@ -2942,6 +2974,10 @@
     setHtmlAttr('data-ag-ss-dragging', '1');
     setHtmlAttr('data-ag-cs-resizing', '1');
     setDragShieldVisible(true, 'row-resize');
+  };
+
+  const onSashPointerDown = (ev) => {
+    startSashDrag(ev, ev.currentTarget || null);
   };
 
   const onSashKeyDown = (ev) => {
@@ -2964,8 +3000,9 @@
     if (!sashDrag || !sashDrag.dirty) return;
     const t0 = perfStart();
     sashDrag.dirty = false;
-    const innerH = Math.max(1, sashDrag.height - SASH_HIT_H);
-    const rawRatio = (sashDrag.pendingY - sashDrag.top - SASH_HIT_H / 2) / innerH;
+    const innerH = Math.max(1, sashDrag.height - 1);
+    const effectiveY = sashDrag.pendingY - sashDrag.grabOffsetY;
+    const rawRatio = (effectiveY - sashDrag.top - 0.5) / innerH;
     const nextRatio = applyMagneticDetent(rawRatio, sashDrag.height, sashDrag.altKey);
     if (nextRatio !== sashDrag.currentRatio) {
       sashDrag.currentRatio = nextRatio;
@@ -2980,13 +3017,22 @@
       try { cancelAnimationFrame(sashRafId); } catch {}
       sashRafId = 0;
     }
-    const nextRatio = commit ? sashDrag.currentRatio : sashDrag.startRatio;
+    // Flush any pending final pointer position before committing so quick drags never snap back!
+    if (commit && sashDrag.dirty) {
+      flushSashFrame();
+    }
+    const drag = sashDrag;
+    const nextRatio = commit ? drag.currentRatio : drag.startRatio;
+    const dragHeight = drag.height;
     sashDrag = null;
+    if (drag.pointerId !== null) {
+      try { drag.sashEl?.releasePointerCapture?.(drag.pointerId); } catch {}
+    }
     if (!tabDrag) unbindDragListeners();
     setDragShieldVisible(false);
     setHtmlAttr('data-ag-ss-dragging', null);
     setHtmlAttr('data-ag-cs-resizing', null);
-    currentConvState.ratio = clampRatio(nextRatio);
+    currentConvState.ratio = clampRatio(nextRatio, dragHeight);
     if (commit) currentConvState.hasCustomRatio = true;
     saveCurrentConvState();
     applyRatioToContainer(currentConvState.ratio);
@@ -3273,7 +3319,18 @@
   const onPointerDown = (ev) => {
     if (!enabled || destroyed) return;
     const target = ev.target;
-    if (!target || isOwnNode(target)) return;
+    if (!target) return;
+
+    // Direct capture-phase sash grab (never blocked by React bubble delegation or sidecar overlays!)
+    const hitSash = target.id === SASH_ID
+      ? target
+      : (target.parentElement?.id === SASH_ID ? target.parentElement : null);
+    if (hitSash) {
+      startSashDrag(ev, hitSash);
+      return;
+    }
+
+    if (isOwnNode(target)) return;
 
     // Fast O(1) pane classification via cached Node.contains() (zero cascading .closest() walks!)
     const hitPane = classifyTargetPane(target);
@@ -3363,6 +3420,11 @@
 
   const onPointerMove = (ev) => {
     if (sashDrag) {
+      // Safety net: if mouse button was released outside window and pointerup was missed, commit cleanly
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) {
+        finishSashDrag(true);
+        return;
+      }
       ev.preventDefault?.();
       sashDrag.pendingY = ev.clientY;
       sashDrag.altKey = Boolean(ev.altKey);
