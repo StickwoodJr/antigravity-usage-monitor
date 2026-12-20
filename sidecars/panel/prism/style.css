@@ -1102,7 +1102,7 @@ html[data-ag-cs-style][data-ag-cs-aux-split="on"]{
     }
   }
   & .ag-ss-hdr-actions{
-    margin-left:auto;display:inline-flex;align-items:center;gap:2px;flex-shrink:0;
+    order:999;margin-left:auto;display:inline-flex;align-items:center;gap:2px;flex-shrink:0;
     padding-left:4px;opacity:.48;transition:opacity 140ms ease;
   }
   & [data-side-panel-strip="true"]:hover .ag-ss-hdr-actions,

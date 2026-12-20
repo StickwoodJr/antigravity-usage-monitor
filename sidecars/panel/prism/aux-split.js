@@ -79,6 +79,9 @@
   // Terminal store split filtering (zero PTY teardown on move/unsplit)
   let terminalStoreHooked = null;
   let origProcessesValues = null;
+  let origCreateTerminal = null;
+  let hadOwnCreateTerminal = false;
+  let origOwnCreateTerminal = null;
   let bottomTerminalSet = new Set(); // terminalIds / groupKeys owned by bottom pane in current conv
   const bottomTerminalsByConv = new Map(); // convKey -> Set<string>
   let cachedPane2TermProxy = null;
@@ -475,6 +478,7 @@
     if (!gzeFiber || typeof gzeFiber.type !== 'function') return null;
 
     let reduxStore = null;
+    let reduxSubscription = null;
     let routerCtx = null;
     let realRouter = null;
     let terminalCtx = null;
@@ -482,7 +486,7 @@
     let workspaceScopeCtx = null;
     let realWorkspaceScopeVal = null;
 
-    for (let f = gzeFiber.return, depth = 0; f && depth < 140; f = f.return, depth += 1) {
+    for (let f = gzeFiber.return, depth = 0; f && depth < 1000; f = f.return, depth += 1) {
       const mp = f.memoizedProps;
       if (!mp || typeof mp !== 'object') continue;
       if (!reduxStore && mp.store && typeof mp.store.getState === 'function' && typeof mp.store.dispatch === 'function') {
@@ -491,8 +495,11 @@
       if (f.tag === 10 && mp.value !== undefined) {
         const val = mp.value;
         const ctxObj = f.type?._context || f.type;
-        if (!reduxStore && val?.store && typeof val.store.getState === 'function' && typeof val.store.dispatch === 'function') {
-          reduxStore = val.store;
+        if (val?.store && typeof val.store.getState === 'function' && typeof val.store.dispatch === 'function') {
+          if (!reduxStore) reduxStore = val.store;
+          if (!reduxSubscription && val.subscription && typeof val.subscription.notifyNestedSubs === 'function') {
+            reduxSubscription = val.subscription;
+          }
         }
         if (!realRouter && val && typeof val === 'object' && typeof val.navigate === 'function' && typeof val.parseLocation === 'function' && val.__store) {
           realRouter = val;
@@ -534,6 +541,7 @@
       gzeFiber,
       originalGze: gzeFiber.elementType || gzeFiber.type,
       reduxStore,
+      reduxSubscription,
       routerCtx,
       realRouter,
       terminalCtx,
@@ -569,6 +577,12 @@
   const resolveTerminalGroupKey = (termStore, proc) => {
     if (!proc) return '';
     try {
+      if (typeof termStore?.getTerminalGroupKey === 'function' && proc.terminalId) {
+        const key = termStore.getTerminalGroupKey(proc.terminalId);
+        if (key) return String(key);
+      }
+    } catch {}
+    try {
       const gMap = termStore?.splitGroupProvider?.getState?.();
       const grouped = gMap?.get?.(proc.terminalId);
       if (grouped) return String(grouped);
@@ -588,7 +602,8 @@
     try {
       const keys = new Set();
       if (isMapLike(termStore.processesById)) {
-        for (const entry of termStore.processesById.values()) {
+        const iter = origProcessesValues ? origProcessesValues() : termStore.processesById.values();
+        for (const entry of iter) {
           if (entry?.listKey) keys.add(entry.listKey);
         }
       }
@@ -596,6 +611,38 @@
       keys.add('conv:');
       if (keys.size > 0) termStore.listsChanged.fire(keys);
     } catch {}
+  };
+
+  const assignCreatedTerminalToBottom = (termStore, proc, topPrevActive) => {
+    if (!proc || !proc.terminalId) return;
+    const gKey = resolveTerminalGroupKey(termStore, proc);
+    bottomTerminalSet.add(String(proc.terminalId));
+    if (gKey) bottomTerminalSet.add(gKey);
+    saveCurrentConvState();
+    fireTerminalListsChanged(termStore);
+    if (hostBridge?.reduxStore && currentPrimaryScope) {
+      const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
+      const tabId = `terminal__${gKey || proc.terminalId}`;
+      hostBridge.reduxStore.dispatch({
+        type: 'sidePanelV2/setActiveTab',
+        payload: { panelScope: bScope, tabId },
+      });
+      // Global New Terminal command handler may also switch Top Pane onto the newly
+      // created terminal; restore Top Pane's previous active tab if it was hijacked.
+      if (topPrevActive && topPrevActive !== tabId) {
+        const restoreTop = () => {
+          if (destroyed || !enabled || !currentConvState.split || !hostBridge?.reduxStore || !currentPrimaryScope) return;
+          const stNow = hostBridge.reduxStore.getState?.()?.sidePanelV2;
+          const topSlice = getPaneSlice(stNow, currentPrimaryScope);
+          const urlTab = hostBridge.realRouter?.state?.location?.search?.tab;
+          if (topSlice?.activeTabId === tabId || urlTab === tabId) {
+            setActiveTabInPane('top', topPrevActive);
+          }
+        };
+        restoreTop();
+        setTimeout(restoreTop, 0);
+      }
+    }
   };
 
   const ensureTerminalStoreHooked = (termStore) => {
@@ -613,6 +660,29 @@
       }
       return all.filter((entry) => !isTerminalAssignedToBottom(termStore, entry?.proc))[Symbol.iterator]();
     };
+    if (typeof termStore.createTerminal === 'function') {
+      hadOwnCreateTerminal = Object.prototype.hasOwnProperty.call(termStore, 'createTerminal');
+      origOwnCreateTerminal = hadOwnCreateTerminal ? termStore.createTerminal : null;
+      const boundCreate = termStore.createTerminal.bind(termStore);
+      origCreateTerminal = boundCreate;
+      termStore.createTerminal = async function hookedCreateTerminal(opts, ...rest) {
+        const splitFromId = opts && typeof opts === 'object' ? opts.splitFromTerminalId : '';
+        const splitFromBottom = splitFromId
+          ? isTerminalAssignedToBottom(termStore, termStore.processesById.get(splitFromId)?.proc)
+          : false;
+        const routeToBottom = !destroyed && enabled && currentConvState.split && (
+          splitFromBottom || (!splitFromId && currentConvState.focusedPane === 'bottom')
+        );
+        const topPrevActive = routeToBottom && hostBridge?.reduxStore && currentPrimaryScope
+          ? getPaneSlice(hostBridge.reduxStore.getState?.()?.sidePanelV2, currentPrimaryScope)?.activeTabId
+          : null;
+        const proc = await boundCreate(opts, ...rest);
+        if (routeToBottom && proc && proc.terminalId) {
+          assignCreatedTerminalToBottom(termStore, proc, topPrevActive);
+        }
+        return proc;
+      };
+    }
   };
 
   const unhookTerminalStore = () => {
@@ -622,9 +692,16 @@
       if (origProcessesValues && store.processesById) {
         store.processesById.values = origProcessesValues;
       }
+      if (origCreateTerminal) {
+        if (hadOwnCreateTerminal) store.createTerminal = origOwnCreateTerminal;
+        else delete store.createTerminal;
+      }
     } catch {}
     terminalStoreHooked = null;
     origProcessesValues = null;
+    origCreateTerminal = null;
+    hadOwnCreateTerminal = false;
+    origOwnCreateTerminal = null;
     cachedPane2TermProxy = null;
     cachedPane2TermSource = null;
     fireTerminalListsChanged(store);
@@ -641,7 +718,11 @@
         if (prop === 'values') {
           return () => {
             const raw = origProcessesValues ? Array.from(origProcessesValues()) : Array.from(Map.prototype.values.call(target));
-            return raw.filter((entry) => isTerminalAssignedToBottom(realStore, entry?.proc))[Symbol.iterator]();
+            return raw
+              .filter((entry) => isTerminalAssignedToBottom(realStore, entry?.proc))
+              .map((entry) => (typeof entry?.listKey === 'string' && entry.listKey.startsWith('conv:')
+                ? { ...entry, listKey: 'conv:' }
+                : entry))[Symbol.iterator]();
           };
         }
         const v = Reflect.get(target, prop, target);
@@ -659,22 +740,13 @@
             const patchedOpts = opts && typeof opts === 'object'
               ? { ...opts, conversationId: opts.conversationId || currentCascadeId || undefined }
               : opts;
-            const proc = await target.createTerminal(patchedOpts, ...rest);
+            const topPrevActive = hostBridge?.reduxStore && currentPrimaryScope
+              ? getPaneSlice(hostBridge.reduxStore.getState?.()?.sidePanelV2, currentPrimaryScope)?.activeTabId
+              : null;
+            const fn = origCreateTerminal || target.createTerminal.bind(target);
+            const proc = await fn(patchedOpts, ...rest);
             if (proc && proc.terminalId) {
-              const gKey = resolveTerminalGroupKey(target, proc);
-              bottomTerminalSet.add(String(proc.terminalId));
-              if (gKey) bottomTerminalSet.add(gKey);
-              saveCurrentConvState();
-              fireTerminalListsChanged(target);
-              // Select newly created terminal in bottom pane
-              if (hostBridge?.reduxStore && currentPrimaryScope) {
-                const bScope = buildBottomScope(currentConvState.convKey, currentPrimaryScope);
-                const tabId = `terminal__${gKey || proc.terminalId}`;
-                hostBridge.reduxStore.dispatch({
-                  type: 'sidePanelV2/setActiveTab',
-                  payload: { panelScope: bScope, tabId },
-                });
-              }
+              assignCreatedTerminalToBottom(target, proc, topPrevActive);
             }
             return proc;
           };
@@ -1096,7 +1168,17 @@
 
   // ── Split State Transitions ───────────────────────────────────────────────
   const notifyController = () => {
-    try { activeController?.forceUpdate?.(); } catch {}
+    if (activeController) {
+      try {
+        if (activeController.state?.hasError) {
+          activeController.state = { hasError: false };
+        }
+        activeController.forceUpdate?.();
+      } catch {}
+    } else {
+      patchGzeFiber();
+      if (hostBridge) triggerGzeRerender(hostBridge);
+    }
     scheduleLayout();
   };
 
@@ -1298,8 +1380,15 @@
   // ── React 18 Zero-Remount AuxSplitController Class Component ──────────────
   function AuxSplitController(props) {
     this.props = props;
+    this.state = { hasError: false };
   }
   AuxSplitController.prototype.isReactComponent = {};
+  AuxSplitController.getDerivedStateFromError = function () {
+    return { hasError: true };
+  };
+  AuxSplitController.prototype.componentDidCatch = function () {
+    // Isolate secondary pane errors so the primary right sidebar never goes blank.
+  };
   AuxSplitController.prototype.forceUpdate = function () {
     try { this.updater?.enqueueForceUpdate?.(this, null, 'forceUpdate'); } catch {}
   };
@@ -1317,7 +1406,7 @@
     if (activeController === this) activeController = null;
   };
   AuxSplitController.prototype.render = function () {
-    if (destroyed || !enabled || !currentConvState.split) return null;
+    if (destroyed || !enabled || !currentConvState.split || this.state?.hasError) return null;
     const { primaryScope, cascadeId, Hze, DMb } = this.props || {};
     if (!Hze || !primaryScope) return null;
 
@@ -1384,20 +1473,29 @@
   const triggerGzeRerender = (bridge) => {
     if (!bridge?.gzeFiber || !bridge?.reduxStore) return false;
     try {
-      // Find useSyncExternalStore hook on Gze (T2 / oQ) and nudge its cached snapshot sentinel
+      // Find useSyncExternalStore hooks on Gze (T2 / oQ) and nudge BOTH queue.value AND
+      // memoizedState so React 18's updateSyncExternalStore sees a real snapshot change
+      // (otherwise renderWithHooks bails out after calling our wrapper!).
       const fibers = [bridge.gzeFiber, bridge.gzeFiber.alternate].filter(Boolean);
+      const sentinel = Symbol('ag-aux-split-nudge');
       let nudged = false;
       for (let i = 0; i < fibers.length; i += 1) {
         for (let h = fibers[i].memoizedState; h; h = h.next) {
           if (h.queue && typeof h.queue.getSnapshot === 'function') {
-            h.queue.value = Symbol('ag-aux-split-nudge');
+            h.queue.value = sentinel;
+            h.memoizedState = sentinel;
             nudged = true;
-            break;
           }
         }
       }
       if (nudged) {
-        bridge.reduxStore.dispatch({ type: '@@ag-prism/aux-split-sync' });
+        // React-Redux Provider skips notifying nested useSelector subscribers when an unknown
+        // action leaves store.getState() unchanged, so notify nested subs directly when available.
+        if (typeof bridge.reduxSubscription?.notifyNestedSubs === 'function') {
+          bridge.reduxSubscription.notifyNestedSubs();
+        } else {
+          bridge.reduxStore.dispatch({ type: '@@ag-prism/aux-split-sync' });
+        }
         return true;
       }
     } catch {}

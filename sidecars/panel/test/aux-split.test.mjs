@@ -483,7 +483,18 @@ function mountAuxSplitSandbox({
 
   // Wire Redux subscriber to simulate React 18 useSyncExternalStore nudge on Gze
   reduxStore.subscribe(() => {
-    if (gzeHook.queue.value !== gzeHook.queue.getSnapshot()) {
+    let anyChanged = false;
+    for (let h = gzeFiber.memoizedState; h; h = h.next) {
+      if (h.queue && typeof h.queue.getSnapshot === 'function') {
+        const snap = h.queue.getSnapshot();
+        if (!Object.is(h.queue.value, snap) && !Object.is(h.memoizedState, snap)) {
+          h.queue.value = snap;
+          h.memoizedState = snap;
+          anyChanged = true;
+        }
+      }
+    }
+    if (anyChanged) {
       runGzeRender();
     } else if (mountedController) {
       lastControllerOutput = mountedController.render();
@@ -897,6 +908,88 @@ test('performance invariants: zero document.body MutationObserver, zero transiti
     assert.equal(env.document.documentElement.getAttribute('data-ag-cs-resizing'), null);
     await new Promise((r) => setTimeout(r, 60));
     assert.equal(env.getResizeEvents(), resizesBefore + 1);
+  } finally {
+    env.api.destroy();
+  }
+});
+
+test('deep React 18 fiber tree (>180 depth), multi-hook Gze nudge, terminal groupKey + conv: listKey remap, and global createTerminal routing', async () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-deep',
+    initialTabs: [
+      { id: 'sidecar__usage-monitor/panel__/', content: { type: 'sidecarView', sidecarView: { sidecarId: 'usage-monitor/panel', url: 'plugin://usage-monitor/panel/' } } },
+    ],
+    initialTerminals: [
+      { terminalId: 'mock-term-1', title: 'bash' },
+    ],
+  });
+  try {
+    // 1. Splice 185 intermediate fibers between gzeFiber and wsFiber (real Antigravity depth is ~190!)
+    let chain = env.gzeFiber.return;
+    for (let i = 0; i < 185; i += 1) {
+      chain = { tag: 5, type: 'div', memoizedProps: {}, return: chain };
+    }
+    env.gzeFiber.return = chain;
+
+    // 2. Wire React-Redux subscription.notifyNestedSubs() and multiple useSyncExternalStore hooks on Gze
+    let notifyCount = 0;
+    let reduxFiber = chain;
+    while (reduxFiber && !reduxFiber.memoizedProps?.value?.store) reduxFiber = reduxFiber.return;
+    assert.ok(reduxFiber, 'mock redux provider should exist at depth > 185');
+    reduxFiber.memoizedProps.value.subscription = {
+      notifyNestedSubs() {
+        notifyCount += 1;
+        // Simulate React 18 checking BOTH queue.value AND memoizedState !== getSnapshot()
+        let sawBothNudged = false;
+        for (let h = env.gzeFiber.memoizedState; h; h = h.next) {
+          if (h.queue && typeof h.queue.getSnapshot === 'function') {
+            const snap = h.queue.getSnapshot();
+            if (!Object.is(h.queue.value, snap) && !Object.is(h.memoizedState, snap)) {
+              sawBothNudged = true;
+            }
+          }
+        }
+        if (sawBothNudged) env.reduxStore.dispatch({ type: '@@test/sync-render' });
+      },
+    };
+    const routerHook = { memoizedState: '/c/conv-deep', queue: { value: '/c/conv-deep', getSnapshot: () => '/c/conv-deep' }, next: null };
+    const reduxHook = { memoizedState: true, queue: { value: true, getSnapshot: () => true }, next: null };
+    routerHook.next = reduxHook;
+    env.gzeFiber.memoizedState = routerHook;
+
+    // 3. Add getTerminalGroupKey returning "split-<id>" (matching Antigravity's real terminal store)
+    env.realTerminalStore.getTerminalGroupKey = (tid) => `split-${tid}`;
+
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
+
+    // Must discover Redux/Router past depth 140 AND trigger Gze via notifyNestedSubs + memoizedState nudge
+    assert.equal(env.api.getDebugState().hostBridged, true);
+    assert.equal(env.api.getDebugState().controllerMounted, true);
+    assert.ok(notifyCount >= 1, 'must notify React-Redux nested subscribers');
+
+    // 4. Move terminal using split-prefixed groupKey -> bottom proxy remaps conv:* -> conv:
+    env.api.split({ tabId: 'terminal__split-mock-term-1', fromPane: 'top', position: 'bottom' });
+    env.flushRaf();
+    assert.deepEqual(Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId), []);
+    const { terminalStore: botTermProxy } = env.getRenderedProviders();
+    const botEntries = Array.from(botTermProxy.processesById.values());
+    assert.equal(botEntries.length, 1);
+    assert.equal(botEntries[0].proc.terminalId, 'mock-term-1');
+    assert.equal(botEntries[0].listKey, 'conv:', 'bottom proxy must remap conv:<id> listKey to conv: for draft scope');
+
+    // 5. Global command handler calling realTerminalStore.createTerminal directly while bottom pane is focused
+    env.api.focusPane('bottom');
+    const createdViaGlobal = await env.realTerminalStore.createTerminal({ conversationId: 'conv-deep' });
+    assert.ok(createdViaGlobal && createdViaGlobal.terminalId);
+    const botIds = Array.from(botTermProxy.processesById.values()).map((e) => e.proc.terminalId);
+    assert.ok(botIds.includes(createdViaGlobal.terminalId), 'global createTerminal while bottom focused must route to bottom pane');
+    assert.deepEqual(Array.from(env.realTerminalStore.processesById.values()).map((e) => e.proc.terminalId), []);
+
+    // 6. Error boundary contract on AuxSplitController isolates secondary pane errors
+    const Ctrl = env.api._AuxSplitController;
+    assert.equal(Ctrl.getDerivedStateFromError(new Error('boom'))?.hasError, true);
+    assert.equal(typeof Ctrl.prototype.componentDidCatch, 'function');
   } finally {
     env.api.destroy();
   }
