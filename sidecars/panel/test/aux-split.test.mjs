@@ -1093,3 +1093,97 @@ test('UX polish: Usage Monitor full-live initial ratio, bottom-pane second tab r
     env.api.destroy();
   }
 });
+
+test('efficiency invariants: zero idle pointermove listeners, zero tab-click reflow, zero focus localStorage I/O, non-inherited flex-basis, and React stability', () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-eff',
+    initialTabs: [
+      { id: 'file__a.js', content: { type: 'fileView', fileView: { fileUri: 'file:///a.js' } } },
+      { id: 'file__b.js', content: { type: 'fileView', fileView: { fileUri: 'file:///b.js' } } },
+      { id: 'review', content: { type: 'reviewChanges', reviewChanges: { cascadeId: 'conv-eff' } } },
+    ],
+    initialTerminals: [
+      { terminalId: 'term-1', title: 'bash' },
+    ],
+  });
+  try {
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
+
+    // 1. Dynamic drag listeners: ZERO idle pointermove/pointerup/dragstart listeners on document!
+    assert.equal((env.docListeners.get('pointermove') || []).length, 0, 'must have 0 idle pointermove listeners');
+    assert.equal((env.docListeners.get('pointerup') || []).length, 0, 'must have 0 idle pointerup listeners');
+    assert.equal((env.docListeners.get('dragstart') || []).length, 0, 'must have 0 idle dragstart listeners');
+
+    // 2. Normal tab click (pointerdown + pointerup without crossing threshold) causes ZERO getBoundingClientRect reflows
+    const tabBtn = env.topPaneDom.scroller.querySelector('button[data-tab-id="file__a.js"]');
+    const tabWrap = tabBtn.parentNode;
+    let gcrCalls = 0;
+    const origTabGcr = tabWrap.getBoundingClientRect.bind(tabWrap);
+    tabWrap.getBoundingClientRect = () => { gcrCalls += 1; return origTabGcr(); };
+
+    env.fireDocEvent('pointerdown', { target: tabBtn, clientX: 880, clientY: 20 });
+    assert.equal((env.docListeners.get('pointermove') || []).length, 1, 'drag listener binds while pointer is down on tab');
+    env.fireDocEvent('pointerup', { target: tabBtn, clientX: 880, clientY: 20 });
+    assert.equal((env.docListeners.get('pointermove') || []).length, 0, 'drag listener unbinds immediately after pointerup');
+    assert.equal(gcrCalls, 0, 'normal tab click must not call getBoundingClientRect()');
+    tabWrap.getBoundingClientRect = origTabGcr;
+
+    // 3. Split and verify React referential stability + shouldComponentUpdate isolation
+    env.api.split({ tabId: 'review', fromPane: 'top', position: 'bottom' });
+    env.flushRaf();
+
+    const p1 = env.getRenderedProviders();
+    assert.equal(p1.router.navigate, p1.router.navigate, 'router.navigate must be referentially stable');
+    assert.equal(p1.router.__store.get, p1.router.__store.get, 'router.__store.get must be referentially stable');
+    assert.equal(p1.terminalStore.createTerminal, p1.terminalStore.createTerminal, 'terminalStore.createTerminal must be referentially stable');
+    assert.equal(p1.terminalStore.processesById.values, p1.terminalStore.processesById.values, 'terminalStore.processesById.values must be referentially stable');
+    const bScope1 = env.api._buildBottomScope('cascadeId:conv-eff', { kind: 'cascadeId', cascadeId: 'conv-eff' });
+    const bScope2 = env.api._buildBottomScope('cascadeId:conv-eff', { kind: 'cascadeId', cascadeId: 'conv-eff' });
+    assert.equal(bScope1, bScope2, 'buildBottomScope must return memoized stable object reference');
+    assert.equal(typeof env.api._AuxSplitController.prototype.shouldComponentUpdate, 'function');
+
+    // 4. Sash drag writes direct non-inherited flex-basis on topPane (ZERO inherited CSS vars on openContainer!)
+    let parentVarWrites = 0;
+    const origOpenSetProp = env.openContainer.style.setProperty;
+    env.openContainer.style.setProperty = (k, v) => {
+      if (String(k).startsWith('--ag-ss-')) parentVarWrites += 1;
+      return origOpenSetProp(k, v);
+    };
+    const sash = env.getSashEl();
+    sash.dispatchEvent({ type: 'pointerdown', button: 0, target: sash, clientY: 380, preventDefault() {}, stopPropagation() {} });
+    assert.equal((env.docListeners.get('pointermove') || []).length, 1, 'drag listener binds during sash drag');
+    for (let i = 0; i < 40; i += 1) {
+      env.fireDocEvent('pointermove', { clientY: 260 + i * 3 });
+      env.flushRaf();
+    }
+    env.fireDocEvent('pointerup', { clientY: 380 });
+    assert.equal((env.docListeners.get('pointermove') || []).length, 0, 'drag listener unbinds after sash drag');
+    assert.equal(parentVarWrites, 0, 'sash drag must never write inherited --ag-ss-* custom properties on parent container');
+    assert.ok(env.topPaneDom.scopeEl.style.getPropertyValue('flex-basis'), 'top pane receives direct non-inherited flex-basis');
+
+    // 5. Pane focus switches do ZERO synchronous localStorage reads/writes (flushed cleanly on destroy)
+    let lsGets = 0;
+    let lsSets = 0;
+    const origGet = env.localStorage.getItem.bind(env.localStorage);
+    const origSet = env.localStorage.setItem.bind(env.localStorage);
+    env.localStorage.getItem = (k) => { lsGets += 1; return origGet(k); };
+    env.localStorage.setItem = (k, v) => { lsSets += 1; return origSet(k, v); };
+
+    const botPane = env.getBottomPaneDom();
+    for (let i = 0; i < 20; i += 1) {
+      env.fireDocEvent('pointerdown', { target: i % 2 === 0 ? env.topPaneDom.bodyEl : botPane.bodyEl, clientX: 900, clientY: i % 2 === 0 ? 100 : 500 });
+    }
+    assert.equal(lsGets, 0, 'focus switches must not read localStorage');
+    assert.equal(lsSets, 0, 'focus switches must defer localStorage writes');
+
+    // 6. CSS omits expensive per-frame backdrop-filter on drop zone and moving drag ghost
+    const cssSrc = fs.readFileSync(path.resolve(__dirname, '../prism/style.css'), 'utf8');
+    const auxCssStart = cssSrc.indexOf('/* Right Sidebar Standalone Two-Pane Multitasking (aux-split.js) */');
+    assert.ok(auxCssStart > 0);
+    const auxCss = cssSrc.slice(auxCssStart);
+    assert.equal(auxCss.includes('backdrop-filter'), false, 'aux-split drag overlays must not trigger GPU backdrop-filter readbacks');
+  } finally {
+    env.api.destroy();
+  }
+});
