@@ -994,3 +994,102 @@ test('deep React 18 fiber tree (>180 depth), multi-hook Gze nudge, terminal grou
     env.api.destroy();
   }
 });
+
+test('UX polish: Usage Monitor full-live initial ratio, bottom-pane second tab routing, and MRU fallback on active tab drag', async () => {
+  const env = mountAuxSplitSandbox({
+    cascadeId: 'conv-ux',
+    auxHeight: 1030,
+    auxWidth: 825,
+    initialTabs: [
+      { id: 'file__README.md', content: { type: 'fileView', fileView: { fileUri: 'file:///README.md' } } },
+      { id: 'sidecar__usage-monitor/panel__/', content: { type: 'sidecarView', sidecarView: { sidecarId: 'usage-monitor/panel', url: 'plugin://usage-monitor/panel/' } } },
+    ],
+    initialTerminals: [
+      { terminalId: 'term-1', title: 'bash' },
+    ],
+  });
+  try {
+    env.api.sync({ auxSplit: 'on' });
+    env.flushRaf();
+
+    // 1. User is on Usage Monitor (NOT index 0 file__README.md!), opens a new terminal tab and is on it,
+    //    then drags that terminal tab down to split ->
+    //    (a) Top pane MUST fall back to Usage Monitor (last visited tab, NOT file__README.md and NOT New Tab!),
+    //    (b) Initial ratio MUST size Top pane for Usage Monitor's full Live Overview (~688 / 1030 = ~0.668, not 0.5)!
+    env.reduxStore.dispatch({
+      type: 'sidePanelV2/setActiveTab',
+      payload: { panelScope: { kind: 'cascadeId', cascadeId: 'conv-ux' }, tabId: 'sidecar__usage-monitor/panel__/' },
+    });
+    env.reduxStore.dispatch({
+      type: 'sidePanelV2/setActiveTab',
+      payload: { panelScope: { kind: 'cascadeId', cascadeId: 'conv-ux' }, tabId: 'terminal__term-1' },
+    });
+
+    env.api.split({ tabId: 'terminal__term-1', fromPane: 'top', position: 'bottom' });
+    env.flushRaf();
+
+    const st1 = env.reduxStore.getState().sidePanelV2;
+    assert.equal(
+      st1.conversationPanes['conv-ux'].activeTabId,
+      'sidecar__usage-monitor/panel__/',
+      'dragging active terminal tab must fall back to last visited tab (Usage Monitor), not tabs[0] or New Tab'
+    );
+    assert.equal(env.api.getState().active, true);
+    assert.ok(
+      env.api.getState().ratio >= 0.64 && env.api.getState().ratio <= 0.70,
+      `expected Usage Monitor Live Overview ratio ~0.668 on 1030px sidebar, got ${env.api.getState().ratio}`
+    );
+
+    // 2. Opening a second tab in the Bottom Pane (even when host YU() dispatches setContent/openNewTabView
+    //    targeting primaryScope!) must open in Bottom Pane and leave Top Pane untouched on Usage Monitor!
+    const botScopeKey = 'ag-aux-b::cascadeId:conv-ux';
+    const botPaneEl = env.openContainer.querySelector('[data-ag-ss-pane="bottom"]');
+    assert.ok(botPaneEl, 'bottom pane DOM should exist');
+    // Simulate user clicking '+' inside Bottom Pane
+    env.fireDocEvent('pointerdown', { button: 0, target: botPaneEl, clientX: 900, clientY: 720 });
+    // Host '+' handler dispatches openNewTabView targeting primaryScope -> must rewrite to bottomScope
+    env.reduxStore.dispatch({
+      type: 'sidePanelV2/openNewTabView',
+      payload: { panelScope: { kind: 'cascadeId', cascadeId: 'conv-ux' } },
+    });
+    assert.equal(env.reduxStore.getState().sidePanelV2.conversationPanes[botScopeKey].activeTabId, 'newTab__empty');
+    assert.equal(env.reduxStore.getState().sidePanelV2.conversationPanes['conv-ux'].activeTabId, 'sidecar__usage-monitor/panel__/');
+
+    // Host New Tab picker (e.g., Open File / Review) dispatches setContent targeting primaryScope -> must rewrite to bottomScope!
+    env.reduxStore.dispatch({
+      type: 'sidePanelV2/setContent',
+      payload: {
+        panelScope: { kind: 'cascadeId', cascadeId: 'conv-ux' },
+        tabId: 'file__src/app.ts',
+        content: { type: 'fileView', fileView: { fileUri: 'file:///src/app.ts' } },
+        keepOpen: true,
+        background: false,
+      },
+    });
+    const st2 = env.reduxStore.getState().sidePanelV2;
+    assert.ok(
+      st2.conversationPanes[botScopeKey].tabs.some((t) => t.id === 'file__src/app.ts'),
+      'second tab opened from bottom pane must land in bottom pane'
+    );
+    assert.equal(st2.conversationPanes[botScopeKey].activeTabId, 'file__src/app.ts');
+    assert.ok(
+      !st2.conversationPanes['conv-ux'].tabs.some((t) => t.id === 'file__src/app.ts'),
+      'second tab opened from bottom pane must NOT open in top pane'
+    );
+    assert.equal(st2.conversationPanes['conv-ux'].activeTabId, 'sidecar__usage-monitor/panel__/');
+
+    // 3. Dragging that newly created active tab (file__src/app.ts) from Bottom -> Top while on it
+    //    must make Bottom Pane fall back to the last tab the user was on (terminal__term-1), NOT New Tab!
+    env.api.moveTab('file__src/app.ts', 'bottom', 'top');
+    env.flushRaf();
+    const st3 = env.reduxStore.getState().sidePanelV2;
+    assert.equal(
+      st3.conversationPanes[botScopeKey].activeTabId,
+      'terminal__term-1',
+      'dragging active new tab out of bottom pane must fall back to previous terminal tab, not New Tab'
+    );
+    assert.equal(st3.conversationPanes['conv-ux'].activeTabId, 'file__src/app.ts');
+  } finally {
+    env.api.destroy();
+  }
+});
