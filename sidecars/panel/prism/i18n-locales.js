@@ -1578,6 +1578,17 @@
       'Ajoutez une étoile aux conversations dans la barre latérale pour les épingler en onglets style Chrome au-dessus de la barre supérieure et basculer rapidement même barre repliée.',
       'Versehen Sie Unterhaltungen in der Seitenleiste mit einem Stern, um sie als Chrome-Tabs über der oberen Leiste anzuheften und auch bei minimierter Seitenleiste schnell zu wechseln.',
     ],
+    setAuxSplitLabel: ['右侧栏分屏拖拽', '右側欄分屏拖曳', 'Right Sidebar Split View', '右サイドバー分割表示', '우측 사이드바 분할 보기', 'Vista dividida en barra lateral', 'Vue scindée du panneau latéral', 'Geteilte rechte Seitenleiste'],
+    setAuxSplitDesc: [
+      '将右侧栏标签拖到上半区或下半区，即可将 Usage Monitor 等插件视图与终端或文件标签上下分屏并排显示。',
+      '將右側欄分頁拖到上半區或下半區，即可將 Usage Monitor 等外掛檢視與終端機或檔案分頁上下分屏並排顯示。',
+      'Drag a right-sidebar tab into the top or bottom half to stack a plugin view (e.g. Usage Monitor) alongside a terminal, review, or file tab.',
+      '右サイドバーのタブを上下半分へドラッグし、Usage Monitor などのプラグイン画面とターミナルやファイルを上下分割で表示します。',
+      '우측 사이드바 탭을 상단 또는 하단 절반으로 끌어 Usage Monitor 같은 플러그인 화면과 터미널/파일 탭을 위아래로 분할 표시합니다.',
+      'Arrastra una pestaña de la barra derecha a la mitad superior o inferior para dividir una vista de complemento (p. ej. Usage Monitor) junto a una terminal o archivo.',
+      'Faites glisser un onglet du panneau droit vers la moitié haute ou basse pour afficher un plugin (ex. Usage Monitor) avec un terminal ou un fichier.',
+      'Ziehen Sie einen Tab der rechten Seitenleiste in die obere oder untere Hälfte, um ein Plugin (z. B. Usage Monitor) neben Terminal oder Datei zu teilen.',
+    ],
 
     setCodeFontTitle: ['代码等宽字体', '程式碼等寬字型', 'Code Monospace Font', 'コード等幅フォント', '코드 고정폭 글꼴', 'Fuente monoespaciada', 'Police à chasse fixe', 'Monospace-Schrift'],
     setCodeFontDesc: [

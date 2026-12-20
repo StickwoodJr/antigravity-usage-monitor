@@ -827,6 +827,7 @@ export function mapSettingsToPrismRuntimeConfig(settings) {
     sidebarCompact: normalizePrismBoolFalse(s.prismSidebarCompact),
     sidebarNavFold: normalizePrismOnOff(s.prismSidebarNavFold, 'off'),
     pinnedTabs: normalizePrismOnOff(s.prismPinnedTabs, 'on'),
+    auxSplit: normalizePrismOnOff(s.prismAuxSplit, 'on'),
     placeholderStyle: normalizeEnumValue(s.prismPlaceholderStyle, ['studio', 'host'], 'studio'),
     promptStyle: normalizeEnumValue(s.prismPlaceholderStyle, ['studio', 'host'], 'studio'),
     logoInk: normalizeEnumValue(s.prismLogoInk, ['accent', 'mono', 'native'], 'accent'),
@@ -893,6 +894,7 @@ export function mapPrismPatchToSettingsPatch(prismPatch) {
   if ('sidebarCompact' in prismPatch) out.prismSidebarCompact = normalizePrismBoolFalse(prismPatch.sidebarCompact);
   if ('sidebarNavFold' in prismPatch) out.prismSidebarNavFold = normalizePrismOnOff(prismPatch.sidebarNavFold, 'off');
   if ('pinnedTabs' in prismPatch) out.prismPinnedTabs = normalizePrismOnOff(prismPatch.pinnedTabs, 'on');
+  if ('auxSplit' in prismPatch) out.prismAuxSplit = normalizePrismOnOff(prismPatch.auxSplit, 'on');
   if ('placeholderStyle' in prismPatch || 'promptStyle' in prismPatch) {
     const raw = 'placeholderStyle' in prismPatch ? prismPatch.placeholderStyle : prismPatch.promptStyle;
     out.prismPlaceholderStyle = normalizeEnumValue(raw, ['studio', 'host'], 'studio');

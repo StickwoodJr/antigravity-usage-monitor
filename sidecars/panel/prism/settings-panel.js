@@ -26,6 +26,7 @@
     'ag_prism_thought_view_mode_v1',
     'ag_prism_thought_style_tag_v1',
     'ag-prism:pinned-tabs.v1',
+    'ag-prism:aux-split.v1',
   ];
 
   const clearPrismLocalStorage = (store) => {
@@ -179,6 +180,7 @@
     sidebarCompact: S_F,
     sidebarNavFold: mkSp(['off', 'on']),
     pinnedTabs: S_ON,
+    auxSplit: S_ON,
     effortSliderModule: S_AUTO,
     effortMemory: S_ON,
     omniModule: S_ON,
@@ -1571,7 +1573,7 @@
                       : 'en';
       }
     }
-    if ((key === 'periodicModelPicker' || key === 'omniModule' || key === 'composerDrafts' || key === 'hostPerf' || key === 'sidebarStudio' || key === 'autoUpdate' || key === 'sidebarNavFold' || key === 'pinnedTabs') && typeof val === 'boolean') val = val ? 'on' : 'off';
+    if ((key === 'periodicModelPicker' || key === 'omniModule' || key === 'composerDrafts' || key === 'hostPerf' || key === 'sidebarStudio' || key === 'autoUpdate' || key === 'sidebarNavFold' || key === 'pinnedTabs' || key === 'auxSplit') && typeof val === 'boolean') val = val ? 'on' : 'off';
     if (key === 'convRipple' && typeof val === 'boolean') val = val ? 'medium' : 'off';
     if (typeof spec.default === 'string' && typeof val === 'number' && Number.isFinite(val)) val = String(val);
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
@@ -2534,6 +2536,7 @@
             RS('sidebarCompact', onOff),
             R('sidebarNavFold', 'setSidebarNavFoldLabel', 'setSidebarNavFoldDesc', [['off', U('optSidebarNavFoldOff', 'Show All')], ['on', U('optSidebarNavFoldOn', 'Fold Extra')]]),
             R('pinnedTabs', 'setPinnedTabsLabel', 'setPinnedTabsDesc', onOffStr),
+            R('auxSplit', 'setAuxSplitLabel', 'setAuxSplitDesc', onOffStr),
             {
               key: 'composerDrafts',
               title: U('setComposerDraftsLabel', 'Autosave Unsent Drafts'),
@@ -2577,7 +2580,7 @@
 
           const groups = [
             { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'idleSleep', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language'] },
-            { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'composerDrafts', 'hostPerf', 'scrollBottomMotion', 'codeFont', 'codeLigatures', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold', 'pinnedTabs'] },
+            { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'composerDrafts', 'hostPerf', 'scrollBottomMotion', 'codeFont', 'codeLigatures', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold', 'pinnedTabs', 'auxSplit'] },
             { id: 'modules', title: U('groupModules'), keys: ['effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: [] },
           ];

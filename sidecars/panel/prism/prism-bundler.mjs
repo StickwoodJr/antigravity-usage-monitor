@@ -43,6 +43,7 @@ const CHANNEL1_JS_PARTS = Object.freeze([
   'host-workbench-enhancer.js',
   'efficiency-compare-bridge.js',
   'pinned-tabs.js',
+  'aux-split.js',
   'ui-runtime.js',
 ]);
 

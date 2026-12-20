@@ -282,6 +282,7 @@ export const DEFAULT_SETTINGS_SCHEMA = Object.freeze({
   prismSidebarCompact: false,
   prismSidebarNavFold: 'off',
   prismPinnedTabs: 'on',
+  prismAuxSplit: 'on',
   prismPlaceholderStyle: 'studio',
   prismLogoInk: 'accent',
   prismEffortSlider: 'auto',
@@ -425,6 +426,7 @@ export function normalizeFullSettings(rawInput) {
     prismSidebarCompact: normalizePrismBoolFalse(safeRaw.prismSidebarCompact),
     prismSidebarNavFold: normalizePrismOnOff(safeRaw.prismSidebarNavFold, 'off'),
     prismPinnedTabs: normalizePrismOnOff(safeRaw.prismPinnedTabs, 'on'),
+    prismAuxSplit: normalizePrismOnOff(safeRaw.prismAuxSplit, 'on'),
     prismPlaceholderStyle:
       String(safeRaw.prismPlaceholderStyle || '').trim().toLowerCase() === 'host'
         ? 'host'
