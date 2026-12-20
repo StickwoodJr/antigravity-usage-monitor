@@ -64,6 +64,7 @@ import {
   detectAuxSidebarOpen,
   findPrimarySidebarToggle,
   syncTitlebarBreadcrumbLayout,
+  syncTitlebarRightClusterLayout,
 } from './TopbarSshSwitcher.js';
 import {
   DEFAULT_CLIENT_HOVER_MODULES,
@@ -2648,11 +2649,23 @@ export function mountWindowOverlay() {
 
     const hostName = resolveEffectiveSshHostLabel();
     if (!hostName) {
+      const wasVisible =
+        topbarSshSwitcher.hostEl.isConnected && !topbarSshSwitcher.hostEl.hasAttribute('hidden');
       disconnectSshSidebarObservers();
       titlebarSshCompactState = 'full';
       topbarSshSwitcher.sync({ hostName: '' });
-      if (!skipResponsiveSync && capsuleHost) {
-        updateResponsiveLayout();
+      if (!skipResponsiveSync && capsuleHost && (wasVisible || isDesktopTitlebar)) {
+        updateResponsiveLayout(
+          isDesktopTitlebar && lastDockKind === 'flow' && lastDockedContainer
+            ? {
+                kind: 'flow',
+                workbench: null,
+                titlebar,
+                targetContainer: lastDockedContainer,
+                actionToolbar: null,
+              }
+            : undefined
+        );
       }
       return;
     }
@@ -4177,6 +4190,10 @@ export function mountWindowOverlay() {
               ...plan,
               titlebar,
               leftContainer: resolveTitlebarLeftContainer(titlebar),
+              rightGroup:
+                rightGroup && rightGroup !== titlebar
+                  ? rightGroup
+                  : titlebar.querySelector?.(':scope > div.shrink-0') || null,
               sshVisible,
             };
             return plan.capsuleAvailWidth;
@@ -4407,6 +4424,11 @@ export function mountWindowOverlay() {
         sshHostEl: topbarSshSwitcher.hostEl,
         sshVisible: plan.sshVisible,
         stacked: plan.stackBreadcrumb,
+      });
+      syncTitlebarRightClusterLayout({
+        titlebar: plan.titlebar,
+        rightGroup: plan.rightGroup,
+        capsuleHostEl: capsuleHost,
       });
       patchAttr(capsuleHost, 'data-dense', plan.capsuleDense ? '1' : null);
     } else {
@@ -5731,7 +5753,7 @@ export function mountWindowOverlay() {
       try {
         const cleanedTb = document.querySelector?.('[data-ag-clean-titlebar="1"]');
         if (cleanedTb) {
-          clearBreadcrumbLayoutAttrs(cleanedTb);
+          clearBreadcrumbLayoutAttrs(cleanedTb, { includeRightCluster: true });
           cleanedTb.removeAttribute?.('data-ag-clean-titlebar');
         }
       } catch {}

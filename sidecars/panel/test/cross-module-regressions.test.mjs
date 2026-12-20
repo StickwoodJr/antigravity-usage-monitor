@@ -971,7 +971,7 @@ test('post-compaction context preserves static channels + checkpoint summary, ca
 
   // Verify capsule 100% slot CSS, non-hardcoded compaction suffix color, and narrow-width top pill nav containment
   const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-  assert.match(stylesCss, /\.wm-ctx-seg\s*\{[^}]*width:\s*58px;/);
+  assert.match(stylesCss, /\.wm-ctx-seg\s*\{[^}]*width:\s*auto;/);
   assert.match(stylesCss, /\.wm-ctx-pct\s*\{[^}]*max-width:\s*none;[^}]*overflow:\s*visible;[^}]*text-overflow:\s*clip;/s);
   assert.match(stylesCss, /\.data-table\s+tbody\s+tr\.is-compaction\s*\{[^}]*var\(--accent-primary\)/);
   assert.doesNotMatch(stylesCss, /\.data-table\s+tbody\s+tr\.is-compaction\s*\{[^}]*--metric-info/);

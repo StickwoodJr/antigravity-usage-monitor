@@ -8,7 +8,7 @@
   --ui-font-scale: 1 !important;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   height: 28px;
   flex-shrink: 0;
   vertical-align: middle;
@@ -31,62 +31,25 @@
 
 :host(.wm-capsule-host[data-dock="flow"]) {
   position: relative;
-  margin-right: 4px;
+  margin-right: 0;
 }
 
 :host(.wm-capsule-host[data-dense="1"]) {
-  gap: 3px;
+  gap: 2px;
 }
 
 :host(.wm-capsule-host[data-dense="1"]) .wm-multi-btn {
-  gap: 4px;
-  padding: 0 6px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-multi-label {
-  min-width: 40px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-capsule-btn {
   gap: 5px;
   padding: 0 6px;
 }
 
-:host(.wm-capsule-host[data-dense="1"]) .wm-seg-quota {
-  gap: 3px;
-  min-width: 60px;
-  padding: 0 1px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-ctx-seg {
-  gap: 4px;
-  width: 52px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-seg-speed,
-:host(.wm-capsule-host[data-dense="1"]) .wm-speed-text {
-  width: 52px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-seg-ttft,
-:host(.wm-capsule-host[data-dense="1"]) .wm-ttft-text {
-  width: 42px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-seg-cost,
-:host(.wm-capsule-host[data-dense="1"]) .wm-cost-text,
-:host(.wm-capsule-host[data-dense="1"]) .wm-seg-tokens,
-:host(.wm-capsule-host[data-dense="1"]) .wm-tokens-text {
-  width: 48px;
-}
-
-:host(.wm-capsule-host[data-dense="1"]) .wm-seg-cache,
-:host(.wm-capsule-host[data-dense="1"]) .wm-cache-text {
-  width: 40px;
+:host(.wm-capsule-host[data-dense="1"]) .wm-capsule-btn {
+  gap: 7px;
+  padding: 0 6px;
 }
 
 :host(.wm-capsule-host[data-dense="1"]) .wm-swarm-btn {
-  width: 26px;
+  width: 28px;
 }
 
 :host(.wm-capsule-host[data-dock="composer"]) {
@@ -161,9 +124,9 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 7px;
   margin: 0;
   background: transparent;
   color: var(--text-secondary);
@@ -224,11 +187,12 @@
 
 .wm-multi-label {
   display: inline-block;
-  min-width: 46px;
+  min-width: 0;
   line-height: 18px;
   text-align: left;
   white-space: nowrap;
   flex-shrink: 0;
+  transform: translateY(0.5px);
 }
 
 .wm-multi-btn.is-running .wm-multi-label,
@@ -243,7 +207,7 @@
   align-items: center;
   gap: 8px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 7px;
   margin: 0;
   background: transparent;
   color: var(--text-secondary);
@@ -308,12 +272,15 @@
   transform: scale(0.96);
 }
 
-/* 右侧胶囊通用槽位容器与按指标预占定宽（严格防止动态数值跳动，保留舒展字间距） */
+/* 右侧胶囊通用槽位容器（等宽数字防抖动 + 紧凑自适应宽度，确保每条分隔线左右间距完全对称） */
 .wm-cap-slot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: auto;
+  min-width: 0;
   height: 18px;
+  padding: 0;
   line-height: 18px;
   flex-shrink: 0;
   color: var(--text-secondary);
@@ -321,6 +288,8 @@
 
 .wm-slot-text {
   display: inline-block;
+  width: auto;
+  min-width: 0;
   line-height: 18px;
   letter-spacing: 0.015em;
   font-variant-numeric: tabular-nums;
@@ -328,13 +297,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   flex-shrink: 0;
+  transform: translateY(0.5px);
 }
 
-/* 环形上下文指示器（固定预占宽度 58px：14px 环 + 5px 间距 + 完整容纳四字符 100%） */
+/* 环形上下文指示器（14px 环 + 4px 间距 + 自适应百分比，完整容纳 100% 且无多余空白） */
 .wm-ctx-seg {
   justify-content: center;
-  gap: 5px;
-  width: 58px;
+  gap: 4px;
+  width: auto;
+  min-width: 0;
+  padding: 0;
 }
 
 .wm-ring-svg {
@@ -377,7 +349,7 @@
 }
 
 .wm-ctx-pct {
-  min-width: 28px;
+  min-width: 0;
   max-width: none;
   overflow: visible;
   text-overflow: clip;
@@ -389,22 +361,25 @@
 .wm-sep {
   width: 1px;
   height: 12px;
+  align-self: center;
   background: color-mix(in srgb, var(--text-secondary) 26%, transparent);
   flex-shrink: 0;
 }
 
-/* 速度槽位（固定预占宽度 58px 居中对齐） */
+/* 速度槽位 */
 .wm-seg-speed {
-  width: 58px;
+  width: auto;
+  min-width: 0;
 }
 
 .wm-seg-speed[data-metric="stream_tps"] {
   width: auto;
-  column-gap: 3px;
+  column-gap: 4px;
 }
 
 .wm-speed-text {
-  width: 58px;
+  width: auto;
+  min-width: 0;
   text-align: center;
 }
 
@@ -413,23 +388,27 @@
   font-weight: 500;
 }
 
-/* 首字延迟槽位（固定预占宽度 46px 居中对齐，覆盖 0.85s ~ 105s） */
+/* 首字延迟槽位 */
 .wm-seg-ttft {
-  width: 46px;
+  width: auto;
+  min-width: 0;
 }
 
 .wm-ttft-text {
-  width: 46px;
+  width: auto;
+  min-width: 0;
   text-align: center;
 }
 
-/* 本次费用槽位（固定预占宽度 52px 居中对齐，覆盖 <$0.001 ~ $99.99） */
+/* 本次费用槽位 */
 .wm-seg-cost {
-  width: 52px;
+  width: auto;
+  min-width: 0;
 }
 
 .wm-cost-text {
-  width: 52px;
+  width: auto;
+  min-width: 0;
   text-align: center;
   color: var(--text-primary);
   font-weight: 500;
@@ -440,8 +419,8 @@
   justify-content: center;
   gap: 4px;
   width: auto;
-  min-width: 68px;
-  padding: 0 2px;
+  min-width: 0;
+  padding: 0;
 }
 
 .wm-slot-prefix {
@@ -454,10 +433,11 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+  transform: translateY(0.5px);
 }
 
 .wm-quota-text {
-  min-width: 28px;
+  min-width: 0;
   max-width: none;
   overflow: visible;
   text-overflow: clip;
@@ -466,23 +446,27 @@
   color: var(--text-primary);
 }
 
-/* 缓存命中率槽位（固定预占宽度 44px 居中对齐） */
+/* 缓存命中率槽位 */
 .wm-seg-cache {
-  width: 44px;
+  width: auto;
+  min-width: 0;
 }
 
 .wm-cache-text {
-  width: 44px;
+  width: auto;
+  min-width: 0;
   text-align: center;
 }
 
-/* 会话总 Token 槽位（固定预占宽度 52px 居中对齐） */
+/* 会话总 Token 槽位 */
 .wm-seg-tokens {
-  width: 52px;
+  width: auto;
+  min-width: 0;
 }
 
 .wm-tokens-text {
-  width: 52px;
+  width: auto;
+  min-width: 0;
   text-align: center;
 }
 
@@ -624,7 +608,9 @@
 
 :host(.wm-capsule-host[data-layout="minimal"]) .wm-multi-btn,
 :host(.wm-capsule-host[data-layout="ring-only"]) .wm-multi-btn {
-  padding: 0 7px;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
 }
 
 :host(.wm-capsule-host[data-layout="ring-only"]) .wm-cap-slot[data-vis-rank="2"],
@@ -643,7 +629,9 @@
 }
 
 :host(.wm-capsule-host[data-layout="ring-only"]) .wm-capsule-btn {
-  padding: 0 6px;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
 }
 
 :host(.wm-capsule-host[data-layout="ring-only"]) .wm-cap-slot[data-vis-rank="1"].wm-ctx-seg,

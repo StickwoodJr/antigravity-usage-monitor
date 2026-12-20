@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  DEFAULT_FOLDER_ICON_MASK_URL,
   SSH_BADGE_HOST_ID,
   SSH_MENU_ID,
   TITLEBAR_SSH_SWITCHER_CSS,
@@ -13,7 +14,9 @@ import {
   detectAuxSidebarOpen,
   detectSidebarAndNativeSshVisibility,
   findPrimarySidebarToggle,
+  resolveSidebarFolderMaskUrl,
   syncTitlebarBreadcrumbLayout,
+  syncTitlebarRightClusterLayout,
 } from '../src/components/layout/TopbarSshSwitcher.js';
 
 function createFakeElement(tagName, doc) {
@@ -635,4 +638,112 @@ test('syncTitlebarBreadcrumbLayout annotates flat and wrapped breadcrumbs non-de
   assert.equal(nav.hasAttribute('data-ag-bc-layout'), false);
   assert.equal(projWrap.hasAttribute('data-ag-bc-role'), false);
   assert.equal(sep2.hasAttribute('data-ag-bc-role'), false);
+  assert.equal(proj2.hasAttribute('data-ag-bc-seg'), false);
+  assert.equal(conv2.hasAttribute('data-ag-bc-seg'), false);
+});
+
+test('Topbar breadcrumb folder icon mirrors sidebar project icon with Material fallback and right-cluster layout normalizes icon buttons only', () => {
+  const { doc } = createFakeDom();
+
+  // Sidebar project headers: one matching "Usage Monitor" with a custom folder SVG path
+  const otherHdr = doc.createElement('button');
+  otherHdr.setAttribute('data-testid', 'project-header');
+  otherHdr.textContent = 'Other Repo';
+  const otherIconWrap = doc.createElement('span');
+  otherIconWrap.setAttribute('data-testid', 'project-header-icon');
+  const otherSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  otherSvg.setAttribute('viewBox', '0 0 24 24');
+  const otherPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+  otherPath.setAttribute('d', 'M1 1h22v22H1z');
+  otherSvg.appendChild(otherPath);
+  otherIconWrap.appendChild(otherSvg);
+  otherHdr.appendChild(otherIconWrap);
+  doc.body.appendChild(otherHdr);
+
+  const umHdr = doc.createElement('button');
+  umHdr.setAttribute('data-testid', 'project-header');
+  umHdr.textContent = 'Usage Monitor';
+  const umIconWrap = doc.createElement('span');
+  umIconWrap.setAttribute('data-testid', 'project-header-icon');
+  const umSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  umSvg.setAttribute('viewBox', '0 -960 960 960');
+  const umPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+  umPath.setAttribute('d', 'M160-160h640v-480H480l-80-80H160v560Z');
+  umSvg.appendChild(umPath);
+  umIconWrap.appendChild(umSvg);
+  umHdr.appendChild(umIconWrap);
+  doc.body.appendChild(umHdr);
+
+  const maskUrl = resolveSidebarFolderMaskUrl(doc, 'Usage Monitor');
+  assert.match(maskUrl, /^url\("data:image\/svg\+xml,/);
+  assert.match(decodeURIComponent(maskUrl), /M160-160h640v-480H480l-80-80H160v560Z/);
+  assert.match(DEFAULT_FOLDER_ICON_MASK_URL, /^url\("data:image\/svg\+xml,/);
+
+  // Titlebar with stacked breadcrumb + right cluster (capsule + wrapped icon buttons + text button)
+  const titlebar = doc.createElement('div');
+  const left = doc.createElement('div');
+  const proj = doc.createElement('button');
+  proj.setAttribute('data-testid', 'breadcrumb-segment');
+  proj.textContent = 'Usage Monitor';
+  const sep = doc.createElement('span');
+  sep.textContent = '/';
+  const conv = doc.createElement('button');
+  conv.setAttribute('data-testid', 'breadcrumb-segment');
+  conv.textContent = 'Top Bar Pixel Spacing';
+  left.appendChild(proj);
+  left.appendChild(sep);
+  left.appendChild(conv);
+
+  const rightGroup = doc.createElement('div');
+  rightGroup.className = 'shrink-0 flex items-center';
+  const capsuleHost = doc.createElement('div');
+  capsuleHost.id = 'ag-usage-monitor-capsule';
+  const iconWrap = doc.createElement('div');
+  const moreBtn = doc.createElement('button');
+  moreBtn.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+  const overviewBtn = doc.createElement('button');
+  overviewBtn.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+  iconWrap.appendChild(moreBtn);
+  iconWrap.appendChild(overviewBtn);
+  const textBtn = doc.createElement('button');
+  textBtn.textContent = 'Open IDE';
+  textBtn.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+  rightGroup.appendChild(capsuleHost);
+  rightGroup.appendChild(iconWrap);
+  rightGroup.appendChild(textBtn);
+
+  titlebar.appendChild(left);
+  titlebar.appendChild(rightGroup);
+  doc.body.appendChild(titlebar);
+
+  syncTitlebarBreadcrumbLayout({ titlebar, leftContainer: left, stacked: true });
+  assert.equal(proj.getAttribute('data-ag-bc-seg'), 'project');
+  assert.equal(conv.getAttribute('data-ag-bc-seg'), 'title');
+  assert.equal(proj.style['--ag-bc-folder-mask'], maskUrl);
+
+  const rightRes = syncTitlebarRightClusterLayout({ titlebar, rightGroup, capsuleHostEl: capsuleHost });
+  assert.equal(rightRes.iconButtonCount, 2);
+  assert.equal(rightGroup.getAttribute('data-ag-tb-right'), '1');
+  assert.equal(iconWrap.getAttribute('data-ag-tb-icon-group'), '1');
+  assert.equal(moreBtn.getAttribute('data-ag-tb-icon-btn'), '1');
+  assert.equal(overviewBtn.getAttribute('data-ag-tb-icon-btn'), '1');
+  assert.equal(textBtn.hasAttribute('data-ag-tb-icon-btn'), false, 'Text button must not be forced to 28x28 icon sizing');
+
+  // Breadcrumb-only cleanup preserves right cluster; full cleanup removes both
+  clearBreadcrumbLayoutAttrs(titlebar);
+  assert.equal(rightGroup.getAttribute('data-ag-tb-right'), '1');
+  assert.equal(proj.hasAttribute('data-ag-bc-seg'), false);
+  clearBreadcrumbLayoutAttrs(titlebar, { includeRightCluster: true });
+  assert.equal(rightGroup.hasAttribute('data-ag-tb-right'), false);
+  assert.equal(moreBtn.hasAttribute('data-ag-tb-icon-btn'), false);
+
+  // Verify compiled overlay CSS and titlebar CSS enforce symmetric pixel spacing and folder mask
+  assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-bc-seg="project"\]:not\(:has\(svg\)\)::before/);
+  assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-tb-right="1"\].*gap:\s*4px/s);
+  assert.match(TITLEBAR_SSH_SWITCHER_CSS, /\[data-ag-tb-icon-btn="1"\].*width:\s*28px.*height:\s*28px/s);
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(stylesCss, /:host\(\.wm-capsule-host\)\s*\{[^}]*gap:\s*2px;/s);
+  assert.match(stylesCss, /:host\(\.wm-capsule-host\[data-dock="flow"\]\)\s*\{[^}]*margin-right:\s*0;/s);
+  assert.match(stylesCss, /:host\(\.wm-capsule-host\[data-dense="1"\]\)\s*\.wm-swarm-btn\s*\{[^}]*width:\s*28px;/s);
+  assert.match(stylesCss, /\.wm-seg-quota\s*\{[^}]*gap:\s*4px;[^}]*width:\s*auto;[^}]*min-width:\s*0;[^}]*padding:\s*0;/s);
 });
