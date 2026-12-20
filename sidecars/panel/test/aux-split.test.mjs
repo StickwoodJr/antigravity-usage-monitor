@@ -1183,7 +1183,8 @@ test('efficiency invariants: zero idle pointermove listeners, zero tab-click ref
     assert.ok(auxCssStart > 0);
     const auxCss = cssSrc.slice(auxCssStart);
     assert.equal(auxCss.includes('backdrop-filter'), false, 'aux-split drag overlays must not trigger GPU backdrop-filter readbacks');
-    assert.ok(auxCss.includes('z-index:60'), 'sash must sit above sidecar iframe overlays');
+    assert.ok(auxCss.includes('height:12px !important'), 'sash must occupy a real 12px flex band so sidecar iframes cannot occlude its hit zone');
+    assert.ok(auxCss.includes('z-index:200 !important'), 'sash must sit above pane stacking contexts');
   } finally {
     env.api.destroy();
   }
@@ -1231,19 +1232,20 @@ test('sash capture-phase grab, pointer capture, fast-flick commit, and Usage Mon
     //    and fast-flick pointermove + pointerup (before rAF ticks!) commits the final position!
     const sash = env.getSashEl();
     assert.ok(sash);
-    sash.setRect({ left: 856, right: 1521, top: 682, bottom: 683, width: 665, height: 1 });
+    sash.setRect({ left: 856, right: 1521, top: 676, bottom: 688, width: 665, height: 12 });
     let capturedId = null;
     let releasedId = null;
     sash.setPointerCapture = (id) => { capturedId = id; };
     sash.releasePointerCapture = (id) => { releasedId = id; };
 
-    env.fireDocEvent('pointerdown', { target: sash, button: 0, pointerId: 7, clientY: 683 });
+    // Grab near the upper edge of the 12px sash band (clientY = 678, 4px above center)
+    env.fireDocEvent('pointerdown', { target: sash, button: 0, pointerId: 7, clientY: 678 });
     assert.equal(capturedId, 7, 'capture-phase sash grab must call setPointerCapture');
     assert.equal(env.api.getDebugState().draggingSash, true);
 
-    // Move to 50% (clientY = 512) and immediately release WITHOUT calling flushRaf()!
-    env.fireDocEvent('pointermove', { target: sash, pointerId: 7, pointerType: 'mouse', buttons: 1, clientY: 512 });
-    env.fireDocEvent('pointerup', { target: sash, pointerId: 7, clientY: 512 });
+    // Move so sash center lands at 50% (center = 512, grab point = 508) and immediately release WITHOUT calling flushRaf()!
+    env.fireDocEvent('pointermove', { target: sash, pointerId: 7, pointerType: 'mouse', buttons: 1, clientY: 508 });
+    env.fireDocEvent('pointerup', { target: sash, pointerId: 7, clientY: 508 });
     assert.equal(releasedId, 7, 'finishSashDrag must release pointer capture');
     assert.equal(env.api.getDebugState().draggingSash, false);
     assert.equal(env.api.getState().ratio, 0.5, 'fast sash flick must flush pendingY before commit instead of snapping back');

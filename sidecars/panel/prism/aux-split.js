@@ -24,7 +24,7 @@
   const BOTTOM_SCOPE_PREFIX = 'ag-aux-b::';
   const NEW_TAB_EMPTY_ID = 'newTab__empty';
 
-  const SASH_HIT_H = 9;
+  const SASH_HIT_H = 12;
   const MIN_PANE_PX = 128;
   const DEFAULT_RATIO = 0.5;
   const USAGE_MONITOR_SIDECAR_ID = 'usage-monitor/panel';
@@ -1935,6 +1935,7 @@
         'aria-label': 'Resize split sidebar panes',
         title: 'Drag to resize (double-click to reset 50/50, hold Alt for free resize)',
         'data-ag-owned': '1',
+        'data-browser-occluder': 'true',
         onPointerDown: onSashPointerDown,
         onDoubleClick: onSashDoubleClick,
         onKeyDown: onSashKeyDown,
@@ -2491,7 +2492,7 @@
     const r = clampRatio(ratio, pixelHeight);
     // During live sash drag: quantize to integer pixels -> skip redundant layouts on sub-pixel moves!
     if (sashDrag && pixelHeight > SASH_HIT_H) {
-      const topPx = Math.max(MIN_PANE_PX, Math.round(r * pixelHeight - 0.5));
+      const topPx = Math.max(MIN_PANE_PX, Math.round(r * (pixelHeight - SASH_HIT_H)));
       if (topPx === lastAppliedTopPx) return;
       lastAppliedTopPx = topPx;
       lastSashRatio = r;
@@ -2502,7 +2503,7 @@
     }
 
     lastAppliedTopPx = -1;
-    const basis = `calc(${(r * 100).toFixed(3)}% - 0.5px)`;
+    const basis = `calc(${(r * 100).toFixed(3)}% - ${(r * SASH_HIT_H).toFixed(2)}px)`;
     if (r === lastSashRatio && lastAppliedTopFlexBasis === basis && topPane.style.getPropertyValue?.('flex-basis')) {
       return;
     }
@@ -2949,7 +2950,7 @@
       const sr = targetSash?.getBoundingClientRect?.();
       if (sr && sr.height > 0 && Number.isFinite(ev.clientY)) {
         const delta = ev.clientY - (sr.top + sr.height / 2);
-        if (Math.abs(delta) <= 16) grabOffsetY = delta;
+        if (Math.abs(delta) <= 18) grabOffsetY = delta;
       }
     } catch {}
 
@@ -3000,9 +3001,9 @@
     if (!sashDrag || !sashDrag.dirty) return;
     const t0 = perfStart();
     sashDrag.dirty = false;
-    const innerH = Math.max(1, sashDrag.height - 1);
+    const innerH = Math.max(1, sashDrag.height - SASH_HIT_H);
     const effectiveY = sashDrag.pendingY - sashDrag.grabOffsetY;
-    const rawRatio = (effectiveY - sashDrag.top - 0.5) / innerH;
+    const rawRatio = (effectiveY - sashDrag.top - SASH_HIT_H / 2) / innerH;
     const nextRatio = applyMagneticDetent(rawRatio, sashDrag.height, sashDrag.altKey);
     if (nextRatio !== sashDrag.currentRatio) {
       sashDrag.currentRatio = nextRatio;
